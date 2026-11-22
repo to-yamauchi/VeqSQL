@@ -1,0 +1,11 @@
+.plan-advisor-switch { display: inline-flex; align-items: center; gap: 4px; margin: 0 8px; color: var(--muted); white-space: nowrap; }
+html[lang="ja"] .plan-advisor-switch [lang="en"],
+html[lang="en"] .plan-advisor-switch [lang="ja"] { display: none; }
+.plan-advisor { margin: 10px 12px; padding: 10px 12px; border: 1px solid var(--line2); border-radius: 8px; background: var(--panel); overflow-wrap: anywhere; }
+.plan-advisor h3, .plan-advisor p { margin: 0 0 6px; }
+.plan-advisor h3 { font-size: 13px; }
+.plan-advisor code, .plan-advisor pre { font: 12px var(--mono); }
+.plan-advisor pre { margin: 6px 0; padding: 6px; border-radius: 4px; background: var(--raised); white-space: pre-wrap; }
+.plan-advisor details { margin-top: 6px; }
+.plan-advisor summary { cursor: pointer; }
+.plan-advisor-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }

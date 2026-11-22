@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="ja" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>VeqSQL</title>
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="optional/plan-advisor.css">
+</head>
+<body>
+<div class="app">
+  <header class="titlebar">
+    <div class="logo"><svg viewBox="0 0 24 24" width="18" height="18"><defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8b9bff"/><stop offset="1" stop-color="#22d3ee"/></linearGradient></defs><path fill="none" stroke="url(#lg)" stroke-width="2" stroke-linecap="round" d="M4 7c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3Zm0 0v5c0 1.7 3.6 3 8 3s8-1.3 8-3V7M4 12v5c0 1.7 3.6 3 8 3s8-1.3 8-3v-5"/></svg><span>VeqSQL</span></div>
+    <details id="fileMenu" class="file-menu"><summary data-i18n="file_menu">ファイル</summary><div class="file-menu-items">
+      <button id="btnOpenFile" data-i18n-title="open_sql_tip" title="SQLファイルを開く (Ctrl+O)"><span data-i18n="open">開く</span><kbd>Ctrl+O</kbd></button>
+      <button id="btnRestoreTab" data-i18n="restore_tab">閉じたタブを復元</button>
+      <button id="btnRecentFiles" title="最近使ったファイル" data-i18n="recent_files" data-i18n-title="recent_files">最近使ったファイル</button>
+      <button id="btnSaveFile" data-i18n-title="save_sql_tip" title="SQLファイルを保存 (Ctrl+S)"><span data-i18n="save">保存</span><kbd>Ctrl+S</kbd></button>
+    </div></details>
+    <div class="grow"></div>
+    <label class="language-picker"><span data-i18n="app_language">言語</span> <select id="languageSelect" data-i18n-aria="app_language" aria-label="Language"><option value="ja">日本語</option><option value="en">English</option></select></label>
+    <button id="btnTheme" class="ghost icon" title="テーマ切替" data-i18n-title="theme"></button>
+  </header>
+
+  <aside class="sidebar">
+    <div id="vsplit" data-i18n-title="resize_tree" class="vsplit" title="ドラッグで幅を調整（ダブルクリックで初期幅）"></div>
+    <div class="side-top">
+      <div class="search"><svg viewBox="0 0 24 24" width="14" height="14"><path d="m21 21-4.3-4.3M10.5 18a7.5 7.5 0 1 1 0-15 7.5 7.5 0 0 1 0 15Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><input id="treeFilter" placeholder="オブジェクトを検索…" data-i18n-placeholder="search_objects" autocomplete="off"></div>
+      <button id="btnNewConn" data-i18n-title="add_connection" class="ghost icon" title="接続を追加"><svg viewBox="0 0 24 24" width="16" height="16"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
+    </div>
+    <div id="tree" class="tree" role="tree"></div>
+  </aside>
+
+  <main class="main">
+    <div class="tabstrip"><div id="editorTabs" class="etabs"></div><button id="btnNewTab" data-i18n-title="new_query_tip" class="ghost icon" title="新しいクエリ (Ctrl+T)">＋</button></div>
+
+    <div id="toolbar" class="toolbar">
+      <div class="toolbar-scroll">
+      <button id="connChip" data-i18n-title="query_connection" class="chip" title="このクエリの接続先"></button>
+      <span class="vsep"></span>
+      <button id="btnRun" data-i18n-title="run_all_tip" class="primary" title="すべてのSQLを実行 (F5)"><svg viewBox="0 0 24 24" width="14" height="14"><path d="M7 4.5v15l12-7.5-12-7.5Z" fill="currentColor"/></svg><span data-i18n="run_all">すべて実行</span><kbd>F5</kbd></button>
+    <label class="auto-compare" data-i18n-title="compare_run_tip" title="同じSQLを明示的に実行した前回と今回の結果を比較します。比較のためのSQL再実行は行いません。"><input id="autoCompare" type="checkbox"> <span id="autoCompareLabel" data-i18n="auto_compare">比較実行</span></label>
+      <label class="auto-compare" data-i18n-title="federated_help" title="接続名.スキーマ名.表名でSELECT・INSERT・UPDATE・DELETEを1文ずつ実行します。更新先の接続を選択してください。成功後は未コミットです。"><input id="federatedMode" type="checkbox"> <span id="federatedLabel" data-i18n="federated_mode">複数DB結合</span></label>
+      <button id="btnRunCurrent" data-i18n-title="run_selection_tip" class="soft" title="選択範囲を実行。選択がない場合はカーソル位置の1文を実行 (Ctrl+Enter)"><span data-i18n="run_current">選択・1文実行</span><kbd>Ctrl+Enter</kbd></button>
+      <button id="btnParams" data-i18n-title="param_tip" class="soft" title="パラメータ（SQL中の :名前）の値を設定"><span data-i18n="params">パラメータ</span><span id="pCnt" class="pcnt hidden"></span></button>
+      <span class="vsep"></span>
+      <div class="seg" role="group" data-i18n-aria="transaction" aria-label="トランザクション">
+        <button id="btnBegin" data-i18n="begin">開始</button><button id="btnCommit" data-i18n="commit">コミット</button><button id="btnRollback" data-i18n="rollback">ロールバック</button>
+      </div>
+      <span id="txBadge" class="txbadge hidden"><i></i><span class="lbl" data-i18n="uncommitted">未コミット</span></span>
+      <div class="grow"></div>
+      <button id="btnFormat" data-i18n-title="format_tip" class="soft" title="SQLを整形 (Ctrl+Shift+F)。範囲選択中は選択部分のみ" data-i18n="format">整形</button>
+      <button id="btnCopy" data-i18n-title="copy_tsv" class="soft" title="結果をクリップボードへ（TSV）" data-i18n="copy">コピー</button>
+      </div>
+      <div class="toolbar-stop">
+        <button id="btnStop" data-i18n-title="stop_tip" class="soft" title="実行中のSQLへ停止を要求" data-i18n="stop" disabled>停止</button>
+        <button id="btnForceStop" class="soft" data-i18n="force_stop" hidden disabled>接続を強制終了</button>
+      </div>
+    </div>
+
+    <div class="editor-wrap" id="editorWrap">
+      <div id="gutter" class="gutter"></div>
+      <div class="code">
+        <pre id="hl" aria-hidden="true"></pre>
+        <textarea id="editor" spellcheck="false" wrap="off" data-i18n-placeholder="editor_hint" placeholder="SQLを入力…  F5: すべて実行 / Ctrl+Enter: 選択範囲またはカーソル位置の1文 / Ctrl+Space: 補完"></textarea>
+        <ul id="suggest" class="suggest hidden"></ul>
+      </div>
+    </div>
+    <div id="splitter" class="splitter"></div>
+
+    <section class="results">
+      <div class="res-head"><div id="resTabs" class="rtabs"></div><div id="resInfo" class="resinfo"></div>
+        <button id="btnExcel" class="ghost icon" data-i18n-title="excel_current" title="表示中の結果をExcelに出力" aria-label="表示中の結果をExcelに出力"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M5 3h10l4 4v14H5zM15 3v5h4M8 11l5 6m0-6-5 6" fill="none" stroke="currentColor" stroke-width="1.6"/></svg></button>
+        <button id="btnApplyResult" data-i18n="apply_result" data-i18n-title="apply_result_tip" class="soft" title="表示中の結果を指定したDBに反映">結果をDBへ反映</button>
+        <button id="btnClearComparison" data-i18n="clear_baseline" data-i18n-title="clear_baseline_tip" class="ghost" title="このタブの比較前をクリア">比較前クリア</button>
+        <button id="btnExcelAll" class="ghost icon" data-i18n-title="excel_all" title="全タブの結果をExcelに出力" aria-label="全タブの結果をExcelに出力"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M8 3h11v15H8zM5 6H3v15h12v-2M10 8l6 7m0-7-6 7" fill="none" stroke="currentColor" stroke-width="1.6"/></svg></button>
+      </div>
+      <div id="resultRunNotice" class="result-run-notice hidden" role="status" data-i18n="previous_results_notice">SQL実行中：表示中の結果には前回の結果が含まれる場合があります。</div>
+      <div id="resultSourceNotice" class="result-run-notice hidden" role="status"></div>
+      <div id="tlsWarning" class="result-run-notice" role="status" hidden></div>
+      <div id="gridWrap" class="grid-wrap"></div>
+    </section>
+  </main>
+
+  <footer class="status">
+    <span id="stConn" class="st"><i class="dot"></i>未接続</span>
+    <span id="tlsStatus" class="st" role="status" hidden></span>
+    <span id="stTx" class="st hidden">TX</span>
+    <span id="stMsg" class="st msg">準備完了</span>
+    <span id="runProgress" class="st" role="status" aria-live="polite"></span>
+    <div class="grow"></div>
+    <span id="stPos" class="st">Ln 1, Col 1</span>
+    <select id="fileEncoding" class="st" data-i18n-aria="encoding" aria-label="文字コード"><option value="utf8">UTF-8</option><option value="utf16_le">UTF-16 LE</option><option value="utf16_be">UTF-16 BE</option><option value="shift_jis">Shift_JIS</option></select>
+    <select id="fileEol" class="st" data-i18n-aria="line_ending" aria-label="改行"><option value="cr_lf">CRLF</option><option value="lf">LF</option></select>
+    <span class="st" data-i18n="memory_safe">Rust · メモリセーフ</span>
+  </footer>
+</div>
+
+<div id="ctx" class="ctx hidden"></div>
+
+<dialog id="evidenceDlg">
+  <form id="evidenceForm" method="dialog">
+    <h2 data-i18n="compare_keys">比較キーの選択</h2>
+    <p class="hint" data-i18n="compare_keys_help">行を一意に識別する列を選んでください。複数選択できます。</p>
+    <div id="evidenceKeys"></div>
+    <div id="evidenceSortOptions"></div>
+    <p id="evidenceErr" class="perr"></p>
+    <div class="actions"><button type="button" id="evidenceCancel" class="soft" data-i18n="cancel">キャンセル</button><button type="submit" class="primary" data-i18n="add_comparison">比較を追加</button></div>
+  </form>
+</dialog>
+<dialog id="evidenceExportDlg">
+  <form id="evidenceExportForm" method="dialog">
+    <h2 data-i18n="export_evidence">比較エビデンスの出力</h2>
+    <p id="evidenceCount" class="hint"></p>
+    <label class="check"><input type="radio" name="layout" value="separate" checked> <span data-i18n="separate_sheets">SELECTごとにシートを分ける</span></label>
+    <label class="check"><input type="radio" name="layout" value="together"> <span data-i18n="combined_sheet">1シートに縦に並べる</span></label>
+    <div class="actions"><button type="button" id="evidenceClear" class="soft" data-i18n="clear_evidence">記録を消去</button><button type="button" id="evidenceExportCancel" class="soft" data-i18n="cancel">キャンセル</button><button type="submit" class="primary" data-i18n="export_excel">Excel出力</button></div>
+  </form>
+</dialog>
+
+<dialog id="paramDlg">
+  <form id="paramForm" method="dialog">
+    <h2 data-i18n="params">パラメータ</h2>
+    <p class="hint" data-i18n="parameter_help">SQL中の :名前 に値を渡します。値はSQLに文字列として埋め込まず、DBへ安全にバインドされます。</p>
+    <div id="paramRows" class="prows"></div>
+    <p id="paramErr" class="perr"></p>
+    <label class="check"><input id="paramAuto" type="checkbox"> <span data-i18n="parameter_auto">次回から同じ値で確認なしに実行する</span></label>
+    <div class="actions">
+      <button type="button" id="paramCancel" class="soft" data-i18n="cancel">キャンセル</button>
+      <button type="submit" id="paramOk" class="primary" data-i18n="run">実行</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="connDlg">
+  <form id="connForm" method="dialog">
+    <h2 data-i18n="connection_settings">接続設定</h2>
+    <label><span data-i18n="name">名前</span> <input name="name" required></label>
+    <label><span data-i18n="kind">種類</span>
+      <select name="kind">
+        <option value="mysql">MySQL / MariaDB</option>
+        <option value="postgres">PostgreSQL</option>
+        <option value="sqlite">SQLite</option>
+        <option value="mssql">SQL Server</option>
+        <option value="access">Microsoft Access</option>
+        <option value="oracle">Oracle Database</option>
+        <option value="odbc" data-i18n="advanced_odbc">ODBC（詳細設定）</option>
+      </select>
+    </label>
+    <div class="row net">
+      <label><span data-i18n="host">ホスト</span> <input name="host" placeholder="localhost"></label>
+      <label class="port"><span data-i18n="port">ポート</span> <input name="port" type="number" min="1" max="65535"></label>
+    </div>
+    <label class="f-db"><span data-i18n="database">データベース</span> <input name="database"></label>
+    <div class="f-file hidden"><label><span data-i18n="file_path">ファイルパス</span> <input name="database_file" placeholder="C:\data\sample.db"></label><button type="button" id="chooseSqliteFile" class="soft" data-i18n="browse">参照…</button></div>
+    <div class="f-access hidden"><label><span data-i18n="access_file">Accessファイル</span> <input name="access_file" placeholder="C:\data\sample.accdb"></label><button type="button" id="chooseAccessFile" class="soft" data-i18n="browse">参照…</button></div>
+    <div class="f-oracle hidden">
+      <label><span data-i18n="oracle_driver">Oracle ODBCドライバー</span> <input name="oracle_driver" list="oracleDriverList" autocomplete="off"><datalist id="oracleDriverList"></datalist></label>
+      <label><span data-i18n="oracle_method">接続方式</span> <select name="oracle_method"><option value="direct" data-i18n="oracle_direct">直接指定</option><option value="tns" data-i18n="oracle_tns">tnsnames.oraを使用</option></select></label>
+      <div class="oracle-direct"><div class="row"><label><span data-i18n="host">ホスト</span> <input name="oracle_host" placeholder="localhost"></label><label class="port"><span data-i18n="port">ポート</span> <input name="oracle_port" type="number" min="1" max="65535" placeholder="1521"></label></div><label><span data-i18n="oracle_service">サービス名</span> <input name="oracle_service" placeholder="FREEPDB1"></label></div>
+      <div class="oracle-tns hidden"><label><span data-i18n="oracle_tns_file">tnsnames.oraファイル</span> <input name="oracle_tns_file" placeholder="C:\oracle\network\admin\tnsnames.ora"></label><button type="button" id="chooseOracleFile" class="soft" data-i18n="browse">参照…</button><label><span data-i18n="oracle_alias">接続名</span> <input name="oracle_alias" placeholder="MYDB"></label><p class="hint" data-i18n="oracle_tns_hint">選択したファイル内の接続名を使用します。IFILEによる別ファイル参照には対応していません。</p></div>
+    </div>
+    <label class="f-odbc hidden"><span data-i18n="odbc_string">ODBC接続文字列</span> <textarea name="odbc_conn_str" rows="3" placeholder="Driver={Microsoft Access Driver (*.mdb, *.accdb)};DBQ=C:\data\sample.accdb;"></textarea></label>
+    <div class="row auth">
+      <label><span data-i18n="username">ユーザー</span> <input name="user" autocomplete="off"></label>
+      <label><span data-i18n="password">パスワード</span> <input name="password" type="password" autocomplete="new-password" data-i18n-placeholder="password_saved" placeholder="保存済みなら空欄のまま"></label>
+    </div>
+    <p class="hint" data-i18n="password_help">パスワードはWindows資格情報に保存され、設定ファイルには書き込まれません。</p>
+    <div id="tlsSettings" hidden>
+      <label><span data-i18n="tls_mode">通信の暗号化（TLS）</span>
+        <select name="ssl_mode" aria-describedby="tlsModeHint">
+          <option value="" data-i18n="tls_legacy">従来の設定</option>
+          <option value="disable" data-i18n="tls_disable">無効を要求</option>
+          <option value="prefer" data-i18n="tls_prefer">優先</option>
+          <option value="require" data-i18n="tls_require" selected>暗号化のみ</option>
+          <option value="verify_ca" data-i18n="tls_verify_ca">CAを検証</option>
+          <option value="verify_full" data-i18n="tls_verify_full">CAとホスト名を検証（推奨）</option>
+        </select>
+      </label>
+      <p id="tlsModeHint" class="hint"></p>
+      <div id="tlsCa" hidden><label><span data-i18n="tls_ca">CA証明書のパス（PEM、任意）</span><input name="ssl_root_cert" autocomplete="off"></label></div>
+    </div>
+    <label class="check"><input name="read_only" type="checkbox"> <span data-i18n="read_only">読み取り専用（更新系SQLを拒否）</span></label>
+    <p id="connTestResult" class="hint" role="status" aria-live="polite"></p>
+    <div class="actions">
+      <button type="button" id="connTest" class="soft" data-i18n="connection_test">接続テスト</button>
+      <button type="button" id="connCancel" class="soft" data-i18n="cancel">キャンセル</button>
+      <button id="connSave" type="submit" class="primary" data-i18n="save">保存</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="applyResultDlg">
+  <form id="applyResultForm" method="dialog">
+    <h2 data-i18n="apply_result">結果をDBへ反映</h2>
+    <p data-i18n="apply_map">結果の列名を反映先の列名に対応させます。SELECTのASで列名を指定してください。</p>
+    <label><span data-i18n="apply_connection">反映先の接続</span><select id="applyTarget" required></select></label>
+    <label><span data-i18n="apply_table">反映先テーブル名</span><input id="applyTable" required autocomplete="off"></label>
+    <label><span data-i18n="operation">操作</span><select id="applyOperation"><option value="update">UPDATE</option><option value="insert">INSERT</option><option value="delete">DELETE</option></select></label>
+    <p data-i18n="apply_keys">UPDATE・DELETEでは1行を特定するキーを選択してください。</p><div id="applyKeys"></div>
+    <p id="applyPreviewText"></p><pre id="applyPreviewSql"></pre>
+      <label id="applyExpectedRowsLabel" hidden><span data-i18n="confirm_input_rows">入力件数を入力して確認</span><input id="applyExpectedRows" inputmode="numeric" autocomplete="off"></label>
+    <p data-i18n="apply_transaction_note">既存のトランザクションには反映しません。成功後は未コミットです。確認後にコミットまたはロールバックしてください。別DBとの分散トランザクションではありません。</p>
+    <div class="actions"><button type="button" id="applyCancel" data-i18n="cancel">キャンセル</button><button type="submit" id="applyPreview" data-i18n="review_changes">内容を確認</button><button type="button" id="applyConfirm" data-i18n="apply_confirm" class="primary" hidden>確認した内容を実行</button></div>
+  </form>
+</dialog>
+
+<dialog id="forceStopDlg">
+  <h2 data-i18n="force_stop_title">接続を強制終了しますか？</h2>
+  <p data-i18n="force_stop_warning">実行中の接続を終了します。未コミットの変更が失われる可能性があり、SQLやコミットの結果は不明です。DB側の状態を確認してください。</p>
+  <p id="forceStopTarget" hidden></p>
+  <div class="actions">
+    <button type="button" id="forceStopCancel" class="soft" data-i18n="cancel">キャンセル</button>
+    <button type="button" id="forceStopConfirm" class="primary" data-i18n="force_stop">接続を強制終了</button>
+  </div>
+</dialog>
+<dialog id="connectionConfirmDlg">
+  <h2 data-i18n="connection_confirm_title">接続の確認</h2>
+  <p id="connectionConfirmMessage"></p>
+  <div class="actions">
+    <button type="button" id="connectionConfirmCancel" class="soft" data-i18n="cancel">キャンセル</button>
+    <button type="button" id="connectionConfirmAccept" class="primary" data-i18n="continue">続行</button>
+  </div>
+</dialog>
+<dialog id="closeDlg">
+  <h2 data-i18n="uncommitted_title">未コミットのトランザクション</h2>
+  <p data-i18n="uncommitted_help">終了すると、未コミットの変更は失われます。終了しますか？</p>
+  <div class="actions">
+    <button type="button" id="closeCancel" class="soft" data-i18n="cancel">キャンセル</button>
+    <button type="button" id="closeConfirm" class="primary" data-i18n="exit">終了</button>
+  </div>
+</dialog>
+<dialog id="fileChoiceDlg">
+  <h2 id="fileChoiceTitle"></h2>
+  <p id="fileChoiceMessage"></p>
+  <div id="fileChoiceActions" class="actions"></div>
+</dialog>
+<script src="platform.js"></script>
+<script src="i18n.js"></script>
+<script src="tls-ui.js"></script>
+<dialog id="federatedConfirmDlg" aria-labelledby="federatedConfirmTitle">
+  <form id="federatedConfirmForm" method="dialog">
+    <h2 id="federatedConfirmTitle" data-i18n="update_review">更新内容の確認</h2>
+    <p id="federatedConfirmSummary"></p>
+    <p data-i18n="update_transaction_note">DBへの反映はまだ行っていません。反映後も未コミットです。内容を確認してから、コミットまたはロールバックしてください。</p>
+    <details open><summary data-i18n="before_preview">変更前（先頭50行・50列まで）</summary><div id="federatedBefore" class="update-preview-grid"></div></details>
+    <details open><summary id="federatedAfterTitle" data-i18n="after_preview">反映する内容（先頭50行・50列まで）</summary><div id="federatedAfter" class="update-preview-grid"></div></details>
+    <p class="hint" data-i18n="approval_expiry_note">長い値は先頭200文字を表示します。確認した値を保持して反映します。確認後に対象行や接続先が変わった場合は中止します。有効期限は5分です。</p>
+    <label><span data-i18n="confirm_target_rows">対象件数を入力して確認</span><input id="federatedExpectedRows" inputmode="numeric" autocomplete="off" aria-describedby="federatedConfirmSummary"></label>
+    <div class="actions"><button type="button" id="federatedConfirmCancel" data-i18n="cancel" class="soft">キャンセル</button><button type="submit" id="federatedConfirmApply" data-i18n="confirm_update" class="primary" disabled>この内容で反映</button></div>
+  </form>
+</dialog>
+<script src="optional/plan-advisor.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

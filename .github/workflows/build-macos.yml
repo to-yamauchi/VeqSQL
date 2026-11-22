@@ -1,0 +1,38 @@
+name: "macOS 試験ビルド"
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+
+      - name: Install Rust and Tauri CLI
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add aarch64-apple-darwin
+          cargo install tauri-cli --version 2.12.6 --locked
+
+      - name: Test and build for Apple Silicon
+        run: bash scripts/build-macos.sh aarch64-apple-darwin
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: VeqSQL-macOS-Apple-Silicon
+          path: target/aarch64-apple-darwin/release/bundle/dmg/*.dmg
+          if-no-files-found: error
+          retention-days: 7

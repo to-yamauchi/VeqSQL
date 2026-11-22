@@ -1,0 +1,9 @@
+{
+  "productName": "VeqSQL Release Check",
+  "identifier": "jp.local.safesql-release-check-20261121",
+  "bundle": {
+    "resources": {
+      "worker/VeqSqlOdbcWorker.exe": "VeqSqlOdbcWorker.exe"
+    }
+  }
+}

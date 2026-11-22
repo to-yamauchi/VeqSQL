@@ -1,0 +1,10 @@
+[workspace]
+members = ["core"]
+exclude = ["vendor/tiberius", "vendor/sqlx-postgres", "vendor/sqlx-sqlite", "vendor/sqlx-mysql"]
+resolver = "2"
+
+[patch.crates-io]
+sqlx-core = { path = "vendor/sqlx-core" }
+sqlx-postgres = { path = "vendor/sqlx-postgres" }
+sqlx-sqlite = { path = "vendor/sqlx-sqlite" }
+sqlx-mysql = { path = "vendor/sqlx-mysql" }

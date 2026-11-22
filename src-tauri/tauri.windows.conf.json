@@ -1,0 +1,15 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "bundle": {
+    "targets": ["nsis"],
+    "icon": ["icons/icon.ico"],
+    "windows": {
+      "webviewInstallMode": { "type": "downloadBootstrapper" },
+      "nsis": {
+        "languages": ["Japanese", "English"],
+        "displayLanguageSelector": true,
+        "customLanguageFiles": { "Japanese": "nsis/Japanese.nsh" }
+      }
+    }
+  }
+}

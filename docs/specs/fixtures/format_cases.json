@@ -1,0 +1,14 @@
+[
+  {
+    "input": "select c.id, c.name, o.total from customers c left outer join orders o on o.customer_id = c.id where o.status = :status and o.total between 10 and 20 or c.id in (select customer_id from vip where rank > 3) group by c.id, c.name having count(*) > 1 order by o.total desc limit 50;",
+    "expected": "SELECT\n    c.id,\n    c.name,\n    o.total\nFROM customers c\nLEFT OUTER JOIN orders o ON o.customer_id = c.id\nWHERE o.status = :status\n    AND o.total BETWEEN 10 AND 20\n    OR c.id IN (\n        SELECT customer_id\n        FROM vip\n        WHERE rank > 3\n    )\nGROUP BY c.id, c.name\nHAVING count(*) > 1\nORDER BY o.total DESC\nLIMIT 50;"
+  },
+  {
+    "input": "-- note\nselect count(*), coalesce(a,0) as x, case when a > 1 and b < 2 then 'y;z' else 'n' end, e::int from t; update t set a = 1, b = :b where id = 3; delete from t where x = 1",
+    "expected": "-- note\nSELECT\n    count(*),\n    coalesce(a, 0) AS x,\n    CASE WHEN a > 1 AND b < 2 THEN 'y;z' ELSE 'n' END,\n    e::int\nFROM t;\n\nUPDATE t\nSET\n    a = 1,\n    b = :b\nWHERE id = 3;\n\nDELETE FROM t\nWHERE x = 1"
+  },
+  {
+    "input": "insert into t (a, b) values (1, 'x'), (2, :v)",
+    "expected": "INSERT INTO t (a, b)\nVALUES (1, 'x'), (2, :v)"
+  }
+]

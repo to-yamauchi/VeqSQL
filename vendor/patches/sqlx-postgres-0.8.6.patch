@@ -1,0 +1,115 @@
+--- a/src/connection/establish.rs
++++ b/src/connection/establish.rs
+@@ -135,11 +135,14 @@
+             }
+         }
+ 
++        let mut cancel_options = options.clone();
++        cancel_options.password = None;
+         Ok(PgConnection {
+             inner: Box::new(PgConnectionInner {
+                 stream,
+                 process_id,
+                 secret_key,
++                cancel_options,
+                 transaction_status,
+                 transaction_depth: 0,
+                 pending_ready_for_query_count: 0,
+--- a/src/connection/mod.rs
++++ b/src/connection/mod.rs
+@@ -1,6 +1,7 @@
+ use std::borrow::Cow;
+ use std::fmt::{self, Debug, Formatter};
+ use std::sync::Arc;
++use std::sync::atomic::{AtomicBool, Ordering};
+ 
+ use crate::HashMap;
+ use futures_core::future::BoxFuture;
+@@ -52,6 +53,9 @@
+     // used to send cancel requests
+     #[allow(dead_code)]
+     secret_key: u32,
++    // SafeSQL: connection settings for the independent cancellation socket.
++    // The password is removed when this value is created.
++    cancel_options: PgConnectOptions,
+ 
+     // sequence of statement IDs for use in preparing statements
+     // in PostgreSQL, the statement is prepared to a user-supplied identifier
+@@ -75,7 +79,49 @@
+     log_settings: LogSettings,
+ }
+ 
++/// SafeSQL cancellation transport. A sent request is not proof of cancellation.
++/// Do not start another command until this request and the original command have
++/// both finished; otherwise a late request can affect a subsequent command.
++pub struct PgCancelHandle {
++    options: PgConnectOptions,
++    process_id: u32,
++    secret_key: u32,
++    used: AtomicBool,
++}
++
++impl PgCancelHandle {
++    /// Sends at most one PostgreSQL CancelRequest and waits for its socket to close.
++    /// The caller must still inspect the original connection's response.
++    pub async fn request(&self) -> Result<(), Error> {
++        if self.used.swap(true, Ordering::AcqRel) {
++            return Err(Error::Protocol("cancellation request already used".into()));
++        }
++        let mut stream = PgStream::connect(&self.options).await?;
++        let mut request = [0u8; 16];
++        request[0..4].copy_from_slice(&16u32.to_be_bytes());
++        request[4..8].copy_from_slice(&80877102u32.to_be_bytes());
++        request[8..12].copy_from_slice(&self.process_id.to_be_bytes());
++        request[12..16].copy_from_slice(&self.secret_key.to_be_bytes());
++        stream.write_buffer_mut().put_slice(&request);
++        stream.flush().await?;
++        match stream.read_buffered(1).await {
++            Err(Error::Io(error)) if error.kind() == std::io::ErrorKind::UnexpectedEof => Ok(()),
++            Err(error) => Err(error),
++            Ok(_) => Err(Error::Protocol("unexpected cancellation response".into())),
++        }
++    }
++}
++
+ impl PgConnection {
++    /// Capture a one-shot cancellation handle for this physical connection.
++    pub fn safesql_cancel_handle(&self) -> Option<PgCancelHandle> {
++        (self.inner.process_id != 0).then(|| PgCancelHandle {
++            options: self.inner.cancel_options.clone(),
++            process_id: self.inner.process_id,
++            secret_key: self.inner.secret_key,
++            used: AtomicBool::new(false),
++        })
++    }
+     /// the version number of the server in `libpq` format
+     pub fn server_version_num(&self) -> Option<u32> {
+         self.inner.stream.server_version_num
+@@ -129,6 +175,16 @@
+         self.inner.pending_ready_for_query_count += 1;
+ 
+         Ok(())
++    }
++
++    /// Wait for the server's ReadyForQuery response and report whether its
++    /// transaction is active, including an aborted transaction awaiting rollback.
++    pub async fn safesql_transaction_active(&mut self) -> Result<bool, Error> {
++        self.wait_until_ready().await?;
++        Ok(matches!(
++            self.inner.transaction_status,
++            TransactionStatus::Transaction | TransactionStatus::Error
++        ))
+     }
+ 
+     pub(crate) fn in_transaction(&self) -> bool {
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -48,7 +48,7 @@
+ pub use advisory_lock::{PgAdvisoryLock, PgAdvisoryLockGuard, PgAdvisoryLockKey};
+ pub use arguments::{PgArgumentBuffer, PgArguments};
+ pub use column::PgColumn;
+-pub use connection::PgConnection;
++pub use connection::{PgCancelHandle, PgConnection};
+ pub use copy::{PgCopyIn, PgPoolCopyExt};
+ pub use database::Postgres;
+ pub use error::{PgDatabaseError, PgErrorPosition};

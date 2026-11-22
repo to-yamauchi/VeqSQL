@@ -1,0 +1,8 @@
+{
+  "bundle": {
+    "resources": {
+      "worker/VeqSqlOdbcWorker.exe": "VeqSqlOdbcWorker.exe",
+      "worker/oracle-licenses/": "licenses/oracle/"
+    }
+  }
+}

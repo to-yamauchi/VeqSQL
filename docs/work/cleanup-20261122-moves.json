@@ -1,0 +1,622 @@
+{
+  "files": [
+    {
+      "source": "docs/work/safesql-worker-test-21260.sql",
+      "destination": "_to_delete/stray/safesql-worker-test-21260.sql",
+      "date": "2026-11-22",
+      "reason": "docs/workへ紛れ込んだ試験用SQL。実装からの参照なし。依頼の5件を退避",
+      "bytes": 11,
+      "sha256": "d3cd5042f97738960d802ad6b3a548dfa18152215118ba18f04493bc6944b0e4"
+    },
+    {
+      "source": "docs/work/safesql-worker-test-26460.sql",
+      "destination": "_to_delete/stray/safesql-worker-test-26460.sql",
+      "date": "2026-11-22",
+      "reason": "docs/workへ紛れ込んだ試験用SQL。実装からの参照なし。依頼の5件を退避",
+      "bytes": 11,
+      "sha256": "d3cd5042f97738960d802ad6b3a548dfa18152215118ba18f04493bc6944b0e4"
+    },
+    {
+      "source": "docs/work/safesql-worker-test-31752.sql",
+      "destination": "_to_delete/stray/safesql-worker-test-31752.sql",
+      "date": "2026-11-22",
+      "reason": "docs/workへ紛れ込んだ試験用SQL。実装からの参照なし。依頼の5件を退避",
+      "bytes": 11,
+      "sha256": "d3cd5042f97738960d802ad6b3a548dfa18152215118ba18f04493bc6944b0e4"
+    },
+    {
+      "source": "docs/work/safesql-古い基準-21260.sql",
+      "destination": "_to_delete/stray/safesql-古い基準-21260.sql",
+      "date": "2026-11-22",
+      "reason": "docs/workへ紛れ込んだ試験用SQL。実装からの参照なし。依頼の5件を退避",
+      "bytes": 6,
+      "sha256": "1fb9f4097256db2d7b1e13aff79cee44339891a31c556b9cf6093885773b3618"
+    },
+    {
+      "source": "docs/work/safesql-古い基準-27392.sql",
+      "destination": "_to_delete/stray/safesql-古い基準-27392.sql",
+      "date": "2026-11-22",
+      "reason": "docs/workへ紛れ込んだ試験用SQL。実装からの参照なし。依頼の5件を退避",
+      "bytes": 6,
+      "sha256": "1fb9f4097256db2d7b1e13aff79cee44339891a31c556b9cf6093885773b3618"
+    },
+    {
+      "source": "dist/SafeSQL_0.1.1_RC7_windows-x64_test-kit/01-result.sql",
+      "destination": "_to_delete/dist-old/SafeSQL_0.1.1_RC7_windows-x64_test-kit/01-result.sql",
+      "date": "2026-11-22",
+      "reason": "旧試験キットまたは配布サンプルの複製。原本はsamplesに保持。最新3候補に集約するため退避",
+      "bytes": 214,
+      "sha256": "e80d6582a3dcfc3953b703c8ae56f010a9fc47e1c47a1a1de131fe8571666173"
+    },
+    {
+      "source": "dist/SafeSQL_0.1.1_RC7_windows-x64_test-kit/02-rollback.sql",
+      "destination": "_to_delete/dist-old/SafeSQL_0.1.1_RC7_windows-x64_test-kit/02-rollback.sql",
+      "date": "2026-11-22",
+      "reason": "旧試験キットまたは配布サンプルの複製。原本はsamplesに保持。最新3候補に集約するため退避",
+      "bytes": 275,
+      "sha256": "fd2ae7ff6de70840b6b898b3a06e82f91605fe49970816f092a285a6184e6ef6"
+    },
+    {
+      "source": "dist/SafeSQL_0.1.1_RC7_windows-x64_test-kit/03-stop.sql",
+      "destination": "_to_delete/dist-old/SafeSQL_0.1.1_RC7_windows-x64_test-kit/03-stop.sql",
+      "date": "2026-11-22",
+      "reason": "旧試験キットまたは配布サンプルの複製。原本はsamplesに保持。最新3候補に集約するため退避",
+      "bytes": 408,
+      "sha256": "d2c6f4c5316e0b3b99c94b64a5a9b2dfcd87a00c629495525af448d68548c42f"
+    },
+    {
+      "source": "dist/SafeSQL_0.1.1_RC7_windows-x64_test-kit/04-after-stop.sql",
+      "destination": "_to_delete/dist-old/SafeSQL_0.1.1_RC7_windows-x64_test-kit/04-after-stop.sql",
+      "date": "2026-11-22",
+      "reason": "旧試験キットまたは配布サンプルの複製。原本はsamplesに保持。最新3候補に集約するため退避",
+      "bytes": 152,
+      "sha256": "a241e76b5ded228e4ea78c27ac38def0c28e8ae415a26c7cd16c32f3ed6b3bd0"
+    },
+    {
+      "source": "dist/SafeSQL_0.1.1_RC7_windows-x64_test-kit/optional-access.sql",
+      "destination": "_to_delete/dist-old/SafeSQL_0.1.1_RC7_windows-x64_test-kit/optional-access.sql",
+      "date": "2026-11-22",
+      "reason": "旧試験キットまたは配布サンプルの複製。原本はsamplesに保持。最新3候補に集約するため退避",
+      "bytes": 140,
+      "sha256": "70a57aae256589165d20f8cff15bfe71d512ec904b40ce621da47dd518543b44"
+    },
+    {
+      "source": "dist/SafeSQL_0.1.1_RC7_windows-x64_test-kit/README.txt",
+      "destination": "_to_delete/dist-old/SafeSQL_0.1.1_RC7_windows-x64_test-kit/README.txt",
+      "date": "2026-11-22",
+      "reason": "旧試験キットまたは配布サンプルの複製。原本はsamplesに保持。最新3候補に集約するため退避",
+      "bytes": 3855,
+      "sha256": "20fea6c2fc58e38379c0fe46c33619314b9cb8083348ac9470dce307d14d1f4e"
+    },
+    {
+      "source": "dist/SafeSQL_0.1.1_RC7_windows-x64_test-kit/safesql-acceptance.accdb",
+      "destination": "_to_delete/dist-old/SafeSQL_0.1.1_RC7_windows-x64_test-kit/safesql-acceptance.accdb",
+      "date": "2026-11-22",
+      "reason": "旧試験キットまたは配布サンプルの複製。原本はsamplesに保持。最新3候補に集約するため退避",
+      "bytes": 188416,
+      "sha256": "08f5d69ec0bd77665725e89fd1974ad6cc283c71a85264e8f6aa134129e2bab2"
+    },
+    {
+      "source": "dist/SafeSQL_0.1.1_RC7_windows-x64_test-kit/safesql-acceptance.sqlite3",
+      "destination": "_to_delete/dist-old/SafeSQL_0.1.1_RC7_windows-x64_test-kit/safesql-acceptance.sqlite3",
+      "date": "2026-11-22",
+      "reason": "旧試験キットまたは配布サンプルの複製。原本はsamplesに保持。最新3候補に集約するため退避",
+      "bytes": 12288,
+      "sha256": "1017f9d12ba6e821b949d03b43448edd3b07417ac8d2b132922f4f49e992b75e"
+    },
+    {
+      "source": "dist/SafeSQL_0.1.1_RC7_windows-x64_test-kit/SafeSQL_0.1.1_x64-release-candidate-rc7-setup.exe",
+      "destination": "_to_delete/dist-old/SafeSQL_0.1.1_RC7_windows-x64_test-kit/SafeSQL_0.1.1_x64-release-candidate-rc7-setup.exe",
+      "date": "2026-11-22",
+      "reason": "旧試験キットまたは配布サンプルの複製。原本はsamplesに保持。最新3候補に集約するため退避",
+      "bytes": 7420435,
+      "sha256": "651ff8e091d6c8db56f85f3e47e317ec21d1aaaff5f2e437ea47ce163f7003fe"
+    },
+    {
+      "source": "dist/SafeSQL_0.1.1_RC7_windows-x64_test-kit.zip",
+      "destination": "_to_delete/dist-old/SafeSQL_0.1.1_RC7_windows-x64_test-kit.zip",
+      "date": "2026-11-22",
+      "reason": "旧試験キットまたは配布サンプルの複製。原本はsamplesに保持。最新3候補に集約するため退避",
+      "bytes": 7411545,
+      "sha256": "e08c642f1d287dd7f022168f9a6e3308dc5f646021808a743b0b901ec536843f"
+    },
+    {
+      "source": "dist/SafeSQL_0.1.1_x64-release-candidate-rc6-setup.exe",
+      "destination": "_to_delete/dist-old/SafeSQL_0.1.1_x64-release-candidate-rc6-setup.exe",
+      "date": "2026-11-22",
+      "reason": "旧RC・旧名称の配布物と付属ハッシュ。最新3候補のみ残すため退避",
+      "bytes": 7415381,
+      "sha256": "ddacb0469a0762d59fca6bb0059318bef872369480d0f9827900f4955249a008"
+    },
+    {
+      "source": "dist/SafeSQL_0.1.1_x64-release-candidate-rc7-setup.exe",
+      "destination": "_to_delete/dist-old/SafeSQL_0.1.1_x64-release-candidate-rc7-setup.exe",
+      "date": "2026-11-22",
+      "reason": "旧RC・旧名称の配布物と付属ハッシュ。最新3候補のみ残すため退避",
+      "bytes": 7420435,
+      "sha256": "651ff8e091d6c8db56f85f3e47e317ec21d1aaaff5f2e437ea47ce163f7003fe"
+    },
+    {
+      "source": "dist/SafeSQL_0.1.1_x64-release-candidate-rc8-setup.exe",
+      "destination": "_to_delete/dist-old/SafeSQL_0.1.1_x64-release-candidate-rc8-setup.exe",
+      "date": "2026-11-22",
+      "reason": "旧RC・旧名称の配布物と付属ハッシュ。最新3候補のみ残すため退避",
+      "bytes": 7426859,
+      "sha256": "9e48087dad483f2f52d851e5c2b8c2c5793f6afe1a44fc32e55fe548f77a7d24"
+    },
+    {
+      "source": "dist/VeqSQL_0.1.1_x64-release-candidate-rc10-setup.exe",
+      "destination": "_to_delete/dist-old/VeqSQL_0.1.1_x64-release-candidate-rc10-setup.exe",
+      "date": "2026-11-22",
+      "reason": "旧RC・旧名称の配布物と付属ハッシュ。最新3候補のみ残すため退避",
+      "bytes": 7412108,
+      "sha256": "cd9254f236819c679bb026182a20d851693c4cacde239fb5d95fc5af638c2aec"
+    },
+    {
+      "source": "dist/VeqSQL_0.1.1_x64-release-candidate-rc10-setup.exe.sha256",
+      "destination": "_to_delete/dist-old/VeqSQL_0.1.1_x64-release-candidate-rc10-setup.exe.sha256",
+      "date": "2026-11-22",
+      "reason": "旧RC・旧名称の配布物と付属ハッシュ。最新3候補のみ残すため退避",
+      "bytes": 117,
+      "sha256": "96214b3d8c82f5fc998ea43d81f277f8d5bfe12e44e5125ba90705cca4719b72"
+    },
+    {
+      "source": "dist/VeqSQL_0.1.1_x64-release-candidate-rc11-setup.exe",
+      "destination": "_to_delete/dist-old/VeqSQL_0.1.1_x64-release-candidate-rc11-setup.exe",
+      "date": "2026-11-22",
+      "reason": "旧RC・旧名称の配布物と付属ハッシュ。最新3候補のみ残すため退避",
+      "bytes": 7415829,
+      "sha256": "ebfaac9d553e966a0560301f4ea5fba901209b663a1d9057372e8b95053b19f9"
+    },
+    {
+      "source": "dist/VeqSQL_0.1.1_x64-release-candidate-rc11-setup.exe.sha256",
+      "destination": "_to_delete/dist-old/VeqSQL_0.1.1_x64-release-candidate-rc11-setup.exe.sha256",
+      "date": "2026-11-22",
+      "reason": "旧RC・旧名称の配布物と付属ハッシュ。最新3候補のみ残すため退避",
+      "bytes": 117,
+      "sha256": "dd84b5fec77188e9d8b8e2f1052fa74dc31179c5bf959a2da09c23da01924388"
+    },
+    {
+      "source": "dist/VeqSQL_0.1.1_x64-release-candidate-rc12-setup.exe",
+      "destination": "_to_delete/dist-old/VeqSQL_0.1.1_x64-release-candidate-rc12-setup.exe",
+      "date": "2026-11-22",
+      "reason": "旧RC・旧名称の配布物と付属ハッシュ。最新3候補のみ残すため退避",
+      "bytes": 7474870,
+      "sha256": "43d2a8be7f609ffe5a2680087dd1d64e184d842acc39523b261e7b8b08d437ee"
+    },
+    {
+      "source": "dist/VeqSQL_0.1.1_x64-release-candidate-rc12-setup.exe.sha256",
+      "destination": "_to_delete/dist-old/VeqSQL_0.1.1_x64-release-candidate-rc12-setup.exe.sha256",
+      "date": "2026-11-22",
+      "reason": "旧RC・旧名称の配布物と付属ハッシュ。最新3候補のみ残すため退避",
+      "bytes": 117,
+      "sha256": "a4a283e369a77b947fbec87c3841c9a75e57fbcfc9e548df86b8c7e5c69ae53c"
+    },
+    {
+      "source": "dist/VeqSQL_0.1.1_x64-release-candidate-rc13-setup.exe",
+      "destination": "_to_delete/dist-old/VeqSQL_0.1.1_x64-release-candidate-rc13-setup.exe",
+      "date": "2026-11-22",
+      "reason": "旧RC・旧名称の配布物と付属ハッシュ。最新3候補のみ残すため退避",
+      "bytes": 7482401,
+      "sha256": "3953e6314f727838f34ca144ba14563045c78669ea7235608b6e360632865870"
+    },
+    {
+      "source": "dist/VeqSQL_0.1.1_x64-release-candidate-rc13-setup.exe.sha256",
+      "destination": "_to_delete/dist-old/VeqSQL_0.1.1_x64-release-candidate-rc13-setup.exe.sha256",
+      "date": "2026-11-22",
+      "reason": "旧RC・旧名称の配布物と付属ハッシュ。最新3候補のみ残すため退避",
+      "bytes": 117,
+      "sha256": "5688dbd8b382b298f7579945b8c2c55a5207762c862a931c242e4784a3b1ab1b"
+    },
+    {
+      "source": "dist/VeqSQL_0.1.1_x64-release-candidate-rc14-setup.exe",
+      "destination": "_to_delete/dist-old/VeqSQL_0.1.1_x64-release-candidate-rc14-setup.exe",
+      "date": "2026-11-22",
+      "reason": "旧RC・旧名称の配布物と付属ハッシュ。最新3候補のみ残すため退避",
+      "bytes": 7850013,
+      "sha256": "98dcb062c65da4a6d14bdfe585e00d00350f593d4192a7608b1d1a9a28d49e08"
+    },
+    {
+      "source": "dist/VeqSQL_0.1.1_x64-release-candidate-rc14-setup.exe.sha256",
+      "destination": "_to_delete/dist-old/VeqSQL_0.1.1_x64-release-candidate-rc14-setup.exe.sha256",
+      "date": "2026-11-22",
+      "reason": "旧RC・旧名称の配布物と付属ハッシュ。最新3候補のみ残すため退避",
+      "bytes": 117,
+      "sha256": "c25ffb41cf4fa3e75c7c642a4badb4718cf29f2f18dc4abc40a5d656f85c572d"
+    },
+    {
+      "source": "dist/VeqSQL_0.1.1_x64-release-candidate-rc15-setup.exe",
+      "destination": "_to_delete/dist-old/VeqSQL_0.1.1_x64-release-candidate-rc15-setup.exe",
+      "date": "2026-11-22",
+      "reason": "旧RC・旧名称の配布物と付属ハッシュ。最新3候補のみ残すため退避",
+      "bytes": 10479962,
+      "sha256": "0b858749a7dd0d74c6cbcf7ad672084b7358913592bb9cdbaa00d936b08893cf"
+    },
+    {
+      "source": "dist/VeqSQL_0.1.1_x64-release-candidate-rc16-setup.exe",
+      "destination": "_to_delete/dist-old/VeqSQL_0.1.1_x64-release-candidate-rc16-setup.exe",
+      "date": "2026-11-22",
+      "reason": "旧RC・旧名称の配布物と付属ハッシュ。最新3候補のみ残すため退避",
+      "bytes": 10501975,
+      "sha256": "0ccafe591b69364a5c12853a2a093d4496c45e41ee112e8d791bb71d4ff11ed5"
+    },
+    {
+      "source": "dist/VeqSQL_0.1.1_x64-release-candidate-rc16-setup.exe.sha256",
+      "destination": "_to_delete/dist-old/VeqSQL_0.1.1_x64-release-candidate-rc16-setup.exe.sha256",
+      "date": "2026-11-22",
+      "reason": "旧RC・旧名称の配布物と付属ハッシュ。最新3候補のみ残すため退避",
+      "bytes": 117,
+      "sha256": "4e66600ab3594d7d43769d0f69ddeb2dd3fe1ff066107573a8137ee33b66b634"
+    },
+    {
+      "source": "dist/VeqSQL_0.1.1_x64-release-candidate-rc17-setup.exe",
+      "destination": "_to_delete/dist-old/VeqSQL_0.1.1_x64-release-candidate-rc17-setup.exe",
+      "date": "2026-11-22",
+      "reason": "旧RC・旧名称の配布物と付属ハッシュ。最新3候補のみ残すため退避",
+      "bytes": 10492820,
+      "sha256": "48514cd78b21f6f5f52d3adc3aa115492a1b52e5ed9aae79217391fba6b09056"
+    },
+    {
+      "source": "dist/VeqSQL_0.1.1_x64-release-candidate-rc17-setup.exe.sha256",
+      "destination": "_to_delete/dist-old/VeqSQL_0.1.1_x64-release-candidate-rc17-setup.exe.sha256",
+      "date": "2026-11-22",
+      "reason": "旧RC・旧名称の配布物と付属ハッシュ。最新3候補のみ残すため退避",
+      "bytes": 117,
+      "sha256": "3aff05983c611db126753ff09f25d723de38ee1fa2a28c10ce71a0e8ac49e390"
+    },
+    {
+      "source": "dist/VeqSQL_0.1.1_x64-release-candidate-rc18-setup.exe",
+      "destination": "_to_delete/dist-old/VeqSQL_0.1.1_x64-release-candidate-rc18-setup.exe",
+      "date": "2026-11-22",
+      "reason": "旧RC・旧名称の配布物と付属ハッシュ。最新3候補のみ残すため退避",
+      "bytes": 10519845,
+      "sha256": "270ae7e31c526bbc04356055d4613b28626a8a335b595a6ec843c3eed271d82b"
+    },
+    {
+      "source": "dist/VeqSQL_0.1.1_x64-release-candidate-rc18-setup.exe.sha256",
+      "destination": "_to_delete/dist-old/VeqSQL_0.1.1_x64-release-candidate-rc18-setup.exe.sha256",
+      "date": "2026-11-22",
+      "reason": "旧RC・旧名称の配布物と付属ハッシュ。最新3候補のみ残すため退避",
+      "bytes": 117,
+      "sha256": "c9b7d956359c114723c22c333f9feddb47585fa284b3251235628caffa712480"
+    },
+    {
+      "source": "dist/VeqSQL_0.1.1_x64-release-candidate-rc9-setup.exe",
+      "destination": "_to_delete/dist-old/VeqSQL_0.1.1_x64-release-candidate-rc9-setup.exe",
+      "date": "2026-11-22",
+      "reason": "旧RC・旧名称の配布物と付属ハッシュ。最新3候補のみ残すため退避",
+      "bytes": 7427795,
+      "sha256": "51eeb8046d227940ff17d2ac599f40322c2a9979f41876b5621a0350e8a41f58"
+    },
+    {
+      "source": "dist/VeqSQL_0.1.1_x64-release-candidate-rc9-setup.exe.sha256",
+      "destination": "_to_delete/dist-old/VeqSQL_0.1.1_x64-release-candidate-rc9-setup.exe.sha256",
+      "date": "2026-11-22",
+      "reason": "旧RC・旧名称の配布物と付属ハッシュ。最新3候補のみ残すため退避",
+      "bytes": 116,
+      "sha256": "e34cbe2d981a53c0018c01869f4986a7031b6a320b8259705437c72949b4e0b3"
+    },
+    {
+      "source": "dist/VeqSQL_Access_Sample.zip",
+      "destination": "_to_delete/dist-old/VeqSQL_Access_Sample.zip",
+      "date": "2026-11-22",
+      "reason": "旧試験キットまたは配布サンプルの複製。原本はsamplesに保持。最新3候補に集約するため退避",
+      "bytes": 12888,
+      "sha256": "a3f6f863fc3949d3c825cd80618eb00a0867d8ea2fb8755cb39adbb92cf3b16d"
+    },
+    {
+      "source": "dist/VeqSQL_Access_Sample.zip.sha256",
+      "destination": "_to_delete/dist-old/VeqSQL_Access_Sample.zip.sha256",
+      "date": "2026-11-22",
+      "reason": "旧試験キットまたは配布サンプルの複製。原本はsamplesに保持。最新3候補に集約するため退避",
+      "bytes": 92,
+      "sha256": "86b2d0f2f9ac49fd658d86586a61eceb6977601199afeb7619f6e092a5c30c27"
+    },
+    {
+      "source": "dist/VeqSQL_CrossDatabase_Samples/Access/01-read.sql",
+      "destination": "_to_delete/dist-old/VeqSQL_CrossDatabase_Samples/Access/01-read.sql",
+      "date": "2026-11-22",
+      "reason": "旧試験キットまたは配布サンプルの複製。原本はsamplesに保持。最新3候補に集約するため退避",
+      "bytes": 545,
+      "sha256": "831d27f432f7c52ce622a19137d503b4b8271d6c9c7b9f1f8ca0042223ea7801"
+    },
+    {
+      "source": "dist/VeqSQL_CrossDatabase_Samples/Access/02-update.sql",
+      "destination": "_to_delete/dist-old/VeqSQL_CrossDatabase_Samples/Access/02-update.sql",
+      "date": "2026-11-22",
+      "reason": "旧試験キットまたは配布サンプルの複製。原本はsamplesに保持。最新3候補に集約するため退避",
+      "bytes": 143,
+      "sha256": "3b81c650980ba7d862914e7b5b78dd60c37c21690099a29fa9111a8001dec296"
+    },
+    {
+      "source": "dist/VeqSQL_CrossDatabase_Samples/Access/03-parameters.sql",
+      "destination": "_to_delete/dist-old/VeqSQL_CrossDatabase_Samples/Access/03-parameters.sql",
+      "date": "2026-11-22",
+      "reason": "旧試験キットまたは配布サンプルの複製。原本はsamplesに保持。最新3候補に集約するため退避",
+      "bytes": 65,
+      "sha256": "4c1bea38ad03aa4fcc022cfb1bba103b9cc52e4b9e25fad6a8389340e1bf07ff"
+    },
+    {
+      "source": "dist/VeqSQL_CrossDatabase_Samples/Access/create-sample.ps1",
+      "destination": "_to_delete/dist-old/VeqSQL_CrossDatabase_Samples/Access/create-sample.ps1",
+      "date": "2026-11-22",
+      "reason": "旧試験キットまたは配布サンプルの複製。原本はsamplesに保持。最新3候補に集約するため退避",
+      "bytes": 2580,
+      "sha256": "9025148c99f4cd589e796710cde77b74aca65727eedb8cc24784c26d4b6d6862"
+    },
+    {
+      "source": "dist/VeqSQL_CrossDatabase_Samples/Access/README.md",
+      "destination": "_to_delete/dist-old/VeqSQL_CrossDatabase_Samples/Access/README.md",
+      "date": "2026-11-22",
+      "reason": "旧試験キットまたは配布サンプルの複製。原本はsamplesに保持。最新3候補に集約するため退避",
+      "bytes": 3287,
+      "sha256": "4dbaece7542b05508461d4820568ac5efb1c94ebe149bdbbf7e281855cd0b9f3"
+    },
+    {
+      "source": "dist/VeqSQL_CrossDatabase_Samples/Access/seed.sql",
+      "destination": "_to_delete/dist-old/VeqSQL_CrossDatabase_Samples/Access/seed.sql",
+      "date": "2026-11-22",
+      "reason": "旧試験キットまたは配布サンプルの複製。原本はsamplesに保持。最新3候補に集約するため退避",
+      "bytes": 3019,
+      "sha256": "0647327b2f70c6a2a6db54cb518717428d2461285c44168a1f45ab36511b27fa"
+    },
+    {
+      "source": "dist/VeqSQL_CrossDatabase_Samples/Access/VeqSQL_Sample.accdb",
+      "destination": "_to_delete/dist-old/VeqSQL_CrossDatabase_Samples/Access/VeqSQL_Sample.accdb",
+      "date": "2026-11-22",
+      "reason": "旧試験キットまたは配布サンプルの複製。原本はsamplesに保持。最新3候補に集約するため退避",
+      "bytes": 282624,
+      "sha256": "326556f77f71de5e0419513b958daa8c0c059dba02a4b4bfb7a047fa9cc8d463"
+    },
+    {
+      "source": "dist/VeqSQL_CrossDatabase_Samples/Access/verify-sample.ps1",
+      "destination": "_to_delete/dist-old/VeqSQL_CrossDatabase_Samples/Access/verify-sample.ps1",
+      "date": "2026-11-22",
+      "reason": "旧試験キットまたは配布サンプルの複製。原本はsamplesに保持。最新3候補に集約するため退避",
+      "bytes": 2707,
+      "sha256": "ea1ae8f31591dec5af9febcbeaf67f057102f32b54b871aef206d2b74e7b2bff"
+    },
+    {
+      "source": "dist/VeqSQL_CrossDatabase_Samples/CrossDatabase/01-join-update-source.sql",
+      "destination": "_to_delete/dist-old/VeqSQL_CrossDatabase_Samples/CrossDatabase/01-join-update-source.sql",
+      "date": "2026-11-22",
+      "reason": "旧試験キットまたは配布サンプルの複製。原本はsamplesに保持。最新3候補に集約するため退避",
+      "bytes": 555,
+      "sha256": "6087e3d28a8d01143527062dec4a534bc177e985a88a2d43094c4a1f03ebfc16"
+    },
+    {
+      "source": "dist/VeqSQL_CrossDatabase_Samples/CrossDatabase/02-insert-source.sql",
+      "destination": "_to_delete/dist-old/VeqSQL_CrossDatabase_Samples/CrossDatabase/02-insert-source.sql",
+      "date": "2026-11-22",
+      "reason": "旧試験キットまたは配布サンプルの複製。原本はsamplesに保持。最新3候補に集約するため退避",
+      "bytes": 344,
+      "sha256": "3dd9aa37eaf0687c967845e300b5448b76fbf2ae9a6338156920dd20bb6d92ce"
+    },
+    {
+      "source": "dist/VeqSQL_CrossDatabase_Samples/CrossDatabase/03-compare.sql",
+      "destination": "_to_delete/dist-old/VeqSQL_CrossDatabase_Samples/CrossDatabase/03-compare.sql",
+      "date": "2026-11-22",
+      "reason": "旧試験キットまたは配布サンプルの複製。原本はsamplesに保持。最新3候補に集約するため退避",
+      "bytes": 527,
+      "sha256": "226cecd31e0eff4530f970de681e20fda40fccd7099320c1944d02773e9aaf4e"
+    },
+    {
+      "source": "dist/VeqSQL_CrossDatabase_Samples/CrossDatabase/README.md",
+      "destination": "_to_delete/dist-old/VeqSQL_CrossDatabase_Samples/CrossDatabase/README.md",
+      "date": "2026-11-22",
+      "reason": "旧試験キットまたは配布サンプルの複製。原本はsamplesに保持。最新3候補に集約するため退避",
+      "bytes": 2442,
+      "sha256": "3e2c261eac9c2d5587f46f49b4d47ce34f72b7e768c767980416676ad7558da1"
+    },
+    {
+      "source": "dist/VeqSQL_CrossDatabase_Samples/CrossDatabase/VeqSQL_CrossDatabase.sqlite",
+      "destination": "_to_delete/dist-old/VeqSQL_CrossDatabase_Samples/CrossDatabase/VeqSQL_CrossDatabase.sqlite",
+      "date": "2026-11-22",
+      "reason": "旧試験キットまたは配布サンプルの複製。原本はsamplesに保持。最新3候補に集約するため退避",
+      "bytes": 12288,
+      "sha256": "721581ff6f35122fda9fa0eede784e40c1f9aa14fa939eda47f357f6bd0e3884"
+    },
+    {
+      "source": "dist/VeqSQL_CrossDatabase_Samples.zip",
+      "destination": "_to_delete/dist-old/VeqSQL_CrossDatabase_Samples.zip",
+      "date": "2026-11-22",
+      "reason": "旧試験キットまたは配布サンプルの複製。原本はsamplesに保持。最新3候補に集約するため退避",
+      "bytes": 16172,
+      "sha256": "8cc131453d91c6aaeac343fe0bdeee823c7732cefe27c0ecf16dfb628d7de3aa"
+    },
+    {
+      "source": "dist/VeqSQL_CrossDatabase_Samples.zip.sha256",
+      "destination": "_to_delete/dist-old/VeqSQL_CrossDatabase_Samples.zip.sha256",
+      "date": "2026-11-22",
+      "reason": "旧試験キットまたは配布サンプルの複製。原本はsamplesに保持。最新3候補に集約するため退避",
+      "bytes": 100,
+      "sha256": "7f3649b50eedc88627804218da197be2f4cca441d6368ccd571bb16cfb40636c"
+    },
+    {
+      "source": "dist/VeqSQL_CrossDatabase_Samples_RC14.zip",
+      "destination": "_to_delete/dist-old/VeqSQL_CrossDatabase_Samples_RC14.zip",
+      "date": "2026-11-22",
+      "reason": "旧試験キットまたは配布サンプルの複製。原本はsamplesに保持。最新3候補に集約するため退避",
+      "bytes": 17674,
+      "sha256": "4974fac3415a2b90ed52873ba82c39e0d503f802bb8cc4843d05103b73a55d8b"
+    },
+    {
+      "source": "dist/VeqSQL_CrossDatabase_Samples_RC14.zip.sha256",
+      "destination": "_to_delete/dist-old/VeqSQL_CrossDatabase_Samples_RC14.zip.sha256",
+      "date": "2026-11-22",
+      "reason": "旧試験キットまたは配布サンプルの複製。原本はsamplesに保持。最新3候補に集約するため退避",
+      "bytes": 105,
+      "sha256": "0720ac2e9e96e18773efe6cdeef9bfa58b620de718966c18c9f644ea83b5dacf"
+    },
+    {
+      "source": "dist/VeqSQL_CrossDatabase_Samples_RC16.zip",
+      "destination": "_to_delete/dist-old/VeqSQL_CrossDatabase_Samples_RC16.zip",
+      "date": "2026-11-22",
+      "reason": "旧試験キットまたは配布サンプルの複製。原本はsamplesに保持。最新3候補に集約するため退避",
+      "bytes": 17779,
+      "sha256": "fb80fe303f3c92d565e2eaf82b1c625995d37327df07a796fc854adfad3ecb28"
+    },
+    {
+      "source": "dist/VeqSQL_CrossDatabase_Samples_RC16.zip.sha256",
+      "destination": "_to_delete/dist-old/VeqSQL_CrossDatabase_Samples_RC16.zip.sha256",
+      "date": "2026-11-22",
+      "reason": "旧試験キットまたは配布サンプルの複製。原本はsamplesに保持。最新3候補に集約するため退避",
+      "bytes": 105,
+      "sha256": "62b294238227c6bbf5f27c04811f3244e561efc2e149f4c9e91d13bb88947d03"
+    }
+  ],
+  "units": [
+    {
+      "source": "docs/work/safesql-worker-test-21260.sql",
+      "destination": "_to_delete/stray/safesql-worker-test-21260.sql"
+    },
+    {
+      "source": "docs/work/safesql-worker-test-26460.sql",
+      "destination": "_to_delete/stray/safesql-worker-test-26460.sql"
+    },
+    {
+      "source": "docs/work/safesql-worker-test-31752.sql",
+      "destination": "_to_delete/stray/safesql-worker-test-31752.sql"
+    },
+    {
+      "source": "docs/work/safesql-古い基準-21260.sql",
+      "destination": "_to_delete/stray/safesql-古い基準-21260.sql"
+    },
+    {
+      "source": "docs/work/safesql-古い基準-27392.sql",
+      "destination": "_to_delete/stray/safesql-古い基準-27392.sql"
+    },
+    {
+      "source": "dist/SafeSQL_0.1.1_RC7_windows-x64_test-kit",
+      "destination": "_to_delete/dist-old/SafeSQL_0.1.1_RC7_windows-x64_test-kit"
+    },
+    {
+      "source": "dist/SafeSQL_0.1.1_RC7_windows-x64_test-kit.zip",
+      "destination": "_to_delete/dist-old/SafeSQL_0.1.1_RC7_windows-x64_test-kit.zip"
+    },
+    {
+      "source": "dist/SafeSQL_0.1.1_x64-release-candidate-rc6-setup.exe",
+      "destination": "_to_delete/dist-old/SafeSQL_0.1.1_x64-release-candidate-rc6-setup.exe"
+    },
+    {
+      "source": "dist/SafeSQL_0.1.1_x64-release-candidate-rc7-setup.exe",
+      "destination": "_to_delete/dist-old/SafeSQL_0.1.1_x64-release-candidate-rc7-setup.exe"
+    },
+    {
+      "source": "dist/SafeSQL_0.1.1_x64-release-candidate-rc8-setup.exe",
+      "destination": "_to_delete/dist-old/SafeSQL_0.1.1_x64-release-candidate-rc8-setup.exe"
+    },
+    {
+      "source": "dist/VeqSQL_0.1.1_x64-release-candidate-rc10-setup.exe",
+      "destination": "_to_delete/dist-old/VeqSQL_0.1.1_x64-release-candidate-rc10-setup.exe"
+    },
+    {
+      "source": "dist/VeqSQL_0.1.1_x64-release-candidate-rc10-setup.exe.sha256",
+      "destination": "_to_delete/dist-old/VeqSQL_0.1.1_x64-release-candidate-rc10-setup.exe.sha256"
+    },
+    {
+      "source": "dist/VeqSQL_0.1.1_x64-release-candidate-rc11-setup.exe",
+      "destination": "_to_delete/dist-old/VeqSQL_0.1.1_x64-release-candidate-rc11-setup.exe"
+    },
+    {
+      "source": "dist/VeqSQL_0.1.1_x64-release-candidate-rc11-setup.exe.sha256",
+      "destination": "_to_delete/dist-old/VeqSQL_0.1.1_x64-release-candidate-rc11-setup.exe.sha256"
+    },
+    {
+      "source": "dist/VeqSQL_0.1.1_x64-release-candidate-rc12-setup.exe",
+      "destination": "_to_delete/dist-old/VeqSQL_0.1.1_x64-release-candidate-rc12-setup.exe"
+    },
+    {
+      "source": "dist/VeqSQL_0.1.1_x64-release-candidate-rc12-setup.exe.sha256",
+      "destination": "_to_delete/dist-old/VeqSQL_0.1.1_x64-release-candidate-rc12-setup.exe.sha256"
+    },
+    {
+      "source": "dist/VeqSQL_0.1.1_x64-release-candidate-rc13-setup.exe",
+      "destination": "_to_delete/dist-old/VeqSQL_0.1.1_x64-release-candidate-rc13-setup.exe"
+    },
+    {
+      "source": "dist/VeqSQL_0.1.1_x64-release-candidate-rc13-setup.exe.sha256",
+      "destination": "_to_delete/dist-old/VeqSQL_0.1.1_x64-release-candidate-rc13-setup.exe.sha256"
+    },
+    {
+      "source": "dist/VeqSQL_0.1.1_x64-release-candidate-rc14-setup.exe",
+      "destination": "_to_delete/dist-old/VeqSQL_0.1.1_x64-release-candidate-rc14-setup.exe"
+    },
+    {
+      "source": "dist/VeqSQL_0.1.1_x64-release-candidate-rc14-setup.exe.sha256",
+      "destination": "_to_delete/dist-old/VeqSQL_0.1.1_x64-release-candidate-rc14-setup.exe.sha256"
+    },
+    {
+      "source": "dist/VeqSQL_0.1.1_x64-release-candidate-rc15-setup.exe",
+      "destination": "_to_delete/dist-old/VeqSQL_0.1.1_x64-release-candidate-rc15-setup.exe"
+    },
+    {
+      "source": "dist/VeqSQL_0.1.1_x64-release-candidate-rc16-setup.exe",
+      "destination": "_to_delete/dist-old/VeqSQL_0.1.1_x64-release-candidate-rc16-setup.exe"
+    },
+    {
+      "source": "dist/VeqSQL_0.1.1_x64-release-candidate-rc16-setup.exe.sha256",
+      "destination": "_to_delete/dist-old/VeqSQL_0.1.1_x64-release-candidate-rc16-setup.exe.sha256"
+    },
+    {
+      "source": "dist/VeqSQL_0.1.1_x64-release-candidate-rc17-setup.exe",
+      "destination": "_to_delete/dist-old/VeqSQL_0.1.1_x64-release-candidate-rc17-setup.exe"
+    },
+    {
+      "source": "dist/VeqSQL_0.1.1_x64-release-candidate-rc17-setup.exe.sha256",
+      "destination": "_to_delete/dist-old/VeqSQL_0.1.1_x64-release-candidate-rc17-setup.exe.sha256"
+    },
+    {
+      "source": "dist/VeqSQL_0.1.1_x64-release-candidate-rc18-setup.exe",
+      "destination": "_to_delete/dist-old/VeqSQL_0.1.1_x64-release-candidate-rc18-setup.exe"
+    },
+    {
+      "source": "dist/VeqSQL_0.1.1_x64-release-candidate-rc18-setup.exe.sha256",
+      "destination": "_to_delete/dist-old/VeqSQL_0.1.1_x64-release-candidate-rc18-setup.exe.sha256"
+    },
+    {
+      "source": "dist/VeqSQL_0.1.1_x64-release-candidate-rc9-setup.exe",
+      "destination": "_to_delete/dist-old/VeqSQL_0.1.1_x64-release-candidate-rc9-setup.exe"
+    },
+    {
+      "source": "dist/VeqSQL_0.1.1_x64-release-candidate-rc9-setup.exe.sha256",
+      "destination": "_to_delete/dist-old/VeqSQL_0.1.1_x64-release-candidate-rc9-setup.exe.sha256"
+    },
+    {
+      "source": "dist/VeqSQL_Access_Sample.zip",
+      "destination": "_to_delete/dist-old/VeqSQL_Access_Sample.zip"
+    },
+    {
+      "source": "dist/VeqSQL_Access_Sample.zip.sha256",
+      "destination": "_to_delete/dist-old/VeqSQL_Access_Sample.zip.sha256"
+    },
+    {
+      "source": "dist/VeqSQL_CrossDatabase_Samples",
+      "destination": "_to_delete/dist-old/VeqSQL_CrossDatabase_Samples"
+    },
+    {
+      "source": "dist/VeqSQL_CrossDatabase_Samples.zip",
+      "destination": "_to_delete/dist-old/VeqSQL_CrossDatabase_Samples.zip"
+    },
+    {
+      "source": "dist/VeqSQL_CrossDatabase_Samples.zip.sha256",
+      "destination": "_to_delete/dist-old/VeqSQL_CrossDatabase_Samples.zip.sha256"
+    },
+    {
+      "source": "dist/VeqSQL_CrossDatabase_Samples_RC14.zip",
+      "destination": "_to_delete/dist-old/VeqSQL_CrossDatabase_Samples_RC14.zip"
+    },
+    {
+      "source": "dist/VeqSQL_CrossDatabase_Samples_RC14.zip.sha256",
+      "destination": "_to_delete/dist-old/VeqSQL_CrossDatabase_Samples_RC14.zip.sha256"
+    },
+    {
+      "source": "dist/VeqSQL_CrossDatabase_Samples_RC16.zip",
+      "destination": "_to_delete/dist-old/VeqSQL_CrossDatabase_Samples_RC16.zip"
+    },
+    {
+      "source": "dist/VeqSQL_CrossDatabase_Samples_RC16.zip.sha256",
+      "destination": "_to_delete/dist-old/VeqSQL_CrossDatabase_Samples_RC16.zip.sha256"
+    }
+  ]
+}

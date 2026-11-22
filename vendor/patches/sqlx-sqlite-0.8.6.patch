@@ -1,0 +1,12 @@
+--- a/src/connection/mod.rs
++++ b/src/connection/mod.rs
+@@ -553,7 +553,8 @@
+         self.guard.handle.last_error()
+     }
+ 
+-    pub(crate) fn in_transaction(&mut self) -> bool {
++    /// Return the SQLite connection's current transaction state.
++    pub fn in_transaction(&mut self) -> bool {
+         let ret = unsafe { sqlite3_get_autocommit(self.as_raw_handle().as_ptr()) };
+         ret == 0
+     }

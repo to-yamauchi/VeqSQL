@@ -1,0 +1,48 @@
+﻿[package]
+name = "safesql-core"
+version = "0.1.0"
+edition = "2021"
+description = "メモリセーフなDB接続コア（骨組み。内部実装は HANDOFF.md を参照）"
+
+# ドライバーはfeature単位で有効化する。現在使用する依存は以下に定義する。
+[features]
+default = ["sqlite"]
+sqlite = ["dep:sqlx", "dep:futures-util", "dep:sqlparser", "sqlx/sqlite"]
+mysql = ["dep:sqlx", "dep:sqlparser", "dep:futures-util", "sqlx/mysql", "sqlx/chrono", "sqlx/rust_decimal", "sqlx/json", "sqlx/tls-rustls"]
+postgres = ["dep:sqlx", "dep:futures-util", "dep:uuid", "dep:tokio", "tokio/time", "sqlx/postgres", "sqlx/chrono", "sqlx/rust_decimal", "sqlx/bigdecimal", "sqlx/uuid", "sqlx/json", "sqlx/tls-rustls"]
+mssql = ["dep:tiberius", "dep:tokio", "dep:tokio-util", "dep:futures-util"]
+odbc = ["dep:odbc-api", "dep:tokio"]
+odbc-worker-experimental = ["odbc", "dep:base64"]
+
+[dependencies]
+base64 = { version = "0.22", optional = true }
+rust_xlsxwriter = "0.82"
+unicode-width = "0.2"
+encoding_rs = "0.8"
+sha2 = "0.10"
+tempfile = "3"
+sqlx = { version = "0.8", optional = true, default-features = false, features = ["runtime-tokio"] }
+futures-util = { version = "0.3", optional = true }
+sqlparser = { version = "0.64", optional = true, features = ["visitor"] }
+uuid = { version = "1", optional = true }
+tiberius = { version = "=0.12.3", path = "../vendor/tiberius", optional = true, default-features = false, features = ["tds73", "rustls", "chrono", "rust_decimal", "winauth"] }
+tokio = { version = "1", optional = true, features = ["net", "rt", "sync"] }
+tokio-util = { version = "0.7", optional = true, features = ["compat"] }
+async-trait = "0.1"
+chrono = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+keyring = { version = "3", features = ["windows-native", "apple-native", "linux-native"] }
+
+[target.'cfg(windows)'.dependencies]
+odbc-api = { version = "30.1", optional = true, default-features = false, features = ["odbc_version_3_80"] }
+
+[dev-dependencies]
+base64 = "0.22"
+calamine = "0.31"
+tokio = { version = "1", features = ["rt", "macros"] }
+url = "2"
+percent-encoding = "2"
+connection-string = "0.2"
+

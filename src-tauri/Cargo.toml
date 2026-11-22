@@ -1,0 +1,32 @@
+[package]
+name = "safesql-app"
+version = "0.1.1"
+edition = "2021"
+
+# ワークスペース(core)から独立させる。Linux開発環境でcoreだけをビルド/テストできるようにするため。
+[workspace]
+
+[features]
+experimental-odbc-worker = ["safesql-core/odbc-worker-experimental"]
+packaged-odbc-worker = ["experimental-odbc-worker"]
+release-safe = ["packaged-odbc-worker"]
+
+[patch.crates-io]
+sqlx-core = { path = "../vendor/sqlx-core" }
+sqlx-postgres = { path = "../vendor/sqlx-postgres" }
+sqlx-sqlite = { path = "../vendor/sqlx-sqlite" }
+sqlx-mysql = { path = "../vendor/sqlx-mysql" }
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+safesql-core = { path = "../core", features = ["mysql", "postgres", "mssql", "odbc"] }
+
+[dev-dependencies]
+calamine = "0.31"
+tempfile = "3"

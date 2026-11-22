@@ -1,0 +1,12 @@
+--- a/src/connection/mod.rs
++++ b/src/connection/mod.rs
+@@ -45,7 +45,8 @@
+ }
+ 
+ impl MySqlConnection {
+-    pub(crate) fn in_transaction(&self) -> bool {
++    /// Report the transaction flag from the most recent server response.
++    pub fn in_transaction(&self) -> bool {
+         self.inner
+             .status_flags
+             .intersects(Status::SERVER_STATUS_IN_TRANS)

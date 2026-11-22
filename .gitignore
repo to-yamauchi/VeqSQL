@@ -1,0 +1,12 @@
+target/
+node_modules/
+dist/
+_to_delete/
+*.tmp
+src-tauri/gen/
+
+# TLS test keys remain on disk; never include private material in Git.
+/vendor/tiberius/docker/certs/customCA.key
+/vendor/tiberius/docker/certs/server.key
+/vendor/tiberius/docker/certs/server.pem
+/vendor/tiberius/docker/certs/passphrase.txt

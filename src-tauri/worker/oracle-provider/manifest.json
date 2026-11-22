@@ -1,0 +1,114 @@
+﻿[
+    {
+        "file":  "Microsoft.Bcl.AsyncInterfaces.dll",
+        "package":  "Microsoft.Bcl.AsyncInterfaces.10.0.9",
+        "framework":  "net462",
+        "sha256":  "F251C93B08880A46320D6CC6E0D9225630794464F86E6E2729036F48124B331C",
+        "source":  "https://www.nuget.org/packages/Microsoft.Bcl.AsyncInterfaces/10.0.9",
+        "package_sha256":  "82BCF210D6C573B0ADD1D8265204A7D53AF79DD3357DD9501A24812F362D0BD7"
+    },
+    {
+        "file":  "Oracle.ManagedDataAccess.dll",
+        "package":  "Oracle.ManagedDataAccess.23.26.400",
+        "framework":  "net472",
+        "sha256":  "F16E5ED9CD2C6851ADA8B6049A76E71CAE6AF9DA518BD1B9C2DAC6AF8D5F0E49",
+        "source":  "https://www.nuget.org/packages/Oracle.ManagedDataAccess/23.26.400",
+        "package_sha256":  "824E525445C8508BB6DA2200D327646C27B74C675D7FA90565884499EADC2249"
+    },
+    {
+        "file":  "System.Buffers.dll",
+        "package":  "System.Buffers.4.6.1",
+        "framework":  "net462",
+        "sha256":  "2D78D770C9CB997199154AE8C018B9F1D1EFBC86729F7264DDE6DBAD2A12CAC3",
+        "source":  "https://www.nuget.org/packages/System.Buffers/4.6.1",
+        "package_sha256":  "B00451E91D016FBEC091AD1E361F3A7015E1D91D4047F7E48A74455B2A673D79"
+    },
+    {
+        "file":  "System.Collections.Immutable.dll",
+        "package":  "System.Collections.Immutable.10.0.3",
+        "framework":  "net462",
+        "sha256":  "8C0F09A8B1FD730DA3F3D2C4C831CDD76E3FCA6BC588523D8F7EACF16D5A24E9",
+        "source":  "https://www.nuget.org/packages/System.Collections.Immutable/10.0.3",
+        "package_sha256":  "E8B95D3EA703F97D78D0BCE1987B07303E5FA26D718ABE00B68F226D7459B02B"
+    },
+    {
+        "file":  "System.Diagnostics.DiagnosticSource.dll",
+        "package":  "System.Diagnostics.DiagnosticSource.6.0.2",
+        "framework":  "net461",
+        "sha256":  "ADFDD696119A96761D680C9B30EF8CF908BF45088321239B3EB377D6947AF594",
+        "source":  "https://www.nuget.org/packages/System.Diagnostics.DiagnosticSource/6.0.2",
+        "package_sha256":  "9D4646D01588860DA962F8FA83EAEDA1EF104EAD85455F9CB91E7985D964B9D2"
+    },
+    {
+        "file":  "System.Formats.Asn1.dll",
+        "package":  "System.Formats.Asn1.8.0.1",
+        "framework":  "net462",
+        "sha256":  "84692333CD9E3D9EF2761722A853DC88A412E1E71809744E18639A293C218C8E",
+        "source":  "https://www.nuget.org/packages/System.Formats.Asn1/8.0.1",
+        "package_sha256":  "99ACBF5A0F9EB269B5375E244131B81123018BE19028FA7466BAC1A3FA3A3973"
+    },
+    {
+        "file":  "System.IO.Pipelines.dll",
+        "package":  "System.IO.Pipelines.10.0.9",
+        "framework":  "net462",
+        "sha256":  "03E71241FE75E7EA917365A176A04222CB76F61A799EE58CF10B14A9078E42F7",
+        "source":  "https://www.nuget.org/packages/System.IO.Pipelines/10.0.9",
+        "package_sha256":  "98EA1AEF794F5EF186039EA281E7FD6A5354FE773E9D010E1CF26EE387477A97"
+    },
+    {
+        "file":  "System.Memory.dll",
+        "package":  "System.Memory.4.6.3",
+        "framework":  "net462",
+        "sha256":  "D5E8E4866F9CFA66F7765660F84B210198893E55335487AFE5EBDA342C0E913D",
+        "source":  "https://www.nuget.org/packages/System.Memory/4.6.3",
+        "package_sha256":  "26078AEB758C9AE985E8BF851F973026061DA6A5EB4837204D0C2D2204C72955"
+    },
+    {
+        "file":  "System.Numerics.Vectors.dll",
+        "package":  "System.Numerics.Vectors.4.6.1",
+        "framework":  "net462",
+        "sha256":  "20C2FA81B8C70D651099D762954F285FD4F942E63B2D7217C145DAB8D4B2F4C9",
+        "source":  "https://www.nuget.org/packages/System.Numerics.Vectors/4.6.1",
+        "package_sha256":  "2BC500A86DCB02F2032D6D877F9E2D6E9E4A79080E57239B4198679D4031F2C7"
+    },
+    {
+        "file":  "System.Runtime.CompilerServices.Unsafe.dll",
+        "package":  "System.Runtime.CompilerServices.Unsafe.6.1.2",
+        "framework":  "net462",
+        "sha256":  "08CBD7278B66F1E68425A82D4B97181A4130D93E3DD91831407ABA7212CCDACF",
+        "source":  "https://www.nuget.org/packages/System.Runtime.CompilerServices.Unsafe/6.1.2",
+        "package_sha256":  "5F6A7F53AF3465F92BEB6DA873EBE0E496206C313313B98BADEE4355A6B25937"
+    },
+    {
+        "file":  "System.Text.Encodings.Web.dll",
+        "package":  "System.Text.Encodings.Web.10.0.9",
+        "framework":  "net462",
+        "sha256":  "CC56A1A706BF65E7B62292E9895D122B7D1AD8A71B939F3534B5B688EE6AED67",
+        "source":  "https://www.nuget.org/packages/System.Text.Encodings.Web/10.0.9",
+        "package_sha256":  "601A60C83BD4601E3827CE13B64209903878738DA0AED9FD7E6C60574EF71714"
+    },
+    {
+        "file":  "System.Text.Json.dll",
+        "package":  "System.Text.Json.10.0.9",
+        "framework":  "net462",
+        "sha256":  "46FBC7B353A934E6D96FE2BB467A836D1313A1A9502BE3FD6CAA69D1522EF17C",
+        "source":  "https://www.nuget.org/packages/System.Text.Json/10.0.9",
+        "package_sha256":  "ECB35F049E50FF2C4EB856BA77498420134911F3BF50DE49D77A9B205228FF90"
+    },
+    {
+        "file":  "System.Threading.Tasks.Extensions.dll",
+        "package":  "System.Threading.Tasks.Extensions.4.6.3",
+        "framework":  "net462",
+        "sha256":  "AF4E13EF418FD89B432DE20CD1DFB7FA10A7179C8DD049C9856316E50C5949CA",
+        "source":  "https://www.nuget.org/packages/System.Threading.Tasks.Extensions/4.6.3",
+        "package_sha256":  "1ABC92C7517A021EAD7E79D0B7F3C70BE75BCE0FAC7CFE3B38E157D32245FF1A"
+    },
+    {
+        "file":  "System.ValueTuple.dll",
+        "package":  "System.ValueTuple.4.6.2",
+        "framework":  "net47",
+        "sha256":  "7CD7AC314A72774B5E2255FD798F876926C63E19F9B8304CAE25DF012BEABBCB",
+        "source":  "https://www.nuget.org/packages/System.ValueTuple/4.6.2",
+        "package_sha256":  "76FD0E366A2B90655FD15D557B0B79504197748358CB578FE3193F6D97BDD9AA"
+    }
+]
