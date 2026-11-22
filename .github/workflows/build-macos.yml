@@ -1,14 +1,28 @@
 name: "macOS 試験ビルド"
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      architecture:
+        description: Apple Silicon (arm64) or Intel (x86_64)
+        type: choice
+        options: [arm64, x86_64]
+        default: arm64
+      format:
+        description: App ZIP for MacinCloud or DMG
+        type: choice
+        options: [app, dmg]
+        default: app
 
 permissions:
   contents: read
 
 jobs:
   build:
-    runs-on: macos-latest
+    runs-on: ${{ inputs.architecture == 'x86_64' && 'macos-15-intel' || 'macos-latest' }}
     timeout-minutes: 60
     env:
+      MAC_ARCH: ${{ inputs.architecture }}
+      RUST_TARGET: ${{ inputs.architecture == 'x86_64' && 'x86_64-apple-darwin' || 'aarch64-apple-darwin' }}
       CARGO_TARGET_DIR: ${{ github.workspace }}/target
 
     steps:
@@ -24,15 +38,37 @@ jobs:
         run: |
           rustup toolchain install stable --profile minimal
           rustup default stable
-          rustup target add aarch64-apple-darwin
+          rustup target add "$RUST_TARGET"
           cargo install tauri-cli --version 2.12.6 --locked
 
-      - name: Test and build for Apple Silicon
-        run: bash scripts/build-macos.sh aarch64-apple-darwin
+      - name: Test and build
+        env:
+          BUNDLES: ${{ inputs.format == 'dmg' && 'app,dmg' || 'app' }}
+        run: bash scripts/build-macos.sh "$RUST_TARGET" "$BUNDLES"
+
+      - name: Archive and verify the app
+        if: inputs.format == 'app'
+        run: |
+          bundle="$CARGO_TARGET_DIR/$RUST_TARGET/release/bundle/macos/VeqSQL.app"
+          zip="$RUNNER_TEMP/VeqSQL-macOS-$MAC_ARCH.zip"
+          ditto -c -k --keepParent "$bundle" "$zip"
+          ditto -x -k "$zip" "$RUNNER_TEMP/veqsql-zip-check"
+          executable="$RUNNER_TEMP/veqsql-zip-check/VeqSQL.app/Contents/MacOS/VeqSQL"
+          test -x "$executable"
+          lipo -verify_arch "$MAC_ARCH" "$executable"
 
       - uses: actions/upload-artifact@v7
+        if: inputs.format == 'app'
         with:
-          name: VeqSQL-macOS-Apple-Silicon
-          path: target/aarch64-apple-darwin/release/bundle/dmg/*.dmg
+          path: ${{ runner.temp }}/VeqSQL-macOS-${{ inputs.architecture }}.zip
+          if-no-files-found: error
+          retention-days: 7
+          archive: false
+
+      - uses: actions/upload-artifact@v7
+        if: inputs.format == 'dmg'
+        with:
+          name: VeqSQL-macOS-${{ inputs.architecture }}-dmg
+          path: target/${{ env.RUST_TARGET }}/release/bundle/dmg/*.dmg
           if-no-files-found: error
           retention-days: 7

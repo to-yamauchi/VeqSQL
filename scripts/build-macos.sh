@@ -8,6 +8,11 @@ fi
 
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 target="${1:-}"
+bundles="${2:-app,dmg}"
+case "$bundles" in
+    app|app,dmg) ;;
+    *) printf 'Unsupported bundle selection: %s\n' "$bundles" >&2; exit 1 ;;
+esac
 if [[ -z "$target" ]]; then
     case "$(uname -m)" in
         arm64) target=aarch64-apple-darwin ;;
@@ -35,4 +40,4 @@ cargo test -p safesql-core --features mysql,postgres,mssql --locked --lib
 node --test ui/tests/*.test.cjs
 cargo test --manifest-path src-tauri/Cargo.toml --features release-safe --locked
 cd src-tauri
-cargo tauri build --target "$target" --bundles app,dmg --features release-safe -- --locked
+cargo tauri build --target "$target" --bundles "$bundles" --features release-safe -- --locked
