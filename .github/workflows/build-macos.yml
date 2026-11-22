@@ -55,7 +55,7 @@ jobs:
           ditto -x -k "$zip" "$RUNNER_TEMP/veqsql-zip-check"
           executable="$RUNNER_TEMP/veqsql-zip-check/VeqSQL.app/Contents/MacOS/VeqSQL"
           test -x "$executable"
-          lipo -verify_arch "$MAC_ARCH" "$executable"
+          lipo "$executable" -verify_arch "$MAC_ARCH"
 
       - uses: actions/upload-artifact@v7
         if: inputs.format == 'app'
