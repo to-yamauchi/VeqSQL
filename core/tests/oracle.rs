@@ -1,6 +1,6 @@
 #![cfg(all(feature = "odbc", windows))]
 //! 専用Oracle実DBで実行するODBC結合試験。
-use safesql_core::{ConnConfig, DbKind, Session, Value};
+use veqsql_core::{ConnConfig, DbKind, Session, Value};
 
 #[test]
 #[ignore = "専用Oracle DBと試験用別プロセスが必要"]
@@ -61,7 +61,7 @@ fn oracle_unicode_through_rust_process() {
 #[tokio::test]
 #[ignore = "専用Oracle DBとOracle ODBCが必要"]
 async fn oracle_unicode_byte_same_transaction() {
-    use safesql_core::{Param, ParamType};
+    use veqsql_core::{Param, ParamType};
     let mut session = Session::open(config()).await.unwrap();
     session
         .run_script(
@@ -160,7 +160,7 @@ async fn oracle_long_clob_reports_incomplete_result() {
         .warnings
         .iter()
         .any(|warning| warning.contains("セルの文字数上限")));
-    assert!(safesql_core::comparison::compare(&result, &result, &[0]).is_err());
+    assert!(veqsql_core::comparison::compare(&result, &result, &[0]).is_err());
     assert!(session
         .run_script("SELECT 1 FROM dual", &[])
         .await
@@ -211,8 +211,8 @@ async fn oracle_unicode_lob_warning_blocks_comparison() {
     assert!(result
         .warnings
         .iter()
-        .any(|warning| warning == safesql_core::types::ORACLE_WORKER_TEXT_WARNING));
-    assert!(safesql_core::comparison::compare(&result, &result, &[0]).is_err());
+        .any(|warning| warning == veqsql_core::types::ORACLE_WORKER_TEXT_WARNING));
+    assert!(veqsql_core::comparison::compare(&result, &result, &[0]).is_err());
     assert!(session
         .run_script("SELECT 1 FROM dual", &[])
         .await
@@ -234,7 +234,7 @@ async fn oracle_unicode_lob_nclob_remains_exact() {
     assert!(result
         .warnings
         .iter()
-        .any(|warning| warning == safesql_core::types::ORACLE_WORKER_TEXT_WARNING));
+        .any(|warning| warning == veqsql_core::types::ORACLE_WORKER_TEXT_WARNING));
     assert!(session
         .run_script("SELECT 1 FROM dual", &[])
         .await
@@ -305,7 +305,7 @@ async fn structured_tns_connection_and_ping() {
 #[tokio::test]
 #[ignore = "専用Oracle実DBとOracle ODBCが必要"]
 async fn bound_japanese_and_transaction_rollback() {
-    use safesql_core::{Param, ParamType};
+    use veqsql_core::{Param, ParamType};
     let mut session = Session::open(config()).await.expect("専用Oracle接続失敗");
     session
         .run_script(
@@ -368,7 +368,7 @@ async fn high_precision_numbers_and_null_are_preserved() {
     use calamine::{Data, Reader, Xlsx};
     let json = serde_json::to_string(&result).unwrap();
     let restored = serde_json::from_str(&json).unwrap();
-    let bytes = safesql_core::excel::to_xlsx_bytes(&[("Oracle".into(), restored)]).unwrap();
+    let bytes = veqsql_core::excel::to_xlsx_bytes(&[("Oracle".into(), restored)]).unwrap();
     let mut workbook: Xlsx<_> = Xlsx::new(std::io::Cursor::new(bytes)).unwrap();
     let range = workbook.worksheet_range("Oracle").unwrap();
     assert_eq!(

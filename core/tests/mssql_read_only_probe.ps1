@@ -32,7 +32,7 @@ try {
     $env:SSL_CERT_FILE = Join-Path $tls 'ca.pem'
     $env:CARGO_TARGET_DIR = 'D:\SafeSQL-core-fileio-tests-20261119'
     $manifest = Join-Path $PSScriptRoot '..\..\Cargo.toml'
-    cargo test --manifest-path $manifest -p safesql-core --all-features --locked --offline --test mssql -- --ignored --test-threads=1
+    cargo test --manifest-path $manifest -p veqsql-core --all-features --locked --offline --test mssql -- --ignored --test-threads=1
     if ($LASTEXITCODE -ne 0) { throw 'SQL Server integration tests failed' }
 } finally {
     Remove-Item Env:SQLCMDPASSWORD -ErrorAction SilentlyContinue

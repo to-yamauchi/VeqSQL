@@ -2,7 +2,7 @@
 (() => {
   const plans = new WeakMap();
   const drafts = new WeakMap();
-  const tr = (key, values) => SafeSqlI18n.translate(key, values);
+  const tr = (key, values) => VeqSqlI18n.translate(key, values);
   const sqlText = (s) => (s || "").trim().replace(/;$/, "").trimEnd();
   const notes = {
     scan: "advisor_note_scan",

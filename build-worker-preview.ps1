@@ -8,7 +8,7 @@ try {
     $created = $true
     Push-Location $PSScriptRoot
     try {
-        & cargo test -p safesql-core --all-features --locked --offline --lib
+        & cargo test -p veqsql-core --all-features --locked --offline --lib
         if ($LASTEXITCODE -ne 0) { throw 'Core tests failed' }
         & node --test ui/tests/*.test.cjs
         if ($LASTEXITCODE -ne 0) { throw 'UI tests failed' }

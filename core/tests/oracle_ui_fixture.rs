@@ -1,6 +1,6 @@
 #![cfg(all(feature = "odbc", windows))]
 //! 専用Oracle UI検証だけのデータと資格情報。秘密は出力しない。
-use safesql_core::{
+use veqsql_core::{
     config::{load_configs, save_configs},
     ConnConfig, DbKind, Session,
 };

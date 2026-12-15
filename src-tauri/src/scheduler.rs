@@ -1,6 +1,6 @@
 //! Background scheduler for approved macros. Runs only while this process lives.
 use super::*;
-use safesql_core::{macro_run_lock, macro_schedule, macro_runner, macro_registry, macro_key, workspace};
+use veqsql_core::{macro_run_lock, macro_schedule, macro_runner, macro_registry, macro_key, workspace};
 
 fn seconds() -> Result<i64, String> {
     let value = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
@@ -92,9 +92,9 @@ pub async fn run(handle: tauri::AppHandle) {
         // not wait for the network.
         if handle.state::<AppState>().demo.is_none() && macro_schedule::business_plans(&path,None).await.is_ok_and(|plans|!plans.is_empty()) {
             if let Ok(calendar_path)=business_calendar_path(&handle.state::<AppState>()).await {
-                let country=safesql_core::business_calendar::system_country().unwrap_or("");
-                if safesql_core::business_calendar::select_country(&calendar_path,country,true).await.is_ok() {
-                    if let Ok(snapshot)=safesql_core::business_calendar::load(&calendar_path).await {
+                let country=veqsql_core::business_calendar::system_country().unwrap_or("");
+                if veqsql_core::business_calendar::select_country(&calendar_path,country,true).await.is_ok() {
+                    if let Ok(snapshot)=veqsql_core::business_calendar::load(&calendar_path).await {
                         if snapshot.holidays.is_empty() {
                             if let Some(country)=snapshot.selected_country.as_deref().filter(|value|super::holiday_fetch::supported(value)) {
                                 let _=super::holiday_fetch::refresh(&calendar_path,country).await;
@@ -114,9 +114,9 @@ pub async fn run(handle: tauri::AppHandle) {
             };
             let business=match business_calendar_path(&handle.state::<AppState>()).await {
                 Ok(path)=>{
-                    let country=safesql_core::business_calendar::system_country().unwrap_or("");
-                    if safesql_core::business_calendar::select_country(&path,country,true).await.is_ok() {
-                        safesql_core::business_calendar::load(&path).await.ok().map(|snapshot|snapshot.calendar)
+                    let country=veqsql_core::business_calendar::system_country().unwrap_or("");
+                    if veqsql_core::business_calendar::select_country(&path,country,true).await.is_ok() {
+                        veqsql_core::business_calendar::load(&path).await.ok().map(|snapshot|snapshot.calendar)
                     } else {None}
                 },
                 Err(_)=>None,

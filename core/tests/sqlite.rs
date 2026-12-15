@@ -2,7 +2,7 @@
 //!
 //! ドライバー実装後に各テストの `#[ignore]` を外し、すべて通すこと。
 //! （docs/specs/01-driver-sqlite.md）
-use safesql_core::{ConnConfig, DbKind, Error, Param, ParamType, Session, Value};
+use veqsql_core::{ConnConfig, DbKind, Error, Param, ParamType, Session, Value};
 
 fn cfg(read_only: bool) -> ConnConfig {
     ConnConfig {
@@ -65,23 +65,23 @@ async fn signed_zero_sql_results_compare_as_the_same_key() {
     assert!(
         matches!(&after.rows[0][0], Value::Float(value) if *value == 0.0 && value.is_sign_positive())
     );
-    let compared = safesql_core::comparison::compare(&before, &after, &[0]).unwrap();
+    let compared = veqsql_core::comparison::compare(&before, &after, &[0]).unwrap();
     assert_eq!(compared.before[0].counterpart, Some(0));
     assert_eq!(compared.before[0].changed, [false, true]);
-    let pair = safesql_core::excel::EvidencePair {
+    let pair = veqsql_core::excel::EvidencePair {
         title: "signed zero".into(),
         before,
         after,
         keys: vec![0],
     };
-    assert!(!safesql_core::excel::evidence_to_xlsx_bytes(&[pair], true)
+    assert!(!veqsql_core::excel::evidence_to_xlsx_bytes(&[pair], true)
         .unwrap()
         .is_empty());
 }
 
 #[tokio::test]
 async fn federation_stages_existing_sessions_without_clipping_or_losing_transaction() {
-    use safesql_core::federated::Staging;
+    use veqsql_core::federated::Staging;
     use sqlx::Row;
     let mut a = Session::open(cfg(false)).await.unwrap();
     let mut b = Session::open(cfg(false)).await.unwrap();
@@ -120,7 +120,7 @@ async fn federation_stages_existing_sessions_without_clipping_or_losing_transact
 
 #[tokio::test]
 async fn federation_failed_source_cannot_publish_partial_staging() {
-    use safesql_core::federated::Staging;
+    use veqsql_core::federated::Staging;
     let mut session = setup().await;
     let mut stage = Staging::new(100, 100_000).await.unwrap();
     stage.add_source("A").await.unwrap();
@@ -151,7 +151,7 @@ async fn federation_failed_source_cannot_publish_partial_staging() {
 
 #[tokio::test]
 async fn federation_two_file_databases_build_join_indexes_and_query() {
-    use safesql_core::federated::Staging;
+    use veqsql_core::federated::Staging;
     use sqlx::Row;
     let dir = tempfile::tempdir().unwrap();
     let paths = [dir.path().join("営業.db"), dir.path().join("人事.db")];
@@ -188,7 +188,7 @@ async fn federation_two_file_databases_build_join_indexes_and_query() {
     assert_eq!(index_rows.len(), 1);
 
     let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let result = safesql_core::federated::execute(
+    let result = veqsql_core::federated::execute(
         "SELECT a.name,b.dept FROM \"営業DB\".users a JOIN \"人事DB\".staff b ON a.id=b.id WHERE a.id=:id",
         &[Param { name: "id".into(), ty: ParamType::Int, value: Some("1".into()) }],
         &mut [&mut a, &mut b], cancel.clone(), 100, 100_000, 100,
@@ -198,7 +198,7 @@ async fn federation_two_file_databases_build_join_indexes_and_query() {
         vec![vec![Value::Text("山田".into()), Value::Text("営業".into())]]
     );
     assert!(result.warnings.is_empty());
-    let error = safesql_core::federated::execute(
+    let error = veqsql_core::federated::execute(
         sql,
         &[],
         &mut [&mut a],
@@ -212,7 +212,7 @@ async fn federation_two_file_databases_build_join_indexes_and_query() {
     assert!(matches!(error, Error::Config(_)));
     cancel.store(true, std::sync::atomic::Ordering::Release);
     assert!(matches!(
-        safesql_core::federated::execute(
+        veqsql_core::federated::execute(
             sql,
             &[],
             &mut [&mut a, &mut b],
@@ -247,7 +247,7 @@ async fn federation_cancel_during_import_preserves_source_session_and_transactio
         .unwrap();
     let flag = Arc::new(AtomicBool::new(false));
     let stop = flag.clone();
-    let activity = Arc::new(safesql_core::federated::FederatedActivity::default());
+    let activity = Arc::new(veqsql_core::federated::FederatedActivity::default());
     let watcher = activity.clone();
     let worker = std::thread::spawn(move || {
         let deadline = std::time::Instant::now() + Duration::from_secs(10);
@@ -264,7 +264,7 @@ async fn federation_cancel_during_import_preserves_source_session_and_transactio
         stop.store(true, Ordering::Release);
         current
     });
-    let result = safesql_core::federated::execute_with_activity(
+    let result = veqsql_core::federated::execute_with_activity(
         "SELECT * FROM A.base",
         &[],
         &mut [&mut session],
@@ -308,7 +308,7 @@ async fn federation_sqlite_column_affinities_match_source_comparisons() {
         .await
         .remove(0)
         .unwrap();
-    let result = safesql_core::federated::execute(
+    let result = veqsql_core::federated::execute(
         "SELECT a.t=1, a.n='1', a.r='1', a.b=1 FROM A.affinity a",
         &[],
         &mut [&mut session],
@@ -339,7 +339,7 @@ async fn federation_sqlite_column_affinities_match_source_comparisons() {
     {
         r.unwrap();
     }
-    let strict = safesql_core::federated::execute(
+    let strict = veqsql_core::federated::execute(
         "SELECT typeof(v), v=1, v='1' FROM A.STRICT_TYPES",
         &[],
         &mut [&mut session],
@@ -373,7 +373,7 @@ async fn federation_preserves_rowid_and_without_rowid_tables() {
         .await
         .remove(0)
         .unwrap();
-    let copied = safesql_core::federated::execute(
+    let copied = veqsql_core::federated::execute(
         "SELECT rowid,v FROM A.gaps ORDER BY rowid",
         &[],
         &mut [&mut session],
@@ -385,7 +385,7 @@ async fn federation_preserves_rowid_and_without_rowid_tables() {
     .await
     .unwrap();
     assert_eq!(copied.rows, original.rows);
-    let shadowed = safesql_core::federated::execute(
+    let shadowed = veqsql_core::federated::execute(
         "SELECT rowid,_rowid_,oid FROM A.shadow",
         &[],
         &mut [&mut session],
@@ -409,7 +409,7 @@ async fn federation_preserves_rowid_and_without_rowid_tables() {
         .await
         .remove(0)
         .unwrap();
-    let copied = safesql_core::federated::execute(
+    let copied = veqsql_core::federated::execute(
         "SELECT k,n FROM A.noid ORDER BY k COLLATE BINARY,n",
         &[],
         &mut [&mut session],
@@ -421,7 +421,7 @@ async fn federation_preserves_rowid_and_without_rowid_tables() {
     .await
     .unwrap();
     assert_eq!(copied.rows, original.rows);
-    assert!(safesql_core::federated::execute(
+    assert!(veqsql_core::federated::execute(
         "SELECT rowid FROM A.noid",
         &[],
         &mut [&mut session],
@@ -447,7 +447,7 @@ async fn federation_preserves_builtin_collations_and_rejects_views() {
         .remove(0)
         .unwrap();
     let flag = Arc::new(AtomicBool::new(false));
-    let copied = safesql_core::federated::execute(
+    let copied = veqsql_core::federated::execute(
         "SELECT a='ABC', b='x', c='Y' FROM A.coll",
         &[],
         &mut [&mut session],
@@ -464,7 +464,7 @@ async fn federation_preserves_builtin_collations_and_rejects_views() {
     );
     assert_eq!(copied.rows, original.rows);
     assert!(matches!(
-        safesql_core::federated::execute(
+        veqsql_core::federated::execute(
             "SELECT * FROM A.sample_view",
             &[],
             &mut [&mut session],
@@ -574,15 +574,15 @@ async fn sqlite_select_rerun_exports_current_value_without_repeating_update() {
     for result in session.run_script(script, &[]).await {
         result.unwrap();
     }
-    let statements = safesql_core::sqlutil::split_statements(script);
+    let statements = veqsql_core::sqlutil::split_statements(script);
     let select = statements
         .iter()
-        .find(|s| safesql_core::sqlutil::is_query(s))
+        .find(|s| veqsql_core::sqlutil::is_query(s))
         .unwrap();
     for _ in 0..2 {
         let result = session.run_script(select, &[]).await.remove(0).unwrap();
         assert_eq!(result.rows, vec![vec![Value::Int(2)]]);
-        let bytes = safesql_core::excel::to_xlsx_bytes(&[("結果".into(), result)]).unwrap();
+        let bytes = veqsql_core::excel::to_xlsx_bytes(&[("結果".into(), result)]).unwrap();
         let mut workbook: Xlsx<_> = Xlsx::new(Cursor::new(bytes)).unwrap();
         assert_eq!(
             workbook.worksheet_range("結果").unwrap().get_value((1, 0)),
@@ -594,7 +594,7 @@ async fn sqlite_select_rerun_exports_current_value_without_repeating_update() {
 #[tokio::test]
 async fn select_update_select_creates_comparison_evidence() {
     use calamine::{Data, Reader, Xlsx};
-    use safesql_core::excel::{evidence_to_xlsx_bytes, EvidencePair};
+    use veqsql_core::excel::{evidence_to_xlsx_bytes, EvidencePair};
     use std::io::Cursor;
 
     let mut session = Session::open(cfg(false)).await.unwrap();
@@ -654,7 +654,7 @@ async fn with_select_comparison_reruns_only_the_read_query() {
     assert_eq!(before.rows[0][1], Value::Int(10));
     assert_eq!(after.rows[0][1], Value::Int(11));
     assert_eq!(
-        safesql_core::comparison::compare(&before, &after, &[0])
+        veqsql_core::comparison::compare(&before, &after, &[0])
             .unwrap()
             .before[0]
             .changed,
@@ -801,7 +801,7 @@ async fn result_budget_stops_later_update_and_reports_reason() {
         .unwrap_err()
         .to_string()
         .contains("後続SQLは実行されませんでした"));
-    session.max_script_result_bytes = safesql_core::types::MAX_SCRIPT_RESULT_BYTES;
+    session.max_script_result_bytes = veqsql_core::types::MAX_SCRIPT_RESULT_BYTES;
     let after = session
         .run_script("SELECT n FROM t", &[])
         .await
@@ -822,7 +822,7 @@ async fn sqlite_100000_rows_export_to_excel_without_missing_rows() {
     assert!(!result.truncated);
     let json = serde_json::to_vec(&result).unwrap();
     let restored = serde_json::from_slice(&json).unwrap();
-    let bytes = safesql_core::excel::to_xlsx_bytes(&[("結果".into(), restored)]).unwrap();
+    let bytes = veqsql_core::excel::to_xlsx_bytes(&[("結果".into(), restored)]).unwrap();
     let file = tempfile::NamedTempFile::new().unwrap();
     std::fs::write(file.path(), bytes).unwrap();
     let mut book: Xlsx<_> = Xlsx::new(std::fs::File::open(file.path()).unwrap()).unwrap();
@@ -876,7 +876,7 @@ async fn formatting_preserves_sqlite_query_results() {
         "select (select max(id) from t) as max_id, name from t order by id",
         "select name -- コメント\nfrom t where id=:minimum",
     ] {
-        let formatted = safesql_core::format::format_sql(sql);
+        let formatted = veqsql_core::format::format_sql(sql);
         let original_result = session
             .run_script(sql, std::slice::from_ref(&param))
             .await
@@ -896,7 +896,7 @@ async fn formatting_preserves_sqlite_query_results() {
             "{sql} -> {formatted}"
         );
         assert_eq!(
-            safesql_core::format::format_sql(&formatted),
+            veqsql_core::format::format_sql(&formatted),
             formatted,
             "{sql}"
         );
@@ -948,9 +948,9 @@ async fn sqlite_query_transaction_completion_format_and_excel_workflow() {
 
     let schema = session.schema().await.unwrap();
     let partial = "SELECT 名";
-    let candidates = safesql_core::complete::complete(partial, partial.chars().count(), &schema);
+    let candidates = veqsql_core::complete::complete(partial, partial.chars().count(), &schema);
     assert!(candidates.iter().any(|candidate| candidate.label == "名前"));
-    let sql = safesql_core::format::format_sql(
+    let sql = veqsql_core::format::format_sql(
         "select 番号, 名前, 金額 from 顧客 where 番号 >= :id order by 番号",
     );
     let result = session
@@ -973,7 +973,7 @@ async fn sqlite_query_transaction_completion_format_and_excel_workflow() {
         ]
     );
 
-    let bytes = safesql_core::excel::to_xlsx_bytes(&[("顧客結果".into(), result)]).unwrap();
+    let bytes = veqsql_core::excel::to_xlsx_bytes(&[("顧客結果".into(), result)]).unwrap();
     let nonce = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
@@ -1238,7 +1238,7 @@ async fn read_only_memory_database_rejects_mutating_pragma_and_direct_writes() {
         .remove(0)
         .unwrap();
     assert_eq!(version.rows[0][0], Value::Int(0));
-    let mut driver = safesql_core::drivers::connect(&config).await.unwrap();
+    let mut driver = veqsql_core::drivers::connect(&config).await.unwrap();
     assert!(driver
         .execute("PRAGMA [query_only](OFF)", &[], 10)
         .await
@@ -1473,7 +1473,7 @@ async fn long_text_is_clipped() {
         .warnings
         .iter()
         .any(|warning| warning.contains("セルの文字数上限")));
-    assert!(safesql_core::comparison::compare(&r, &r, &[0]).is_err());
+    assert!(veqsql_core::comparison::compare(&r, &r, &[0]).is_err());
 }
 
 #[tokio::test]
@@ -1500,7 +1500,7 @@ async fn tree_quotes_special_identifiers() {
 
 #[tokio::test]
 async fn review_rejects_changed_added_or_removed_rows_in_both_update_and_delete() {
-    use safesql_core::write_review::Preview;
+    use veqsql_core::write_review::Preview;
     use std::{future::Future, pin::Pin, sync::Arc};
     let dir = tempfile::tempdir().unwrap();
     let database = dir.path().join("review-race.sqlite");

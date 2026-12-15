@@ -17,7 +17,7 @@ function setup(lang = "ja") {
   const theme = { before(label) { this.label = label; } };
   const document = { documentElement: { lang }, createElement: element, getElementById: () => theme };
   const i18n = require('../i18n.js');
-  const context = vm.createContext({ document, SafeSqlI18n: {translate(key, values) { i18n.setLanguage(lang); return i18n.translate(key, values); }} });
+  const context = vm.createContext({ document, VeqSqlI18n: {translate(key, values) { i18n.setLanguage(lang); return i18n.translate(key, values); }} });
   vm.runInContext(source, context);
   return { advisor: context.VeqSqlPlanAdvisor, theme };
 }

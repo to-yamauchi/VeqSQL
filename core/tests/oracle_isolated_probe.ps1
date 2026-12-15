@@ -28,7 +28,7 @@ try {
     $env:SAFESQL_TEST_ORACLE_PASSWORD = $secret
     $env:CARGO_TARGET_DIR = 'D:\SafeSQL-core-fileio-tests-20261119'
     $manifest = Join-Path $PSScriptRoot '..\..\Cargo.toml'
-    cargo test --manifest-path $manifest -p safesql-core --all-features --locked --offline --test oracle -- --ignored --test-threads=1 --nocapture
+    cargo test --manifest-path $manifest -p veqsql-core --all-features --locked --offline --test oracle -- --ignored --test-threads=1 --nocapture
     if ($LASTEXITCODE -ne 0) { throw 'Oracle integration tests failed' }
 } finally {
     Remove-Item Env:SAFESQL_TEST_ORACLE_ODBC -ErrorAction SilentlyContinue

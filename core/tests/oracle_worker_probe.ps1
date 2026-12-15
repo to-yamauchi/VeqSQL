@@ -194,34 +194,34 @@ try {
     $env:SAFESQL_TEST_ORACLE_PASSWORD = $secret
     $env:CARGO_TARGET_DIR = 'D:\SafeSQL-fileio-build-20261119'
     if ($ServerLoss) {
-        cargo test -p safesql-core --features odbc-worker-experimental --locked --offline --test oracle_worker_connect oracle_worker_server_loss_during_query -- --ignored --test-threads=1 --nocapture
+        cargo test -p veqsql-core --features odbc-worker-experimental --locked --offline --test oracle_worker_connect oracle_worker_server_loss_during_query -- --ignored --test-threads=1 --nocapture
     } elseif ($ConnectOnly) {
-        cargo test -p safesql-core --features odbc-worker-experimental --locked --offline --test oracle_worker_connect oracle_worker_connect_select_and_close -- --ignored --test-threads=1 --nocapture
+        cargo test -p veqsql-core --features odbc-worker-experimental --locked --offline --test oracle_worker_connect oracle_worker_connect_select_and_close -- --ignored --test-threads=1 --nocapture
     } elseif ($EvidenceUiFixture) {
-        cargo test -p safesql-core --all-features --locked --offline --test oracle_evidence_ui_fixture prepare_evidence_ui_fixture -- --ignored --test-threads=1
+        cargo test -p veqsql-core --all-features --locked --offline --test oracle_evidence_ui_fixture prepare_evidence_ui_fixture -- --ignored --test-threads=1
     } elseif ($UiFixture) {
-        cargo test -p safesql-core --all-features --locked --offline --test oracle_ui_fixture prepare_oracle_ui_fixture -- --ignored --test-threads=1
+        cargo test -p veqsql-core --all-features --locked --offline --test oracle_ui_fixture prepare_oracle_ui_fixture -- --ignored --test-threads=1
     } elseif ($Standard -or $StandardPlain -or $UnicodeStandardProbe -or $UnicodeLobProbe -or $UnicodeProcessProbe) {
         $env:SAFESQL_TEST_ORACLE_ODBC = 'Driver={Oracle in instantclient_23_26};Dbq=//127.0.0.1:11521/FREEPDB1;'
         if ($UnicodeProcessProbe) {
-            cargo build -p safesql-core --all-features --locked --offline --example oracle_wide_process_probe
+            cargo build -p veqsql-core --all-features --locked --offline --example oracle_wide_process_probe
             if ($LASTEXITCODE -ne 0) { throw 'dedicated Rust Unicode process build failed' }
             $env:SAFESQL_TEST_WIDE_PROCESS = Join-Path $env:CARGO_TARGET_DIR 'debug\examples\oracle_wide_process_probe.exe'
-            cargo test -p safesql-core --all-features --locked --offline --test oracle oracle_unicode_through_rust_process -- --ignored --test-threads=1
+            cargo test -p veqsql-core --all-features --locked --offline --test oracle oracle_unicode_through_rust_process -- --ignored --test-threads=1
         } elseif ($UnicodeLobProbe) {
-            cargo test -p safesql-core --all-features --locked --offline --test oracle oracle_unicode_lob -- --ignored --test-threads=1
+            cargo test -p veqsql-core --all-features --locked --offline --test oracle oracle_unicode_lob -- --ignored --test-threads=1
         } elseif ($UnicodeStandardProbe) {
-            cargo test -p safesql-core --all-features --locked --offline --test oracle oracle_unicode_byte_same_transaction -- --ignored --test-threads=1
+            cargo test -p veqsql-core --all-features --locked --offline --test oracle oracle_unicode_byte_same_transaction -- --ignored --test-threads=1
         } elseif ($StandardPlain) {
-            cargo test -p safesql-core --all-features --locked --offline --test oracle connects_with_unbraced_test_credentials -- --ignored --test-threads=1
+            cargo test -p veqsql-core --all-features --locked --offline --test oracle connects_with_unbraced_test_credentials -- --ignored --test-threads=1
         } else {
-            cargo test -p safesql-core --all-features --locked --offline --test oracle -- --ignored --test-threads=1
+            cargo test -p veqsql-core --all-features --locked --offline --test oracle -- --ignored --test-threads=1
         }
     } else {
         if ($env:VEQSQL_ORACLE_TEST_FILTER) {
-            cargo test -p safesql-core --features odbc-worker-experimental --locked --offline --test oracle_worker_connect $env:VEQSQL_ORACLE_TEST_FILTER -- --ignored --test-threads=1 --nocapture
+            cargo test -p veqsql-core --features odbc-worker-experimental --locked --offline --test oracle_worker_connect $env:VEQSQL_ORACLE_TEST_FILTER -- --ignored --test-threads=1 --nocapture
         } else {
-            cargo test -p safesql-core --features odbc-worker-experimental --locked --offline --test oracle_worker_connect -- --ignored --test-threads=1 --nocapture --skip oracle_worker_server_loss_during_query
+            cargo test -p veqsql-core --features odbc-worker-experimental --locked --offline --test oracle_worker_connect -- --ignored --test-threads=1 --nocapture --skip oracle_worker_server_loss_during_query
         }
     }
     if ($LASTEXITCODE -ne 0) { throw '専用Oracle接続試験に失敗しました' }

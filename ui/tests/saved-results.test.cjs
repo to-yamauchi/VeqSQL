@@ -25,7 +25,7 @@ function fixture() {
   const ctx = vm.createContext({
     $, document:{createElement:() => ({children:[], append(...items) {this.children.push(...items);}}), createTextNode:text=>({textContent:text})}, curTab:() => tab, runActivity:activity, hasForeignResults:() => false,
     showMenu(_x, _y, items) { menu = items; }, numericWarnings:async () => [],
-    ORACLE_COMPARISON_WARNING:"Oracle data warning", SafeSqlI18n:require("../i18n.js"),
+    ORACLE_COMPARISON_WARNING:"Oracle data warning", VeqSqlI18n:require("../i18n.js"),
     guard:fn => fn(), setMsg() {}, invoke:async (command, args) => {
       calls.push({command, args});
       if (fail) throw new Error("duplicate");

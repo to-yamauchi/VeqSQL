@@ -1,5 +1,5 @@
 #![cfg(feature = "sqlite")]
-use safesql_core::{
+use veqsql_core::{
     result_apply::{self, Operation, Request},
     ConnConfig, DbKind, QueryResult, Session, Value,
 };
@@ -161,7 +161,7 @@ async fn verify(mut target: Session) {
     .await;
     target.config.name = "Target".into();
     let join = format!("SELECT a.id,b.label FROM \"Target\".\"{table}\" a JOIN \"SQLite\".input b ON a.id=b.id ORDER BY a.id");
-    let joined = safesql_core::federated::execute(
+    let joined = veqsql_core::federated::execute(
         &join,
         &[],
         &mut [&mut target, &mut source],
@@ -203,10 +203,10 @@ async fn verify(mut target: Session) {
     )
     .await;
     assert_eq!(after.rows[0][1], Value::Text("日本語".into()));
-    let compared = safesql_core::comparison::compare(&before, &after, &[0]).unwrap();
+    let compared = veqsql_core::comparison::compare(&before, &after, &[0]).unwrap();
     assert!(compared.before[0].changed[1]);
-    assert!(!safesql_core::excel::evidence_to_xlsx_bytes(
-        &[safesql_core::excel::EvidencePair {
+    assert!(!veqsql_core::excel::evidence_to_xlsx_bytes(
+        &[veqsql_core::excel::EvidencePair {
             title: "cross DB".into(),
             before,
             after,
@@ -389,7 +389,7 @@ async fn verify(mut target: Session) {
         };
         sql(&mut target, &insert).await;
         let query = format!("SELECT t.id,t.amount,length(t.memo) AS size,hex(t.payload) AS bytes,t.d,t.ts FROM \"Target\".\"{types}\" t JOIN \"SQLite\".input s ON t.id=s.id ORDER BY t.id");
-        let rows = safesql_core::federated::execute(
+        let rows = veqsql_core::federated::execute(
             &query,
             &[],
             &mut [&mut target, &mut source],
@@ -588,9 +588,9 @@ async fn run_database_pair_matrix(configs: Vec<ConnConfig>) {
             _=>format!("CREATE TABLE {table}(id integer PRIMARY KEY,label text)"),
         };
         sql(&mut session, &create).await;
-        let args = [safesql_core::Param {
+        let args = [veqsql_core::Param {
             name: "label".into(),
-            ty: safesql_core::ParamType::Text,
+            ty: veqsql_core::ParamType::Text,
             value: Some(format!("日本語{i}")),
         }];
         for r in session
@@ -608,7 +608,7 @@ async fn run_database_pair_matrix(configs: Vec<ConnConfig>) {
             let first = &mut left[a];
             let second = &mut right[0];
             let query = format!("SELECT a.id,b.label FROM \"DB{a}\".\"{}\" a JOIN \"DB{b}\".\"{}\" b ON a.id=b.id ORDER BY a.id",tables[a],tables[b]);
-            let joined = safesql_core::federated::execute(
+            let joined = veqsql_core::federated::execute(
                 &query,
                 &[],
                 &mut [&mut *first, &mut *second],
@@ -642,7 +642,7 @@ async fn run_database_pair_matrix(configs: Vec<ConnConfig>) {
             let after = sql(first, &format!("SELECT id,label FROM {}", tables[a])).await;
             assert_eq!(after.rows[0][1], Value::Text(format!("日本語{b}")));
             assert!(
-                safesql_core::comparison::compare(&before, &after, &[0])
+                veqsql_core::comparison::compare(&before, &after, &[0])
                     .unwrap()
                     .before[0]
                     .changed[1]

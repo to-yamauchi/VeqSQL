@@ -21,9 +21,9 @@ final class Check: NSObject, WKNavigationDelegate {
           const editor=document.querySelector('#editor'); editor.value=sql;
           const languages=['ja','en','zh-CN','ko','es','de','fr','ar','pt-BR','hi'];
           const languageChecks=languages.map(language=>{
-            SafeSqlI18n.setLanguage(language); document.documentElement.lang=language; document.documentElement.dir=SafeSqlI18n.direction();
-            SafeSqlI18n.apply(document);
-            return {language,label:document.querySelector('[data-i18n="settings"]').textContent,expected:SafeSqlI18n.translate('settings'),sql:editor.value,sqlDirection:getComputedStyle(editor).direction,rawError:SafeSqlI18n.translateText(rawError)};
+            VeqSqlI18n.setLanguage(language); document.documentElement.lang=language; document.documentElement.dir=VeqSqlI18n.direction();
+            VeqSqlI18n.apply(document);
+            return {language,label:document.querySelector('[data-i18n="settings"]').textContent,expected:VeqSqlI18n.translate('settings'),sql:editor.value,sqlDirection:getComputedStyle(editor).direction,rawError:VeqSqlI18n.translateText(rawError)};
           });
           const rows=[];
           for (const theme of ['dark','light']) for (const free of [false,true]) {

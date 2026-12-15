@@ -1,6 +1,6 @@
 #![cfg(feature = "postgres")]
 //! Dedicated, disposable DB only. No production connection settings or passwords.
-use safesql_core::{ConnConfig, DbKind, Param, ParamType, QueryResult, Session, Value};
+use veqsql_core::{ConnConfig, DbKind, Param, ParamType, QueryResult, Session, Value};
 
 fn config(read_only: bool) -> ConnConfig {
     let raw = std::env::var("VEQSQL_READONLY_PG_URL").expect("Dedicated readonly fixture required");
@@ -31,7 +31,7 @@ fn config(read_only: bool) -> ConnConfig {
     }
 }
 
-async fn query(session: &mut Session, sql: &str) -> safesql_core::Result<QueryResult> {
+async fn query(session: &mut Session, sql: &str) -> veqsql_core::Result<QueryResult> {
     let mut outcomes = session.run_script(sql, &[]).await;
     assert_eq!(outcomes.len(), 1);
     outcomes.remove(0)
@@ -341,7 +341,7 @@ async fn postgres_readonly_view_staging_keeps_the_same_protection() {
         CREATE OR REPLACE VIEW public.veqsql_ro_write_view AS SELECT public.veqsql_ro_hidden_write() AS value;
         GRANT SELECT ON public.veqsql_ro_flip_view,public.veqsql_ro_write_view TO veqsql_ro_actor;",&[]).await {r.unwrap();}
     let mut session = Session::open(config(true)).await.unwrap();
-    let mut staging = safesql_core::federated::Staging::new(100, 100000)
+    let mut staging = veqsql_core::federated::Staging::new(100, 100000)
         .await
         .unwrap();
     staging.add_source("PG").await.unwrap();
@@ -361,7 +361,7 @@ async fn postgres_readonly_view_staging_keeps_the_same_protection() {
             .rows[0][0],
         Value::Text("on".into())
     );
-    let mut staging = safesql_core::federated::Staging::new(100, 100000)
+    let mut staging = veqsql_core::federated::Staging::new(100, 100000)
         .await
         .unwrap();
     staging.add_source("PG").await.unwrap();

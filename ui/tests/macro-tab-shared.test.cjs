@@ -16,7 +16,7 @@ test('switching tabs during validation never starts the registered macro', async
   const calls = [];
   const context = {
     $, T:true, S:{tabs:[tab]}, workspaceReady:Promise.resolve(), editor:{value:'macro text', focus(){}}, curTab:()=>active,
-    SafeSqlI18n:{translate:key=>key}, setMsg(){}, newTab(){}, paintEditor(){},
+    VeqSqlI18n:{translate:key=>key}, setMsg(){}, newTab(){}, paintEditor(){},
     invoke(command) {
       calls.push(command);
       if (command === 'macro_feature_enabled') return Promise.resolve(true);
@@ -46,7 +46,7 @@ for (const changed of [false,true]) test(`restored macro ${changed ? 'rejects ch
     throw Error(command);
   };
   const context={$,T:true,S:{tabs:[tab]},workspaceReady:Promise.resolve(),editor:{value:'saved'},curTab:()=>tab,
-    SafeSqlI18n:{translate:key=>key},invoke,setMsg(){},newTab(){},paintEditor(){}};
+    VeqSqlI18n:{translate:key=>key},invoke,setMsg(){},newTab(){},paintEditor(){}};
   vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../macro-tab.js'),'utf8'),context);
   await new Promise(resolve=>setImmediate(resolve));
   if(changed) { assert.equal(tab.file,undefined); assert.equal(tab.macroOutput,'macro_file_changed'); }
@@ -74,7 +74,7 @@ test('validation error exposes its line and the jump selects that line', async (
   const tab={kind:'macro'};
   const editor={value:'first\nsecond\nthird',focus(){},setSelectionRange(start,end){this.start=start;this.end=end;},dispatchEvent(){}};
   const context={$,T:true,S:{tabs:[tab]},workspaceReady:Promise.resolve(),editor,curTab:()=>tab,
-    SafeSqlI18n:{translate:(key,values)=>key+(values ? JSON.stringify(values):'')},
+    VeqSqlI18n:{translate:(key,values)=>key+(values ? JSON.stringify(values):'')},
     invoke:async command=>{if(command==='macro_feature_enabled') return true; throw {line:3,message:'unsupported instruction'};},
     setMsg(){},newTab(){},paintEditor(){},updatePos(){},getComputedStyle:()=>({lineHeight:'20px'}),Event:class{}};
   vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../macro-tab.js'),'utf8'),context);
@@ -104,7 +104,7 @@ for(const changed of [false,true]) test(`manual reattachment ${changed?'rejects 
   const tab={kind:'macro',filePath:'C:/old.vqm',savedText:'saved',encoding:'utf8'};
   const editor={value:'unsaved'};
   const ctx={$,T:true,S:{tabs:[tab]},workspaceReady:Promise.resolve(),editor,curTab:()=>tab,
-    SafeSqlI18n:{translate:key=>key,getLanguage:()=> 'en'},paintEditor(){},setMsg(){},newTab(){},queueWorkspaceSave(){},
+    VeqSqlI18n:{translate:key=>key,getLanguage:()=> 'en'},paintEditor(){},setMsg(){},newTab(){},queueWorkspaceSave(){},
     invoke:async command=>{if(command==='macro_feature_enabled') return true;if(command==='recent_files') return [];
       if(command==='choose_text_files') return [{id:42,path:'C:/selected.vqm'}];
       if(command==='read_text_file') return {text:changed?'changed':'saved',revision:'r'};throw Error(command);}};

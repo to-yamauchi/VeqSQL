@@ -38,8 +38,8 @@
               if(placeholder.fontFamily!==body.fontFamily) throw new Error(`${language}: SQL欄の案内フォントが不正です`);
               if(language==='ar' && placeholder.textAlign!=='right') throw new Error(`${language}: SQL欄の案内位置が不正です`);
             }
-            if(document.querySelector('#btnSettings').textContent!==SafeSqlI18n.translate('settings')) throw new Error(`${language}: 設定ラベルが不正です`);
-            if(SafeSqlI18n.translateText(diagnostic)!==diagnostic) throw new Error(`${language}: 未知のDB診断が変わりました`);
+            if(document.querySelector('#btnSettings').textContent!==VeqSqlI18n.translate('settings')) throw new Error(`${language}: 設定ラベルが不正です`);
+            if(VeqSqlI18n.translateText(diagnostic)!==diagnostic) throw new Error(`${language}: 未知のDB診断が変わりました`);
             await log(`確認済み: ${language}`);
           }
         } finally {
@@ -78,7 +78,7 @@
             select.value=language;select.dispatchEvent(new Event('change',{bubbles:true}));
             table.innerHTML='<tbody><tr>'+cell(value,0)+'</tr></tbody>';
             const item=table.querySelector('td.bin');
-            if(!item || item.textContent!==SafeSqlI18n.translate('binary_size',{count:42}) || item.dir!=='auto' || value.v!==42 || table.querySelectorAll('img').length) throw new Error(`${language}: バイナリサイズ表示が不正です`);
+            if(!item || item.textContent!==VeqSqlI18n.translate('binary_size',{count:42}) || item.dir!=='auto' || value.v!==42 || table.querySelectorAll('img').length) throw new Error(`${language}: バイナリサイズ表示が不正です`);
           }
         } finally {table.remove();select.value=original;select.dispatchEvent(new Event('change',{bubbles:true}));}
       },
@@ -94,12 +94,12 @@
           for(const language of ['ja','en','zh-CN','ko','es','de','fr','ar','pt-BR','hi']) {
             select.value=language;select.dispatchEvent(new Event('change',{bubbles:true}));
             const result=document.querySelector('#macroTabOutput').textContent;
-            if(!result.includes(SafeSqlI18n.translate('macro_refs_missing')) || !result.includes('qa_missing_query') || editor.value!==source) throw new Error(`${language}: マクロ検証結果または原文が不正です`);
+            if(!result.includes(VeqSqlI18n.translate('macro_refs_missing')) || !result.includes('qa_missing_query') || editor.value!==source) throw new Error(`${language}: マクロ検証結果または原文が不正です`);
           }
           document.querySelector('#macroTabHelp').click();
           for(const language of ['ja','en','zh-CN','ko','es','de','fr','ar','pt-BR','hi']) {
             select.value=language;select.dispatchEvent(new Event('change',{bubbles:true}));
-            if(!document.querySelector('#macroTabOutput').textContent.includes(SafeSqlI18n.translate('macro_help_text')) || editor.value!==source) throw new Error(`${language}: マクロヘルプまたは原文が不正です`);
+            if(!document.querySelector('#macroTabOutput').textContent.includes(VeqSqlI18n.translate('macro_help_text')) || editor.value!==source) throw new Error(`${language}: マクロヘルプまたは原文が不正です`);
           }
           document.querySelector('#macroTabHistory').click();
           for(let i=0;i<200 && tab.macroBusy;i++) await wait(100);
@@ -130,13 +130,13 @@
           const button=[...document.querySelectorAll('#macroQuerySidebarList button')].find(item=>item.textContent===name);
           if(!button) throw new Error('試験用クエリが一覧にありません');
           button.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true}));
-          const rename=[...document.querySelectorAll('#ctx button')].find(item=>item.textContent.includes(SafeSqlI18n.translate('macro_query_rename')));
+          const rename=[...document.querySelectorAll('#ctx button')].find(item=>item.textContent.includes(VeqSqlI18n.translate('macro_query_rename')));
           if(!rename) throw new Error('名前変更メニューがありません');
           rename.click();if(!dialog.open) throw new Error('名前変更画面が開きません');
           const input=document.querySelector('#macroQueryNewName');input.value=' ';document.querySelector('#macroQueryNameSave').click();input.value='QA 日本語 <raw>';
           for(const language of ['ja','en','zh-CN','ko','es','de','fr','ar','pt-BR','hi']) {
             select.value=language;select.dispatchEvent(new Event('change',{bubbles:true}));
-            if(document.querySelector('#macroQueryNameTitle').textContent!==SafeSqlI18n.translate('macro_query_rename') || document.querySelector('#macroQueryNameStatus').textContent!==SafeSqlI18n.translate('macro_query_error') || input.value!=='QA 日本語 <raw>' || !dialog.open) throw new Error(`${language}: 名前変更画面の翻訳または入力値が不正です`);
+            if(document.querySelector('#macroQueryNameTitle').textContent!==VeqSqlI18n.translate('macro_query_rename') || document.querySelector('#macroQueryNameStatus').textContent!==VeqSqlI18n.translate('macro_query_error') || input.value!=='QA 日本語 <raw>' || !dialog.open) throw new Error(`${language}: 名前変更画面の翻訳または入力値が不正です`);
           }
         } finally {
           if(dialog.open) document.querySelector('#macroQueryNameCancel').click();
@@ -160,7 +160,7 @@
             const checked=[...dialog.querySelectorAll('input')].map(e=>e.checked);
             const keys=['result_column_show_all','cancel','result_column_apply'];
             const buttons=[...dialog.querySelectorAll('.actions button')].map(e=>e.textContent);
-            if(dialog.querySelector('h2').textContent!==SafeSqlI18n.translate('result_column_visibility') || dialog.querySelector('p').textContent!==SafeSqlI18n.translate('result_column_visibility_help') || labels.join('|')!=='1. 顧客 <raw>|2. مرحبا' || checked.join(',')!=='false,true' || buttons.some((text,index)=>text!==SafeSqlI18n.translate(keys[index])) || buttons.length!==keys.length) throw new Error(`${language}: 結果列設定の翻訳または入力状態が不正です`);
+            if(dialog.querySelector('h2').textContent!==VeqSqlI18n.translate('result_column_visibility') || dialog.querySelector('p').textContent!==VeqSqlI18n.translate('result_column_visibility_help') || labels.join('|')!=='1. 顧客 <raw>|2. مرحبا' || checked.join(',')!=='false,true' || buttons.some((text,index)=>text!==VeqSqlI18n.translate(keys[index])) || buttons.length!==keys.length) throw new Error(`${language}: 結果列設定の翻訳または入力状態が不正です`);
           }
         } finally {
           const dialog=document.querySelector('.column-settings');if(dialog){dialog.close();dialog.remove();}host.remove();
@@ -187,7 +187,7 @@
           document.querySelector('#macroTaskForm').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));
           for(const language of ['ja','en','zh-CN','ko','es','de','fr','ar','pt-BR','hi']) {
             select.value=language;select.dispatchEvent(new Event('change',{bubbles:true}));
-            if(document.querySelector('#macroTaskFormStatus').textContent!==SafeSqlI18n.translate('macro_schedule_required') || name.value!=='QA 日本語 <raw>' || frequency.value!=='weekly' || editor.value!==source || !dialog.open) throw new Error(`${language}: タスク登録画面の翻訳または入力値が不正です`);
+            if(document.querySelector('#macroTaskFormStatus').textContent!==VeqSqlI18n.translate('macro_schedule_required') || name.value!=='QA 日本語 <raw>' || frequency.value!=='weekly' || editor.value!==source || !dialog.open) throw new Error(`${language}: タスク登録画面の翻訳または入力値が不正です`);
           }
         } finally {
           const dialog=document.querySelector('#macroTaskDlg');if(dialog.open) document.querySelector('#macroTaskCancel').click();
@@ -210,7 +210,7 @@
           for(const language of ['ja','en','zh-CN','ko','es','de','fr','ar','pt-BR','hi']) {
             select.value=language;select.dispatchEvent(new Event('change',{bubbles:true}));
             item=[...document.querySelector('#sqlHistoryList').children].find(entry=>entry.historyEntry?.sql===sql);
-            if(document.querySelector('#sqlHistorySql').textContent!==sql || item?.getAttribute('aria-pressed')!=='true' || !item.querySelector('.sql-history-meta').textContent.includes(SafeSqlI18n.translate('sql_history_statement'))) throw new Error(`${language}: 履歴の翻訳・SQL原文・選択が不正です`);
+            if(document.querySelector('#sqlHistorySql').textContent!==sql || item?.getAttribute('aria-pressed')!=='true' || !item.querySelector('.sql-history-meta').textContent.includes(VeqSqlI18n.translate('sql_history_statement'))) throw new Error(`${language}: 履歴の翻訳・SQL原文・選択が不正です`);
           }
         } finally {
           const dialog=document.querySelector('#sqlHistoryDlg');if(dialog.open)dialog.close();
@@ -249,7 +249,7 @@
           for(const language of ['ja','en','zh-CN','ko','es','de','fr','ar','pt-BR','hi']) {
             select.value=language;select.dispatchEvent(new Event('change',{bubbles:true}));
             const buttons=[...document.querySelectorAll('#licenseCategories button[data-i18n]')];
-            if(!buttons.length || buttons.some(button=>button.textContent!==SafeSqlI18n.translate(button.dataset.i18n)) || document.querySelector('#licenseText').textContent!==text || document.querySelector('#licenseName').textContent!==name || document.querySelector('#licenseDocuments').value!==documentValue) throw new Error(`${language}: ライセンス一覧の翻訳または本文が不正です`);
+            if(!buttons.length || buttons.some(button=>button.textContent!==VeqSqlI18n.translate(button.dataset.i18n)) || document.querySelector('#licenseText').textContent!==text || document.querySelector('#licenseName').textContent!==name || document.querySelector('#licenseDocuments').value!==documentValue) throw new Error(`${language}: ライセンス一覧の翻訳または本文が不正です`);
           }
         } finally {
           if(dialog.open)dialog.close();select.value=original;select.dispatchEvent(new Event('change',{bubbles:true}));

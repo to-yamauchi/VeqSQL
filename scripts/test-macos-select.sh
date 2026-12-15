@@ -126,14 +126,14 @@ PY
        else rc=1; fi;;
     11) label='TLS専用環境'; if [[ "${VEQSQL_RUN_TLS_LAB:-0}" != 1 ]]; then rc=2; label='専用TLS試験環境と VEQSQL_RUN_TLS_LAB=1 が必要'; else run_suite "$n" tls || rc=$?; fi;;
     12) label="SQLite負荷 ${soak}秒"; run_suite "$n" soak --soak-seconds "$soak" || rc=$?;;
-    13) label='Access SQL・結合'; if prepare_app; then VEQSQL_DIRECT_TEST_ROOT="$PWD/src-tauri/direct-db" cargo test -p safesql-core --features direct-worker --locked --test direct_access -- --ignored --test-threads=1 > "$report/13-access.log" 2>&1 || rc=1; else rc=1; fi; if [[ "$rc" == 0 ]]; then unrun=1; record '13M' NOT-RUN 'Access マクロ・タスクは現行コア未対応'; fi;;
-    14) label='SQLite マクロ・タスク'; cargo test -p safesql-core --no-default-features --features sqlite,pro-macros --locked --test cross_platform_workflow > "$report/14-sqlite-macro-task.log" 2>&1 || rc=1;;
+    13) label='Access SQL・結合'; if prepare_app; then VEQSQL_DIRECT_TEST_ROOT="$PWD/src-tauri/direct-db" cargo test -p veqsql-core --features direct-worker --locked --test direct_access -- --ignored --test-threads=1 > "$report/13-access.log" 2>&1 || rc=1; else rc=1; fi; if [[ "$rc" == 0 ]]; then unrun=1; record '13M' NOT-RUN 'Access マクロ・タスクは現行コア未対応'; fi;;
+    14) label='SQLite マクロ・タスク'; cargo test -p veqsql-core --no-default-features --features sqlite,pro-macros --locked --test cross_platform_workflow > "$report/14-sqlite-macro-task.log" 2>&1 || rc=1;;
     15|16|17) case "$n" in 15) engine=postgres;; 16) engine=mysql;; 17) engine=mariadb;; esac; label="$engine 接続・SQL"; if bash "$root/scripts/mac-db-lab.sh" "$engine" > "$report/$n-db-setup.log" 2>&1; then
        cp "$root/scripts/mac_db_lab.rs" core/tests/mac_db_lab.rs || rc=1
-       if [[ "$rc" == 0 ]]; then VEQSQL_LAB_ENGINE="$engine" VEQSQL_LAB_PASSWORD="$(cat "$work/db-lab/password")" cargo test -p safesql-core --all-features --locked --test mac_db_lab -- --ignored --exact isolated_server_sql_and_macro_capability --nocapture > "$report/$n-$engine.log" 2>&1 || rc=1; fi
+       if [[ "$rc" == 0 ]]; then VEQSQL_LAB_ENGINE="$engine" VEQSQL_LAB_PASSWORD="$(cat "$work/db-lab/password")" cargo test -p veqsql-core --all-features --locked --test mac_db_lab -- --ignored --exact isolated_server_sql_and_macro_capability --nocapture > "$report/$n-$engine.log" 2>&1 || rc=1; fi
        else rc=1; fi
        if [[ "$rc" == 0 ]]; then unrun=1; record "${n}M" NOT-RUN "$engine マクロ・タスクは現行コア未対応"; fi;;
-    18) label='Oracle Free 接続・SQL・結合'; if prepare_app && bash "$root/scripts/mac-db-lab.sh" oracle > "$report/18-db-setup.log" 2>&1; then VEQSQL_DIRECT_TEST_ROOT="$PWD/src-tauri/direct-db" VEQSQL_DIRECT_ORACLE_PASSWORD="$(cat "$work/db-lab/password")" cargo test -p safesql-core --features direct-worker --locked --test direct_oracle -- --ignored --test-threads=1 > "$report/18-oracle.log" 2>&1 || rc=1; else rc=1; fi; if [[ "$rc" == 0 ]]; then unrun=1; record '18M' NOT-RUN 'Oracle マクロ・タスクは現行コア未対応'; fi;;
+    18) label='Oracle Free 接続・SQL・結合'; if prepare_app && bash "$root/scripts/mac-db-lab.sh" oracle > "$report/18-db-setup.log" 2>&1; then VEQSQL_DIRECT_TEST_ROOT="$PWD/src-tauri/direct-db" VEQSQL_DIRECT_ORACLE_PASSWORD="$(cat "$work/db-lab/password")" cargo test -p veqsql-core --features direct-worker --locked --test direct_oracle -- --ignored --test-threads=1 > "$report/18-oracle.log" 2>&1 || rc=1; else rc=1; fi; if [[ "$rc" == 0 ]]; then unrun=1; record '18M' NOT-RUN 'Oracle マクロ・タスクは現行コア未対応'; fi;;
     19) rc=2; label='SQL Server: Apple Silicon の Linux コンテナは公式サポート外。別の専用環境で確認';;
   esac
   if [[ "$rc" == 0 ]]; then record "$n" PASS "$label"; elif [[ "$rc" == 2 ]]; then unrun=1; record "$n" NOT-RUN "$label"; else failed=1; record "$n" FAIL "$label (詳細は $report)"; fi

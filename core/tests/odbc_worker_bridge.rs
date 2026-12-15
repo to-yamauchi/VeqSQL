@@ -1,7 +1,7 @@
 #![cfg(all(windows, feature = "odbc-worker-experimental"))]
 //! Dedicated-file diagnostic: Rust talks to the isolated ODBC worker prototype.
 use base64::{engine::general_purpose::STANDARD, Engine as _};
-use safesql_core::experimental_odbc_worker::WorkerTransport;
+use veqsql_core::experimental_odbc_worker::WorkerTransport;
 use std::{path::Path, time::Duration};
 
 struct Worker {
@@ -11,7 +11,7 @@ struct Worker {
 #[test]
 #[ignore = "ハングする試験ワーカーが必要"]
 fn worker_open_timeout_terminates_unreturned_process() {
-    use safesql_core::experimental_odbc_session::ExperimentalWorkerSession;
+    use veqsql_core::experimental_odbc_session::ExperimentalWorkerSession;
     let before = std::env::var("SAFESQL_TEST_ODBC_HANG_BEFORE").unwrap();
     let after = std::env::var("SAFESQL_TEST_ODBC_HANG_AFTER").unwrap();
     for path in [&before, &after] {
@@ -60,7 +60,7 @@ impl Drop for Worker {
 #[tokio::test]
 #[ignore = "専用AccessファイルとODBCワーカーが必要"]
 async fn access_worker_formatting_preserves_query_results() {
-    use safesql_core::{format::format_sql, ConnConfig, DbKind, Param, ParamType, Session};
+    use veqsql_core::{format::format_sql, ConnConfig, DbKind, Param, ParamType, Session};
     let exe = std::env::var("SAFESQL_TEST_ODBC_WORKER").unwrap();
     let path = std::env::var("SAFESQL_TEST_ACCESS_PATH").unwrap();
     let config = ConnConfig {
@@ -113,8 +113,8 @@ async fn access_worker_formatting_preserves_query_results() {
 #[test]
 #[ignore = "専用Accessファイルと試作ワーカーが必要"]
 fn access_stage_protocol_preserves_uncommitted_values_and_binary() {
-    use safesql_core::experimental_odbc_worker::{decode_query_result, open_request, StageChunks};
-    use safesql_core::federated::StagedValue;
+    use veqsql_core::experimental_odbc_worker::{decode_query_result, open_request, StageChunks};
+    use veqsql_core::federated::StagedValue;
     let exe = std::env::var("SAFESQL_TEST_ODBC_WORKER").unwrap();
     let path = std::env::var("SAFESQL_TEST_ACCESS_PATH").unwrap();
     let connection = format!("Driver={{Microsoft Access Driver (*.mdb, *.accdb)}};DBQ={path};");
@@ -178,7 +178,7 @@ fn access_stage_protocol_preserves_uncommitted_values_and_binary() {
         "check",
     )
     .unwrap();
-    assert_eq!(result.rows, vec![vec![safesql_core::Value::Int(1)]]);
+    assert_eq!(result.rows, vec![vec![veqsql_core::Value::Int(1)]]);
     worker.send("QUIT");
     worker.expect("CLOSE\tOK");
     assert!(worker.transport.wait().unwrap().success());
@@ -187,7 +187,7 @@ fn access_stage_protocol_preserves_uncommitted_values_and_binary() {
 #[test]
 #[ignore = "専用Accessファイルと試作ワーカーが必要"]
 fn access_stage_protocol_refuses_fractional_dates_and_decimal() {
-    use safesql_core::experimental_odbc_worker::open_request;
+    use veqsql_core::experimental_odbc_worker::open_request;
     let exe = std::env::var("SAFESQL_TEST_ODBC_WORKER").unwrap();
     let path = std::env::var("SAFESQL_TEST_ACCESS_PATH").unwrap();
     let connection = format!("Driver={{Microsoft Access Driver (*.mdb, *.accdb)}};DBQ={path};");
@@ -227,7 +227,7 @@ fn access_stage_protocol_refuses_fractional_dates_and_decimal() {
 #[tokio::test]
 #[ignore = "専用Accessファイルと試作ワーカーが必要"]
 async fn experimental_access_federation_uses_uncommitted_worker_session() {
-    use safesql_core::{ConnConfig, DbKind, Session, Value};
+    use veqsql_core::{ConnConfig, DbKind, Session, Value};
     use std::sync::{atomic::AtomicBool, Arc};
     let exe = std::env::var("SAFESQL_TEST_ODBC_WORKER").unwrap();
     let path = std::env::var("SAFESQL_TEST_ACCESS_PATH").unwrap();
@@ -278,7 +278,7 @@ async fn experimental_access_federation_uses_uncommitted_worker_session() {
         .await
         .remove(0)
         .unwrap();
-    let result = safesql_core::federated::execute("SELECT a.id,a.flag,a.stamp,length(a.payload),length(a.data),b.label FROM A.stage_values a JOIN B.lookup b ON a.id=b.id", &[], &mut [&mut access, &mut sqlite], Arc::new(AtomicBool::new(false)), 100, 4_000_000, 100).await.unwrap();
+    let result = veqsql_core::federated::execute("SELECT a.id,a.flag,a.stamp,length(a.payload),length(a.data),b.label FROM A.stage_values a JOIN B.lookup b ON a.id=b.id", &[], &mut [&mut access, &mut sqlite], Arc::new(AtomicBool::new(false)), 100, 4_000_000, 100).await.unwrap();
     assert_eq!(
         result.rows,
         vec![vec![
@@ -304,7 +304,7 @@ async fn experimental_access_federation_uses_uncommitted_worker_session() {
 #[tokio::test]
 #[ignore = "専用Accessファイルと試作ワーカーが必要"]
 async fn experimental_access_federation_explains_unsupported_values() {
-    use safesql_core::{ConnConfig, DbKind, Error, Session};
+    use veqsql_core::{ConnConfig, DbKind, Error, Session};
     use std::sync::{atomic::AtomicBool, Arc};
     let exe = std::env::var("SAFESQL_TEST_ODBC_WORKER").unwrap();
     let path = std::env::var("SAFESQL_TEST_ACCESS_PATH").unwrap();
@@ -329,7 +329,7 @@ async fn experimental_access_federation_explains_unsupported_values() {
             .await
             .unwrap();
         let sql = format!("SELECT * FROM A.{table}");
-        let result = safesql_core::federated::execute(
+        let result = veqsql_core::federated::execute(
             &sql,
             &[],
             &mut [&mut access],
@@ -348,7 +348,7 @@ async fn experimental_access_federation_explains_unsupported_values() {
 #[tokio::test]
 #[ignore = "専用Accessファイルと試作ワーカーが必要"]
 async fn experimental_access_federation_stop_discards_partial_data() {
-    use safesql_core::{ConnConfig, DbKind, Session};
+    use veqsql_core::{ConnConfig, DbKind, Session};
     use std::sync::{
         atomic::{AtomicBool, Ordering},
         Arc,
@@ -376,7 +376,7 @@ async fn experimental_access_federation_stop_discards_partial_data() {
     let cancellation = Arc::new(AtomicBool::new(false));
     let worker_flag = cancellation.clone();
     let mut task = tokio::spawn(async move {
-        let result = safesql_core::federated::execute(
+        let result = veqsql_core::federated::execute(
             "SELECT COUNT(*) FROM A.stage_many",
             &[],
             &mut [&mut access],
@@ -412,7 +412,7 @@ async fn experimental_access_federation_stop_discards_partial_data() {
 #[tokio::test]
 #[ignore = "専用Accessファイルと試作ワーカーが必要"]
 async fn experimental_driver_marks_clipped_text_incomplete() {
-    use safesql_core::{drivers::Driver, experimental_odbc_driver::ExperimentalOdbcDriver};
+    use veqsql_core::{drivers::Driver, experimental_odbc_driver::ExperimentalOdbcDriver};
     let exe = std::env::var("SAFESQL_TEST_ODBC_WORKER").unwrap();
     let path = std::env::var("SAFESQL_TEST_ACCESS_PATH").unwrap();
     let connection = format!("Driver={{Microsoft Access Driver (*.mdb, *.accdb)}};DBQ={path};");
@@ -425,7 +425,7 @@ async fn experimental_driver_marks_clipped_text_incomplete() {
         .unwrap();
     assert!(result.truncated);
     assert!(!result.warnings.is_empty());
-    assert!(safesql_core::comparison::compare(&result, &result, &[0]).is_err());
+    assert!(veqsql_core::comparison::compare(&result, &result, &[0]).is_err());
     assert!(driver
         .execute("SELECT COUNT(*) FROM items", &[], 100)
         .await
@@ -435,7 +435,7 @@ async fn experimental_driver_marks_clipped_text_incomplete() {
 #[tokio::test]
 #[ignore = "専用Accessファイルと試作ワーカーが必要"]
 async fn experimental_driver_streams_large_results_without_clipping() {
-    use safesql_core::{drivers::Driver, experimental_odbc_driver::ExperimentalOdbcDriver, Value};
+    use veqsql_core::{drivers::Driver, experimental_odbc_driver::ExperimentalOdbcDriver, Value};
     let exe = std::env::var("SAFESQL_TEST_ODBC_WORKER").unwrap();
     let path = std::env::var("SAFESQL_TEST_ACCESS_PATH").unwrap();
     let connection = format!("Driver={{Microsoft Access Driver (*.mdb, *.accdb)}};DBQ={path};");
@@ -460,7 +460,7 @@ async fn experimental_driver_streams_large_results_without_clipping() {
     let limited = driver
         .execute(
             "SELECT id FROM items WHERE id >= ? ORDER BY id",
-            &[safesql_core::BindValue::Int(0)],
+            &[veqsql_core::BindValue::Int(0)],
             3,
         )
         .await
@@ -494,7 +494,7 @@ async fn experimental_driver_streams_large_results_without_clipping() {
         driver
             .execute(
                 "INSERT INTO bulk_long (payload) VALUES (?)",
-                &[safesql_core::BindValue::Text(payload.clone())],
+                &[veqsql_core::BindValue::Text(payload.clone())],
                 10,
             )
             .await
@@ -524,8 +524,8 @@ async fn experimental_driver_streams_large_results_without_clipping() {
 #[test]
 #[ignore = "専用Accessファイルと試作ワーカーが必要"]
 fn stopping_after_first_chunk_never_publishes_partial_result() {
-    use safesql_core::experimental_odbc_session::{ControlOutcome, ExperimentalWorkerSession};
-    use safesql_core::experimental_odbc_worker::ExecutionOutcome;
+    use veqsql_core::experimental_odbc_session::{ControlOutcome, ExperimentalWorkerSession};
+    use veqsql_core::experimental_odbc_worker::ExecutionOutcome;
     let exe = std::env::var("SAFESQL_TEST_ODBC_WORKER").unwrap();
     let path = std::env::var("SAFESQL_TEST_ACCESS_PATH").unwrap();
     let connection = format!("Driver={{Microsoft Access Driver (*.mdb, *.accdb)}};DBQ={path};");
@@ -579,7 +579,7 @@ fn stopping_after_first_chunk_never_publishes_partial_result() {
 #[ignore = "専用Accessファイルと試作ワーカーが必要"]
 async fn access_worker_exact_decimal_survives_excel_export() {
     use calamine::{Data, Reader, Xlsx};
-    use safesql_core::{
+    use veqsql_core::{
         drivers::Driver, excel, experimental_odbc_driver::ExperimentalOdbcDriver, Value,
     };
     let exe = std::env::var("SAFESQL_TEST_ODBC_WORKER").unwrap();
@@ -611,7 +611,7 @@ async fn access_worker_exact_decimal_survives_excel_export() {
 #[tokio::test]
 #[ignore = "専用Accessファイルと試作ワーカーが必要"]
 async fn access_worker_empty_database_returns_empty_catalog() {
-    use safesql_core::{drivers::Driver, experimental_odbc_driver::ExperimentalOdbcDriver};
+    use veqsql_core::{drivers::Driver, experimental_odbc_driver::ExperimentalOdbcDriver};
     let exe = std::env::var("SAFESQL_TEST_ODBC_WORKER").unwrap();
     let path = std::env::var("SAFESQL_TEST_ACCESS_PATH").unwrap();
     let connection = format!("Driver={{Microsoft Access Driver (*.mdb, *.accdb)}};DBQ={path};");
@@ -630,7 +630,7 @@ async fn access_worker_empty_database_returns_empty_catalog() {
 #[tokio::test]
 #[ignore = "専用Accessファイルと試作ワーカーが必要"]
 async fn access_worker_empty_views_are_not_a_metadata_failure() {
-    use safesql_core::{drivers::Driver, experimental_odbc_driver::ExperimentalOdbcDriver, Value};
+    use veqsql_core::{drivers::Driver, experimental_odbc_driver::ExperimentalOdbcDriver, Value};
     let exe = std::env::var("SAFESQL_TEST_ODBC_WORKER").unwrap();
     let path = std::env::var("SAFESQL_TEST_ACCESS_PATH").unwrap();
     let connection = format!("Driver={{Microsoft Access Driver (*.mdb, *.accdb)}};DBQ={path};");
@@ -667,7 +667,7 @@ async fn access_worker_empty_views_are_not_a_metadata_failure() {
 #[tokio::test]
 #[ignore = "専用Accessファイルと試作ワーカーが必要"]
 async fn experimental_driver_cancels_and_rolls_back() {
-    use safesql_core::{
+    use veqsql_core::{
         drivers::Driver, experimental_odbc_driver::ExperimentalOdbcDriver, Error, Value,
     };
     use std::sync::atomic::Ordering;
@@ -734,7 +734,7 @@ async fn experimental_driver_cancels_and_rolls_back() {
 #[tokio::test]
 #[ignore = "専用Accessファイルと試作ワーカーが必要"]
 async fn stopped_autocommit_explains_reconnect_without_claiming_rollback() {
-    use safesql_core::{drivers::Driver, experimental_odbc_driver::ExperimentalOdbcDriver, Error};
+    use veqsql_core::{drivers::Driver, experimental_odbc_driver::ExperimentalOdbcDriver, Error};
     use std::sync::atomic::Ordering;
     let exe = std::env::var("SAFESQL_TEST_ODBC_WORKER").unwrap();
     let path = std::env::var("SAFESQL_TEST_ACCESS_PATH").unwrap();
@@ -784,7 +784,7 @@ async fn stopped_autocommit_explains_reconnect_without_claiming_rollback() {
 #[tokio::test]
 #[ignore = "専用Accessファイルと試作ワーカーが必要"]
 async fn sql_error_without_cancel_does_not_claim_stop_request() {
-    use safesql_core::{drivers::Driver, experimental_odbc_driver::ExperimentalOdbcDriver, Error};
+    use veqsql_core::{drivers::Driver, experimental_odbc_driver::ExperimentalOdbcDriver, Error};
     let exe = std::env::var("SAFESQL_TEST_ODBC_WORKER").unwrap();
     let path = std::env::var("SAFESQL_TEST_ACCESS_PATH").unwrap();
     let connection = format!("Driver={{Microsoft Access Driver (*.mdb, *.accdb)}};DBQ={path};");
@@ -806,7 +806,7 @@ async fn sql_error_without_cancel_does_not_claim_stop_request() {
 #[tokio::test]
 #[ignore = "専用Accessファイルと試作ワーカーが必要"]
 async fn session_termination_handle_works_while_sql_owns_session() {
-    use safesql_core::{ConnConfig, DbKind, Session, Value};
+    use veqsql_core::{ConnConfig, DbKind, Session, Value};
     let exe = std::env::var("SAFESQL_TEST_ODBC_WORKER").unwrap();
     let path = std::env::var("SAFESQL_TEST_ACCESS_PATH").unwrap();
     let config = ConnConfig {
@@ -861,7 +861,7 @@ async fn session_termination_handle_works_while_sql_owns_session() {
 #[tokio::test]
 #[ignore = "専用Accessファイルと試作ワーカーが必要"]
 async fn experimental_session_stops_script_and_recovers_transaction() {
-    use safesql_core::{ConnConfig, DbKind, Error, Session, Value};
+    use veqsql_core::{ConnConfig, DbKind, Error, Session, Value};
     use std::sync::atomic::Ordering;
     let exe = std::env::var("SAFESQL_TEST_ODBC_WORKER").unwrap();
     let path = std::env::var("SAFESQL_TEST_ACCESS_PATH").unwrap();
@@ -983,7 +983,7 @@ async fn experimental_session_stops_script_and_recovers_transaction() {
 #[ignore = "専用Accessファイルと試作ワーカーが必要"]
 fn rust_worker_cancel_transaction_and_excel_round_trip() {
     use calamine::{Data, Reader, Xlsx};
-    use safesql_core::{
+    use veqsql_core::{
         excel,
         experimental_odbc_worker::{
             decode_query_result, open_request, statement_request, ActiveExecution,
@@ -1152,7 +1152,7 @@ fn rust_worker_cancel_transaction_and_excel_round_trip() {
 #[test]
 #[ignore = "専用Accessファイルと試作ワーカーが必要"]
 fn session_blocks_overlapping_sql_and_requires_rollback_after_stop() {
-    use safesql_core::{
+    use veqsql_core::{
         experimental_odbc_session::{
             ControlOutcome, ExperimentalWorkerSession, TransactionOperation,
         },
@@ -1287,7 +1287,7 @@ fn session_blocks_overlapping_sql_and_requires_rollback_after_stop() {
 #[test]
 #[ignore = "専用Accessファイルと試作ワーカーが必要"]
 fn late_stop_ack_is_drained_before_next_control_operation() {
-    use safesql_core::{
+    use veqsql_core::{
         experimental_odbc_session::{ControlOutcome, ExperimentalWorkerSession},
         experimental_odbc_worker::{ExecutionOutcome, ExecutionState},
     };
@@ -1350,7 +1350,7 @@ fn worker_wait_does_not_block_independent_termination() {
 #[test]
 #[ignore = "専用Accessファイルと試作ワーカーが必要"]
 fn independent_termination_interrupts_waiting_session_without_locking_it() {
-    use safesql_core::experimental_odbc_session::{
+    use veqsql_core::experimental_odbc_session::{
         ControlOutcome, ExperimentalWorkerSession, TransactionOperation,
     };
     use std::{
@@ -1385,7 +1385,7 @@ fn independent_termination_interrupts_waiting_session_without_locking_it() {
         if let Some(outcome) = session.poll_sql(Duration::from_secs(30)).unwrap() {
             assert!(matches!(
                 outcome,
-                safesql_core::experimental_odbc_worker::ExecutionOutcome::Mutation(Some(1))
+                veqsql_core::experimental_odbc_worker::ExecutionOutcome::Mutation(Some(1))
             ));
             break;
         }
@@ -1451,8 +1451,8 @@ fn independent_termination_interrupts_waiting_session_without_locking_it() {
     loop {
         if let Some(outcome) = fresh.poll_sql(Duration::from_secs(30)).unwrap() {
             match outcome {
-                safesql_core::experimental_odbc_worker::ExecutionOutcome::Query(result) => {
-                    assert_eq!(result.rows[0][0], safesql_core::Value::Int(1))
+                veqsql_core::experimental_odbc_worker::ExecutionOutcome::Query(result) => {
+                    assert_eq!(result.rows[0][0], veqsql_core::Value::Int(1))
                 }
                 _ => panic!("unexpected verification result"),
             }
@@ -1465,7 +1465,7 @@ fn independent_termination_interrupts_waiting_session_without_locking_it() {
 #[test]
 #[ignore = "専用Accessファイルと試作ワーカーが必要"]
 fn forced_worker_termination_keeps_outcome_unknown_and_does_not_reuse_connection() {
-    use safesql_core::{
+    use veqsql_core::{
         experimental_odbc_session::{
             ControlOutcome, ExperimentalWorkerSession, TransactionOperation,
         },

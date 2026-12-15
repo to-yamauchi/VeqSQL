@@ -24,7 +24,7 @@ function fixture() {
     resultSnapshotValid:(t, outcomes, conn) => t.outcomes === outcomes && t.conn === conn,
     numericWarnings:async () => [], setMsg:message => messages.push(message),
     ORACLE_COMPARISON_WARNING:"oracle issue", S:{tabs:[tab]},
-    openingPaths:new Map(), savingPaths:new Set(), SafeSqlI18n:require("../i18n.js"),
+    openingPaths:new Map(), savingPaths:new Set(), VeqSqlI18n:require("../i18n.js"),
     async invoke(command, args) {
       calls.push({command, args});
       if (command === "choose_text_save_path") return {id:4, path:"D:/copy.sql"};

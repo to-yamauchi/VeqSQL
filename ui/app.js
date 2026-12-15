@@ -5,12 +5,12 @@ const T = window.__TAURI__;
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 function errorMessageHtml(message) {
-  const text = typeof SafeSqlI18n === "undefined" ? message : SafeSqlI18n.translateText(message);
+  const text = typeof VeqSqlI18n === "undefined" ? message : VeqSqlI18n.translateText(message);
   const prefixes = ["SQLエラー: SQLの実行に失敗しました: ", "SQLエラー: SQL Serverの操作に失敗しました: ",
     "SQLエラー: 数値の読み取りに失敗しました: ", "SQLエラー: バイナリの読み取りに失敗しました: ", "SQLエラー: 値の読み取りに失敗しました: ",
     "SQLエラー: 保存した結果のSQLite操作に失敗しました: "];
   const prefix = typeof message === "string" ? prefixes.find(value => message.startsWith(value)) : undefined;
-  if (typeof SafeSqlI18n !== "undefined" && SafeSqlI18n.getLanguage() === "ar" && prefix) {
+  if (typeof VeqSqlI18n !== "undefined" && VeqSqlI18n.getLanguage() === "ar" && prefix) {
     const detail = message.slice(prefix.length);
     const index = detail ? text.lastIndexOf(detail) : -1;
     if (index >= 0) return `${esc(text.slice(0, index))}<bdi dir="auto">${esc(detail)}</bdi>${esc(text.slice(index + detail.length))}`;
@@ -198,8 +198,8 @@ const SAVED_RESULTS_TABLES = ["db:main", "folder:tables"];
 const pk = (cid, path) => cid + "/" + path.map(encodeURIComponent).join("/");
 let msgTimer, statusMessage = "準備完了", statusFromApp = true, statusKey = null;
 function renderStatusMessage() {
-  $("#stMsg").textContent = typeof SafeSqlI18n === "undefined" ? statusMessage :
-    statusKey ? SafeSqlI18n.translate(statusKey.key, statusKey.values) + (statusKey.raw === undefined ? "" : `: ${statusKey.raw}`) + (statusKey.detail === undefined ? "" : ` ${SafeSqlI18n.translateText(statusKey.detail)}`) : statusFromApp ? SafeSqlI18n.translateStatus(statusMessage) : SafeSqlI18n.translateText(statusMessage);
+  $("#stMsg").textContent = typeof VeqSqlI18n === "undefined" ? statusMessage :
+    statusKey ? VeqSqlI18n.translate(statusKey.key, statusKey.values) + (statusKey.raw === undefined ? "" : `: ${statusKey.raw}`) + (statusKey.detail === undefined ? "" : ` ${VeqSqlI18n.translateText(statusKey.detail)}`) : statusFromApp ? VeqSqlI18n.translateStatus(statusMessage) : VeqSqlI18n.translateText(statusMessage);
 }
 function setMsg(t, err, fromApp = !err, key = null) {
   statusMessage = t; statusFromApp = fromApp; statusKey = key; renderStatusMessage();
@@ -230,8 +230,8 @@ async function connectConn(cid, announce = true) {
       const config = conn(cid);
       const warning = isBestEffortReadOnly(config) ? readOnlyProtectionNotice(config) : "";
       const connected = `${config.name} に接続しました`;
-      setMsg(warning && typeof SafeSqlI18n !== "undefined"
-        ? `${SafeSqlI18n.translateStatus(connected)} ${warning}`
+      setMsg(warning && typeof VeqSqlI18n !== "undefined"
+        ? `${VeqSqlI18n.translateStatus(connected)} ${warning}`
         : warning ? `${connected}。 ${warning}` : connected);
     }
   }
@@ -254,11 +254,11 @@ async function disconnectConn(cid) {
   if (S.federatedBusy?.has(cid)) return setMsg("SQL実行中の接続は切断できません", true);
   if (S.tabs.some((t) => t.conn === cid && runningTabs.has(t))) return setMsg("SQL実行中の接続は切断できません", true);
   const unknown = S.txUncertain?.has(cid);
-  if ((unknown || S.tx.has(cid)) && !await confirmConnectionAction(typeof SafeSqlI18n === "undefined" ? (unknown ? "SQLの結果と接続状態が不明です。切断すると未コミットの変更が失われる可能性があります。切断しますか？" : "未コミットの変更があります。切断すると破棄されます。切断しますか？") : SafeSqlI18n.translate(unknown ? "confirm_disconnect_unknown" : "confirm_disconnect_tx"))) return;
+  if ((unknown || S.tx.has(cid)) && !await confirmConnectionAction(typeof VeqSqlI18n === "undefined" ? (unknown ? "SQLの結果と接続状態が不明です。切断すると未コミットの変更が失われる可能性があります。切断しますか？" : "未コミットの変更があります。切断すると破棄されます。切断しますか？") : VeqSqlI18n.translate(unknown ? "confirm_disconnect_unknown" : "confirm_disconnect_tx"))) return;
   if (S.federatedBusy?.has(cid)) return setMsg("SQL実行中の接続は切断できません", true);
   if (S.tabs.some((t) => t.conn === cid && runningTabs.has(t))) return setMsg("SQL実行中の接続は切断できません", true);
   try { await invoke("disconnect", { id: cid }); }
-  catch (error) { S.txUncertain?.add(cid); setMsg(`${typeof SafeSqlI18n === "undefined" ? "接続の切断を確認できません。状態を確認してください" : SafeSqlI18n.translate("disconnect_unknown_error")}: ${error}`, true, false, {key:"disconnect_unknown_error",raw:String(error)}); return; }
+  catch (error) { S.txUncertain?.add(cid); setMsg(`${typeof VeqSqlI18n === "undefined" ? "接続の切断を確認できません。状態を確認してください" : VeqSqlI18n.translate("disconnect_unknown_error")}: ${error}`, true, false, {key:"disconnect_unknown_error",raw:String(error)}); return; }
   invalidateSchema(cid);
   S.open.delete(cid); S.tx.delete(cid); S.txUncertain?.delete(cid); S.exp.delete(pk(cid, [])); delete S.schemas[cid];
   if (typeof VeqSqlTls !== "undefined") VeqSqlTls.disconnected(cid);
@@ -319,7 +319,7 @@ async function loadTreeSearchBranches(request) {
 }
 
 function treeHtml(cid, path, depth, f, showWarnings = true) {
-  const tr = typeof SafeSqlI18n === "undefined" ? (s) => s : SafeSqlI18n.translateText;
+  const tr = typeof VeqSqlI18n === "undefined" ? (s) => s : VeqSqlI18n.translateText;
   const kids = S.kids.get(pk(cid, path));
   if (kids === "loading" || !kids) return !f && kids === "loading" ? `<div class="treemsg" style="padding-left:${depth * 14 + 30}px">${esc(tr("読み込み中…"))}</div>` : "";
   let html = "";
@@ -348,13 +348,13 @@ function treeHtml(cid, path, depth, f, showWarnings = true) {
   }
   const count = (f ? matchesCount : kids.length) - limit;
   if (count > 0) {
-    const more = typeof SafeSqlI18n === "undefined" ? `さらに ${count} 件…` : SafeSqlI18n.translate("tree_more", {count});
+    const more = typeof VeqSqlI18n === "undefined" ? `さらに ${count} 件…` : VeqSqlI18n.translate("tree_more", {count});
     html += `<button class="tree-more" style="padding-left:${depth * 14 + 30}px" data-c="${esc(cid)}" data-p="${esc(JSON.stringify(path))}">${esc(more)}</button>`;
   }
   return html || (f || kids.length ? "" : `<div class="treemsg" style="padding-left:${depth * 14 + 30}px">${esc(tr("（なし）"))}</div>`);
 }
 function renderTree() {
-  const tr = typeof SafeSqlI18n === "undefined" ? (s) => s : SafeSqlI18n.translateText;
+  const tr = typeof VeqSqlI18n === "undefined" ? (s) => s : VeqSqlI18n.translateText;
   const folders=typeof connectionFolders === "undefined" ? [] : connectionFolders;
   const macroHistoryId = typeof MACRO_HISTORY_ID === "undefined" ? "__veqsql_macro_history" : MACRO_HISTORY_ID;
   const order = typeof connectionOrder === "undefined" ? [] : connectionOrder;
@@ -370,7 +370,7 @@ function renderTree() {
     if (!matches && !children) return "";
     const open = expanded || !!children;
     const environment = typeof VeqSqlConnectionColors === "undefined" ? null : VeqSqlConnectionColors.get(c.id);
-    const colorLabel = environment && typeof SafeSqlI18n !== "undefined" ? SafeSqlI18n.translate(`connection_color_${environment.category}`) : "";
+    const colorLabel = environment && typeof VeqSqlI18n !== "undefined" ? VeqSqlI18n.translate(`connection_color_${environment.category}`) : "";
     const swatch = environment ? `<span class="connection-color-swatch" style="--connection-color:${environment.color}" title="${esc(colorLabel)}" aria-label="${esc(colorLabel)}"></span>` : "";
     let result = `<div class="node conn ${open ? "open" : ""} ${S.sel === key ? "sel" : ""}" style="padding-left:${6+depth*14}px" data-c="${esc(c.id)}" data-p="[]" data-k="conn" ${c.id === macroHistoryId ? "" : 'draggable="true"'}>
       <span class="chev">${ICON.chev}</span>${swatch}<span class="dotc ${S.busy.has(c.id) ? "busy" : on ? "on" : ""}"></span><span class="lbl">${esc(c.name)}</span>
@@ -393,9 +393,9 @@ function renderTree() {
   html += orderedConnections.filter(c => c.id !== macroHistoryId && !ids.has(assignments[c.id])).map(c => renderConnection(c)).join("");
   if (!html || (f && activeTreeSearch?.query === f && activeTreeSearch.incomplete && !activeTreeSearch.pending)) {
     const message = !f ? tr("接続がありません。右上の＋から追加してください。")
-      : activeTreeSearch?.query === f && activeTreeSearch.pending ? SafeSqlI18n.translate("tree_search_loading")
-      : activeTreeSearch?.query === f && activeTreeSearch.incomplete ? SafeSqlI18n.translate("tree_search_partial")
-      : SafeSqlI18n.translate("tree_search_empty");
+      : activeTreeSearch?.query === f && activeTreeSearch.pending ? VeqSqlI18n.translate("tree_search_loading")
+      : activeTreeSearch?.query === f && activeTreeSearch.incomplete ? VeqSqlI18n.translate("tree_search_partial")
+      : VeqSqlI18n.translate("tree_search_empty");
     html += `<div class="treemsg">${esc(message)}</div>`;
   }
   if (conn(SAVED_RESULTS_ID)) {
@@ -405,7 +405,7 @@ function renderTree() {
     root.classList.add("tree-split");
     root.innerHTML = `<div class="normal-tree-scroll">${html}</div><section class="saved-tree-section">
       <div class="node conn saved-results-root ${open ? "open" : ""} ${S.sel === key ? "sel" : ""}" data-c="${SAVED_RESULTS_ID}" data-p="[]" data-k="conn">
-      <span class="chev">${ICON.chev}</span><span class="lbl">${esc(typeof SafeSqlI18n === "undefined" ? "保存した結果" : SafeSqlI18n.translate("saved_results"))}</span><span class="tag conn-kind">VEQSQL</span></div>
+      <span class="chev">${ICON.chev}</span><span class="lbl">${esc(typeof VeqSqlI18n === "undefined" ? "保存した結果" : VeqSqlI18n.translate("saved_results"))}</span><span class="tag conn-kind">VEQSQL</span></div>
       <div class="saved-tree-scroll">${saved}</div></section>`;
     root.querySelector(".normal-tree-scroll").scrollTop = normalScroll;
     root.querySelector(".saved-tree-scroll").scrollTop = savedScroll;
@@ -524,7 +524,7 @@ connectionTree.addEventListener('pointerup', event => {
 });
 connectionTree.addEventListener('pointercancel',()=>{ connectionPointer=null; clearConnectionDropHighlight(); });
 
-const folderText = key => SafeSqlI18n.translate(key);
+const folderText = key => VeqSqlI18n.translate(key);
 function folderChanged() { queueWorkspaceSave(); renderTree(); }
 function createConnectionFolder() {
   if (T && !workspaceAvailable) { setMsg(folderText("connection_folder_storage_error"),true); return; }
@@ -618,10 +618,10 @@ function showMenu(x, y, items) {
   for (const it of items) {
     if (it === "-") { ctx.appendChild(document.createElement("hr")); continue; }
     if (it.headingKey || it.headingText) {
-      ctx.insertAdjacentHTML("beforeend", `<div class="hd">${esc(it.headingText || SafeSqlI18n.translate(it.headingKey))}</div>`);
+      ctx.insertAdjacentHTML("beforeend", `<div class="hd">${esc(it.headingText || VeqSqlI18n.translate(it.headingKey))}</div>`);
       continue;
     }
-    const label = Object.hasOwn(it, "dataText") ? it.dataText : SafeSqlI18n.translate(it.menuKey, it.params);
+    const label = Object.hasOwn(it, "dataText") ? it.dataText : VeqSqlI18n.translate(it.menuKey, it.params);
     const b = document.createElement("button"); b.innerHTML = `<span>${esc(label)}</span>${it.kbd ? `<kbd>${esc(shortcut(it.kbd))}</kbd>` : ""}`; if (it.danger) b.className = "danger"; if (it.disabled) b.disabled = true;
     b.onmousedown = (e) => e.preventDefault(); // エディタの選択・フォーカスを保つ
     b.onclick = () => { hideMenu(); guard(it.fn); }; ctx.appendChild(b);
@@ -693,11 +693,11 @@ function sameSnapshot(a, b) {
 let fileChoiceTail = Promise.resolve();
 const openingPaths = new Map();
 function fileErrorMessage(error) {
-  return typeof SafeSqlI18n === "undefined" || !SafeSqlI18n.translateFileError
-    ? error?.message || String(error) : SafeSqlI18n.translateFileError(error);
+  return typeof VeqSqlI18n === "undefined" || !VeqSqlI18n.translateFileError
+    ? error?.message || String(error) : VeqSqlI18n.translateFileError(error);
 }
 function fileChoice(title, message, choices, view = null) {
-  const tr = typeof SafeSqlI18n === "undefined" ? (s) => s : SafeSqlI18n.translateText;
+  const tr = typeof VeqSqlI18n === "undefined" ? (s) => s : VeqSqlI18n.translateText;
   const result = fileChoiceTail.then(() => new Promise((resolve) => {
     const dialog = $("#fileChoiceDlg"), actions = $("#fileChoiceActions");
     $("#fileChoiceTitle").textContent = tr(title); $("#fileChoiceMessage").textContent = tr(message);
@@ -723,7 +723,7 @@ async function openSelectedFiles(files, kindHint = null) {
   let historyWarning = false;
   for (const selected of files) {
     const kind = kindHint === "macro" || /\.vqm$/i.test(selected.path) ? "macro" : "sql";
-    if (kind === "macro" && globalThis.VeqSqlMacroTabs?.enabled !== true) { setMsg(typeof SafeSqlI18n === "undefined" ? "マクロ機能を利用できません" : SafeSqlI18n.translate("macro_unavailable"), true, false, {key:"macro_unavailable"}); continue; }
+    if (kind === "macro" && globalThis.VeqSqlMacroTabs?.enabled !== true) { setMsg(typeof VeqSqlI18n === "undefined" ? "マクロ機能を利用できません" : VeqSqlI18n.translate("macro_unavailable"), true, false, {key:"macro_unavailable"}); continue; }
     while (openingPaths.has(selected.id)) await openingPaths.get(selected.id);
     if (savingPaths.has(selected.id)) { setMsg("保存中のファイルは開けません", true); continue; }
     const existing = S.tabs.findIndex((tab) => tab.file?.id === selected.id);
@@ -736,7 +736,7 @@ async function openSelectedFiles(files, kindHint = null) {
       try { loaded = await invoke("read_text_file", { id: selected.id, encoding }); break; }
       catch (error) {
         if (error?.code !== "encoding") { setMsg(fileErrorMessage(error), true); break; }
-        const message = typeof SafeSqlI18n === "undefined" ? `${selected.path} の文字コードを選んでください。` : SafeSqlI18n.translate("encoding_prompt", {path: selected.path});
+        const message = typeof VeqSqlI18n === "undefined" ? `${selected.path} の文字コードを選んでください。` : VeqSqlI18n.translate("encoding_prompt", {path: selected.path});
         encoding = await fileChoice("文字コードを選択", message, [["utf8", "UTF-8"], ["utf16_le", "UTF-16 LE"], ["utf16_be", "UTF-16 BE"], ["shift_jis", "Shift_JIS"], [null, "キャンセル"]]);
         if (!encoding) break;
       }
@@ -765,12 +765,12 @@ async function openSelectedFiles(files, kindHint = null) {
 async function chooseAndOpenFiles(forceMacro = false) {
   if (!T) return setMsg("ファイル操作はアプリ版で利用できます", true);
   const macroFile=forceMacro === true || curTab()?.kind === "macro";
-  try { await openSelectedFiles(await invoke("choose_text_files", {english:typeof SafeSqlI18n !== "undefined" && SafeSqlI18n.getLanguage() === "en", labels:typeof SafeSqlI18n === "undefined" ? undefined : SafeSqlI18n.fileDialogLabels?.(), ...(macroFile ? {macroFile:true} : {})}), macroFile ? "macro" : null); }
+  try { await openSelectedFiles(await invoke("choose_text_files", {english:typeof VeqSqlI18n !== "undefined" && VeqSqlI18n.getLanguage() === "en", labels:typeof VeqSqlI18n === "undefined" ? undefined : VeqSqlI18n.fileDialogLabels?.(), ...(macroFile ? {macroFile:true} : {})}), macroFile ? "macro" : null); }
   catch (error) { setMsg(fileErrorMessage(error), true); }
 }
 
 async function saveTabFile(tab, saveAs = false) {
-  if (tab.macroBusy) { setMsg(SafeSqlI18n.translate("macro_busy"), true, false, {key:"macro_busy"}); return false; }
+  if (tab.macroBusy) { setMsg(VeqSqlI18n.translate("macro_busy"), true, false, {key:"macro_busy"}); return false; }
   if (savingTabs.has(tab)) { setMsg("このタブは保存中です", true); return false; }
   savingTabs.add(tab);
   renderChrome();
@@ -783,7 +783,7 @@ async function saveTabFileInner(tab, saveAs = false) {
   if (tab === curTab()) saveEditor();
   let target = !saveAs && !tab.file?.readonly ? tab.file : null;
   if (!target) {
-    try { target = await invoke("choose_text_save_path", {english:typeof SafeSqlI18n !== "undefined" && SafeSqlI18n.getLanguage() === "en", labels:typeof SafeSqlI18n === "undefined" ? undefined : SafeSqlI18n.fileDialogLabels?.(), ...(tab.kind === "macro" ? {macroFile:true} : {})}); }
+    try { target = await invoke("choose_text_save_path", {english:typeof VeqSqlI18n !== "undefined" && VeqSqlI18n.getLanguage() === "en", labels:typeof VeqSqlI18n === "undefined" ? undefined : VeqSqlI18n.fileDialogLabels?.(), ...(tab.kind === "macro" ? {macroFile:true} : {})}); }
     catch (error) { setMsg(fileErrorMessage(error), true); return false; }
     if (!target) return false;
   }
@@ -826,7 +826,7 @@ function workspaceTab(tab) {
   return { id: tab.id, kind: tab.kind === "macro" ? "macro" : "sql", title: tab.title, queryNumber:tab.queryNumber, sql: tab.sql, savedText: tab.savedText, encoding: tab.encoding, bom: !!tab.bom, eol: tab.eol, conn: tab.conn, previewKey: tab.previewKey, pinned: tab.pinned === true, editorState:tab.editorState, filePath:tab.kind === "macro" ? (tab.file?.path || tab.filePath || null) : undefined };
 }
 function queryTitle(number) {
-  return typeof SafeSqlI18n === "undefined" ? "クエリ" + number : SafeSqlI18n.translate("query_tab", {number});
+  return typeof VeqSqlI18n === "undefined" ? "クエリ" + number : VeqSqlI18n.translate("query_tab", {number});
 }
 function queryTitleNumber(title) {
   const match = /^(?:クエリ|Query )([1-9]\d*)$/.exec(title);
@@ -914,11 +914,11 @@ async function flushWorkspace() {
 }
 async function requestCloseTab(i) {
   const tab = S.tabs[i]; if (!tab || runningTabs.has(tab)) return setMsg("SQL実行中のタブは閉じられません", true);
-  if (tab.macroBusy) return setMsg(SafeSqlI18n.translate("macro_busy"), true, false, {key:"macro_busy"});
+  if (tab.macroBusy) return setMsg(VeqSqlI18n.translate("macro_busy"), true, false, {key:"macro_busy"});
   if (savingTabs.has(tab)) return setMsg("保存中のタブは閉じられません", true);
   if (tab === curTab()) saveEditor();
   if (tab.kind === "macro" && isTabDirty(tab)) {
-    const tr=SafeSqlI18n.translate;
+    const tr=VeqSqlI18n.translate;
     const choice = await fileChoice(tr("macro_discard_title"), tr("macro_close_prompt"), [[null,tr("cancel")],["discard",tr("macro_discard")],["save",tr("macro_save")]]);
     if (choice === "save") { if (!await saveTabFile(tab)) return; }
     else if (choice !== "discard") return;
@@ -968,7 +968,7 @@ function loadEditor() { const t = curTab(); editor.value = t.sql; $("#fileEncodi
 function selectTab(i) { saveEditor(); S.cur = i; loadEditor(); renderChrome(); renderResults(); }
 function closeTab(i) {
   if (runningTabs.has(S.tabs[i])) return setMsg("SQL実行中のタブは閉じられません", true);
-  if (S.tabs[i]?.macroDebugRunning) return setMsg(SafeSqlI18n.translate("macro_running"),true);
+  if (S.tabs[i]?.macroDebugRunning) return setMsg(VeqSqlI18n.translate("macro_running"),true);
   if (savingTabs.has(S.tabs[i])) return setMsg("保存中のタブは閉じられません", true);
   if (S.tabs.length === 1) { const id = ++S.seq; S.tabs[0] = { id, kind:"sql", title: queryTitle(1), queryNumber:1, sql: "", savedText: "", encoding: "utf8", bom: false, eol: "cr_lf", conn: S.tabs[0].conn, outcomes: [], rtab: 0 }; loadEditor(); renderChrome(); return renderResults(); }
   saveEditor(); S.tabs.splice(i, 1); S.cur = Math.min(S.cur > i ? S.cur - 1 : S.cur, S.tabs.length - 1); loadEditor(); renderChrome(); renderResults();
@@ -987,9 +987,9 @@ function updateResultSafety(t) {
   });
   notice.classList.toggle("hidden", !mismatched);
   if (mismatched) {
-    const unknown = typeof SafeSqlI18n === "undefined" ? "不明" : SafeSqlI18n.translate("result_source_unknown");
+    const unknown = typeof VeqSqlI18n === "undefined" ? "不明" : VeqSqlI18n.translate("result_source_unknown");
     const source = mismatched.metadata?.connection || unknown;
-    notice.textContent = typeof SafeSqlI18n === "undefined" ? `表示中の結果の取得元は「${source}」です。現在の接続先とは異なるか、取得元を確認できません。` : SafeSqlI18n.translate("result_other_connection", {source});
+    notice.textContent = typeof VeqSqlI18n === "undefined" ? `表示中の結果の取得元は「${source}」です。現在の接続先とは異なるか、取得元を確認できません。` : VeqSqlI18n.translate("result_other_connection", {source});
     notice.title = notice.textContent;
   }
   const o = t.outcomes[t.rtab];
@@ -1003,7 +1003,7 @@ function readOnlyProtectionNotice(config) {
   if (!config?.read_only) return "";
   const bestEffort = isBestEffortReadOnly(config);
   const key = bestEffort ? "read_only_best_effort" : "read_only_db_guard";
-  if (typeof SafeSqlI18n !== "undefined") return `${SafeSqlI18n.translate(key)} ${SafeSqlI18n.translate("macro_db_readonly_notice")}`;
+  if (typeof VeqSqlI18n !== "undefined") return `${VeqSqlI18n.translate(key)} ${VeqSqlI18n.translate("macro_db_readonly_notice")}`;
   const protection = bestEffort ? "読み取り専用（ベストエフォート）：アプリのSQL判定による抑止です。DB側の書き込み禁止は保証しません。読み取り専用のDB権限を併用してください。" : "読み取り専用：DB側の設定とアプリで更新を抑止します。権限制御には読み取り専用のDBアカウントも使用してください。";
   return `${protection} SELECTから呼ぶ関数が更新や外部操作を行う場合があります。SQLと関数を確認してください。`;
 }
@@ -1022,7 +1022,7 @@ function queryTabStatus(tab) {
   return "";
 }
 function renderChrome() {
-  const tr = typeof SafeSqlI18n === "undefined" ? (s) => s : SafeSqlI18n.translateText;
+  const tr = typeof VeqSqlI18n === "undefined" ? (s) => s : VeqSqlI18n.translateText;
   queueWorkspaceSave();
   if (typeof VeqSqlTls !== "undefined") {
     const id = curTab()?.conn;
@@ -1040,8 +1040,8 @@ function renderChrome() {
     if (tabEnvironment) { d.className += " connection-colored"; d.style?.setProperty("--connection-tab-color", tabEnvironment.color); }
     d.title = status ? tr({running:"実行中",warning:"警告あり",error:"エラーあり"}[status]) : "";
     const defaultNumber = tabQueryNumber(x);
-    const displayTitle = defaultNumber !== null ? queryTitle(defaultNumber) : x.kind === "macro" && !x.file && !x.filePath && ["マクロ","Macro"].includes(x.title) && typeof SafeSqlI18n !== "undefined" ? SafeSqlI18n.translate("macro_new_tab") : x.title;
-    d.innerHTML = `<span class="cdot ${S.open.has(x.conn) ? "on" : ""}"></span>${x.kind === "macro" ? `<span class="macro-tab-mark" aria-label="${esc(SafeSqlI18n.translate("macro_new_tab"))}">M</span>` : ""}${x.pinned === true ? '<svg class="tab-pin" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 2h5l-1 4 2 2v1H4V8l2-2V2Zm2 7v5" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-linecap="round"/></svg>' : ""}<span>${esc(displayTitle)}${isTabDirty(x) ? " ●" : ""}</span><button type="button" class="tab-menu" aria-label="${esc(SafeSqlI18n.translate("query_tab_menu"))}">⋮</button><span class="x" title="${esc(tr("閉じる"))}">×</span>`;
+    const displayTitle = defaultNumber !== null ? queryTitle(defaultNumber) : x.kind === "macro" && !x.file && !x.filePath && ["マクロ","Macro"].includes(x.title) && typeof VeqSqlI18n !== "undefined" ? VeqSqlI18n.translate("macro_new_tab") : x.title;
+    d.innerHTML = `<span class="cdot ${S.open.has(x.conn) ? "on" : ""}"></span>${x.kind === "macro" ? `<span class="macro-tab-mark" aria-label="${esc(VeqSqlI18n.translate("macro_new_tab"))}">M</span>` : ""}${x.pinned === true ? '<svg class="tab-pin" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 2h5l-1 4 2 2v1H4V8l2-2V2Zm2 7v5" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-linecap="round"/></svg>' : ""}<span>${esc(displayTitle)}${isTabDirty(x) ? " ●" : ""}</span><button type="button" class="tab-menu" aria-label="${esc(VeqSqlI18n.translate("query_tab_menu"))}">⋮</button><span class="x" title="${esc(tr("閉じる"))}">×</span>`;
     bindQueryTab(d, x);
     d.onclick = (e) => (e.target.classList.contains("x") ? requestCloseTab(i) : selectTab(i)); el.appendChild(d);
   });
@@ -1054,7 +1054,7 @@ function renderChrome() {
     document.documentElement?.style?.setProperty("--connection-frame-rgb", rgb);
   } else document.documentElement?.style?.removeProperty("--connection-frame-rgb");
   document.body?.classList?.toggle("connection-frame-colored", !!frameColor);
-  const selectedColorLabel = selectedEnvironment && typeof SafeSqlI18n !== "undefined" ? SafeSqlI18n.translate(`connection_color_${selectedEnvironment.category}`) : "";
+  const selectedColorLabel = selectedEnvironment && typeof VeqSqlI18n !== "undefined" ? VeqSqlI18n.translate(`connection_color_${selectedEnvironment.category}`) : "";
   const selectedSwatch = selectedEnvironment ? `<span class="connection-color-swatch" style="--connection-color:${selectedEnvironment.color}" title="${esc(selectedColorLabel)}" aria-label="${esc(selectedColorLabel)}"></span>` : "";
   $("#connChip").innerHTML = c ? `${selectedSwatch}<span class="dotc ${on ? "on" : ""}"></span>${esc(c.name)}<span class="tag">${esc((/VeqSQL Access Direct/i.test(c.odbc_conn_str||"") ? "Access" : /VeqSQL Oracle Direct/i.test(c.odbc_conn_str||"") ? "Oracle" : KIND_LABEL[c.kind] ?? c.kind))}</span>${ICON.chev.replace('width="10" height="10"', 'width="10" height="10" style="transform:rotate(90deg)"')}` : `${esc(tr("接続先を選択"))}${ICON.chev.replace('width="10" height="10"', 'width="10" height="10" style="transform:rotate(90deg)"')}`;
   $("#connChip").disabled = runningTabs.has(t);
@@ -1063,8 +1063,8 @@ function renderChrome() {
   $("#btnRun").disabled = !c || runningTabs.has(t) || unknown || federatedBusy;
   $("#btnCommit").disabled = !on || !inTx || unknown || federatedBusy; $("#btnRollback").disabled = !on || (!inTx && !unknown) || federatedBusy;
   $("#toolbar").classList.toggle("tx", inTx || unknown); $("#txBadge").classList.toggle("hidden", !inTx && !unknown); $("#stTx").classList.toggle("hidden", !inTx && !unknown);
-  $("#txBadge .lbl").textContent = typeof SafeSqlI18n === "undefined" ? (unknown ? "接続状態不明" : "未コミット") : SafeSqlI18n.translate(unknown ? "transaction_unknown" : "uncommitted");
-  $("#stTx").textContent = unknown ? (typeof SafeSqlI18n === "undefined" ? "● 接続状態不明" : `● ${SafeSqlI18n.translate("transaction_unknown")}`) : (typeof SafeSqlI18n === "undefined" ? "● トランザクション" : `● ${SafeSqlI18n.translate("transaction")}`);
+  $("#txBadge .lbl").textContent = typeof VeqSqlI18n === "undefined" ? (unknown ? "接続状態不明" : "未コミット") : VeqSqlI18n.translate(unknown ? "transaction_unknown" : "uncommitted");
+  $("#stTx").textContent = unknown ? (typeof VeqSqlI18n === "undefined" ? "● 接続状態不明" : `● ${VeqSqlI18n.translate("transaction_unknown")}`) : (typeof VeqSqlI18n === "undefined" ? "● トランザクション" : `● ${VeqSqlI18n.translate("transaction")}`);
   $("#stConn").innerHTML = `<i class="dot ${on ? "on" : ""}"></i>${c ? esc(c.name) + (on ? "" : esc(tr("（未接続）"))) : esc(tr("未接続"))}`;
   updateResultSafety(t);
   globalThis.VeqSqlMacroTabs?.render?.(t);
@@ -1083,18 +1083,18 @@ async function manageProfileBackup(restore) {
   controls.forEach(button => { button.disabled = true; });
   try {
     await flushWorkspace();
-    const english = SafeSqlI18n.getLanguage() === "en";
-    const finished = await invoke(restore ? "stage_profile_restore" : "export_profile_backup", { english, language:SafeSqlI18n.getLanguage() });
-    if (finished) { const key=restore ? "profile_restore_pending" : "profile_backup_done"; setMsg(SafeSqlI18n.translate(key), false, true, {key}); }
+    const english = VeqSqlI18n.getLanguage() === "en";
+    const finished = await invoke(restore ? "stage_profile_restore" : "export_profile_backup", { english, language:VeqSqlI18n.getLanguage() });
+    if (finished) { const key=restore ? "profile_restore_pending" : "profile_backup_done"; setMsg(VeqSqlI18n.translate(key), false, true, {key}); }
   } catch (error) {
     const detail = error?.message || String(error);
-    setMsg(`${SafeSqlI18n.translate("profile_backup_error")} ${languageAwareError(error)}`, true, true, {key:"profile_backup_error",detail});
+    setMsg(`${VeqSqlI18n.translate("profile_backup_error")} ${languageAwareError(error)}`, true, true, {key:"profile_backup_error",detail});
   } finally {
     controls.forEach(button => { button.disabled = false; });
   }
 }
 function languageAwareError(error) {
-  return SafeSqlI18n.translateText(error?.message || String(error));
+  return VeqSqlI18n.translateText(error?.message || String(error));
 }
 for (const id of ["#btnOpenFile", "#btnSaveFile"]) $(id).addEventListener("click", () => { $("#fileMenu").open = false; });
 document.addEventListener("pointerdown", (event) => { const menu = $("#fileMenu"); if (menu.open && !menu.contains(event.target)) menu.open = false; });
@@ -1165,8 +1165,8 @@ function findParams(sql, postgres = false, mssql = false, mysql = false) {
 function inlineParameters(editorSql, sql, start, postgres, mssql, mysql) {
   const values = new Map(), ranges = [];
   const invalid = (name) => {
-    throw new Error(typeof SafeSqlI18n === "undefined" ? "SQL内のパラメーター宣言が正しくありません (" + name + ")"
-      : SafeSqlI18n.translate("inline_parameter_invalid", {name}));
+    throw new Error(typeof VeqSqlI18n === "undefined" ? "SQL内のパラメーター宣言が正しくありません (" + name + ")"
+      : VeqSqlI18n.translate("inline_parameter_invalid", {name}));
   };
   const comments = [];
   const masked = maskSql(editorSql, postgres, mssql, mysql, (comment, offset) => comments.push([comment, offset]));
@@ -1228,7 +1228,7 @@ const pdlg = $("#paramDlg"), pform = $("#paramForm");
 const asParams = (t, names) => names.map((n) => ({ name: n, type: t.params[n].type, value: t.params[n].type === "null" ? null : t.params[n].value }));
 // forRun=true: 実行前の確認。false: ツールバーから値だけ保存。キャンセル時は null。
 function askParams(t, names, forRun) {
-  const tr = typeof SafeSqlI18n === "undefined" ? (s) => s : SafeSqlI18n.translateText;
+  const tr = typeof VeqSqlI18n === "undefined" ? (s) => s : VeqSqlI18n.translateText;
   t.params = t.params || {};
   if (forRun && t.autoParams && names.every((n) => t.params[n])) return Promise.resolve(asParams(t, names));
   return new Promise((resolve) => {
@@ -1246,7 +1246,7 @@ function askParams(t, names, forRun) {
         const bad = invalidParam(type, value);
         if (bad) {
           const label = tr(PTYPES.find((x) => x[0] === type)[1]);
-          $("#paramErr").textContent = typeof SafeSqlI18n === "undefined" ? `:${n} の値が「${label}」として正しくありません` : SafeSqlI18n.translate("param_invalid", {name:n, type:label});
+          $("#paramErr").textContent = typeof VeqSqlI18n === "undefined" ? `:${n} の値が「${label}」として正しくありません` : VeqSqlI18n.translate("param_invalid", {name:n, type:label});
           return;
         }
         next[n] = { type, value };
@@ -1276,8 +1276,8 @@ function setRunPhase(tab, phase, executionId) {
 }
 function updateRunProgress() {
   const state = runActivity.get(curTab());
-  const translate = (key, fallback, values) => typeof SafeSqlI18n === "undefined" ? fallback : SafeSqlI18n.translate(key, values);
-  const phase = state && typeof SafeSqlI18n !== "undefined" ? SafeSqlI18n.translateText(state.phase) : state?.phase;
+  const translate = (key, fallback, values) => typeof VeqSqlI18n === "undefined" ? fallback : VeqSqlI18n.translate(key, values);
+  const phase = state && typeof VeqSqlI18n !== "undefined" ? VeqSqlI18n.translateText(state.phase) : state?.phase;
   const statement = state?.statementIndex ? translate("run_statement", `${state.statementIndex}文目: ${state.statementKind || "SQL"}`, {index:state.statementIndex, kind:state.statementKind || "SQL"}) : state?.kind ? translate("run_first", `先頭: ${state.kind}`, {kind:state.kind}) : "";
   const stages = {loading:["run_loading","接続先からデータを取込中"], indexing:["run_indexing","一時インデックスを作成中"], querying:["run_querying","一時SQLiteで検索中"], applying:["run_applying","更新先DBへ反映中"]};
   const stageInfo = stages[state?.federatedStage], stage = stageInfo ? translate(stageInfo[0], stageInfo[1]) : "";
@@ -1343,7 +1343,7 @@ $("#btnForceStop").onclick = () => {
   if (state.federated && !target) return;
   if (dlg.open) return;
   const targetLabel = $("#forceStopTarget");
-  if (targetLabel) { targetLabel.hidden = !target; if (target) { const name = (typeof S !== "undefined" ? S.conns.find(c => c.id === target.source_id)?.name : null) || target.source_id; targetLabel.textContent = typeof SafeSqlI18n === "undefined" ? `対象接続: ${name}` : SafeSqlI18n.translate("force_target_connection", {name}); } }
+  if (targetLabel) { targetLabel.hidden = !target; if (target) { const name = (typeof S !== "undefined" ? S.conns.find(c => c.id === target.source_id)?.name : null) || target.source_id; targetLabel.textContent = typeof VeqSqlI18n === "undefined" ? `対象接続: ${name}` : VeqSqlI18n.translate("force_target_connection", {name}); } }
   state.forceDialog = true;
   const close = () => { state.forceDialog = false; if (dlg.open) dlg.close(); };
   $("#forceStopCancel").onclick = close;
@@ -1386,7 +1386,7 @@ async function run(mode) {
   const t = curTab();
   if (t?.kind && t.kind !== "sql") {
     if (t.kind === "macro" && globalThis.VeqSqlMacroTabs?.validate) return globalThis.VeqSqlMacroTabs.validate();
-    return setMsg(typeof SafeSqlI18n === "undefined" ? "マクロをSQLとして実行できません" : SafeSqlI18n.translate("macro_sql_blocked"), true, false, {key:"macro_sql_blocked"});
+    return setMsg(typeof VeqSqlI18n === "undefined" ? "マクロをSQLとして実行できません" : VeqSqlI18n.translate("macro_sql_blocked"), true, false, {key:"macro_sql_blocked"});
   }
   if (!t.conn) return setMsg("接続先を選択してください", true);
   const compareAfterRun = mode === "compare";
@@ -1401,7 +1401,7 @@ async function run(mode) {
         remaining ? S.tx.add(cid) : S.tx.delete(cid);
         S.txUncertain?.delete(cid);
         const outcome=t.outcomes?.[0];
-        if (outcome?.status === "err") outcome.message += ` / ${typeof SafeSqlI18n === "undefined" ? "ロールバックしました" : SafeSqlI18n.translateText("ロールバックしました")}`;
+        if (outcome?.status === "err") outcome.message += ` / ${typeof VeqSqlI18n === "undefined" ? "ロールバックしました" : VeqSqlI18n.translateText("ロールバックしました")}`;
       }
     }
     catch (error) { console.error("comparison protection could not be confirmed", error); }
@@ -1463,10 +1463,10 @@ async function run(mode) {
   const openSource = async (id) => {
     const name = S.conns?.find(c => c.id === id)?.name || id;
     if (typeof setRunPhase === "function") setRunPhase(t, "接続中");
-    if (typeof SafeSqlI18n !== "undefined") setMsg(SafeSqlI18n.translate("connecting_query_source", {name}), false, true, {key:"connecting_query_source",values:{name}});
+    if (typeof VeqSqlI18n !== "undefined") setMsg(VeqSqlI18n.translate("connecting_query_source", {name}), false, true, {key:"connecting_query_source",values:{name}});
     try { await connectConn(id, false); return true; }
     catch {
-      const message = typeof SafeSqlI18n === "undefined" ? `「${name}」に接続できなかったため、SQLを実行しませんでした。接続先の起動状態と設定を確認してください。` : SafeSqlI18n.translate("query_source_connect_failed", {name});
+      const message = typeof VeqSqlI18n === "undefined" ? `「${name}」に接続できなかったため、SQLを実行しませんでした。接続先の起動状態と設定を確認してください。` : VeqSqlI18n.translate("query_source_connect_failed", {name});
       preparationError(message);
       return false;
     }
@@ -1686,7 +1686,7 @@ function applyResultWhere() {
     tab.gridSelection = null;
     renderResults();
   } catch (error) {
-    setMsg(`${SafeSqlI18n.translate("result_where_invalid")}: ${error.message}`, true);
+    setMsg(`${VeqSqlI18n.translate("result_where_invalid")}: ${error.message}`, true);
   }
 }
 async function refreshResult(options = {}) {
@@ -1699,7 +1699,7 @@ async function refreshResult(options = {}) {
   const masked = maskSql(baseStatement, kind === "postgres", kind === "mssql" || kind === "odbc", kind === "mysql");
   const maskedWhere = maskSql(where, kind === "postgres", kind === "mssql" || kind === "odbc", kind === "mysql");
   if (/[;]/.test(maskedWhere) || /\b(?:insert|update|delete|merge|replace|create|alter|drop|truncate|attach|detach|exec|execute|call|grant|revoke)\b/i.test(maskedWhere)) {
-    setMsg(SafeSqlI18n.translate("result_where_select_only"), true); return;
+    setMsg(VeqSqlI18n.translate("result_where_select_only"), true); return;
   }
   const statement = where.trim() ? globalThis.VeqSqlResultFilter.build(baseStatement, masked, where) : baseStatement;
   const executionId = `${Date.now()}-${Math.random()}`;
@@ -1713,7 +1713,7 @@ async function refreshResult(options = {}) {
       });
       // Filtering is an explicit new query, not an automatic comparison replay.
       // Any write review is rejected; no update approval can be granted here.
-      if (!T?.core?.Channel) throw new Error(SafeSqlI18n.translate("result_where_select_only"));
+      if (!T?.core?.Channel) throw new Error(VeqSqlI18n.translate("result_where_select_only"));
       const reviewChannel = new T.core.Channel();
       reviewChannel.onmessage = preview => invoke("answer_write_review", {id:cid, executionId, token:preview.token, confirmation:null});
       const result = await invoke("run_sql", {id:cid, executionId, sql:statement, params:previous.refresh.params,
@@ -1755,31 +1755,31 @@ function confirmFederatedUpdate(preview, valid = () => true, connectionId = null
 
 function showWriteReview(preview, connectionId = null, productionRequired = null) {
   const dialog = $("#federatedConfirmDlg"), input = $("#federatedExpectedRows"), submit = $("#federatedConfirmApply");
-  const tr = typeof SafeSqlI18n === "undefined" ? (s) => s : SafeSqlI18n.translateText;
+  const tr = typeof VeqSqlI18n === "undefined" ? (s) => s : VeqSqlI18n.translateText;
   const operation = preview.operation.toUpperCase();
   const destructive = preview.native && preview.rows === null;
   const unverified = preview.native && preview.unverified === true;
   dialog.dataset.nativeToken = preview.native ? preview.token : "";
-  $("#federatedConfirmTitle").textContent = typeof SafeSqlI18n === "undefined" ? "実行前確認画面" : SafeSqlI18n.translate("execution_review_title");
+  $("#federatedConfirmTitle").textContent = typeof VeqSqlI18n === "undefined" ? "実行前確認画面" : VeqSqlI18n.translate("execution_review_title");
   const progress = $("#federatedStatementProgress");
   if (progress) {
     progress.hidden = !preview.native || !(preview.statement_count > 1);
-    progress.textContent = progress.hidden ? "" : (typeof SafeSqlI18n === "undefined"
+    progress.textContent = progress.hidden ? "" : (typeof VeqSqlI18n === "undefined"
       ? "SQL " + preview.statement_index + " / " + preview.statement_count
-      : SafeSqlI18n.translate("execution_review_progress", {current:preview.statement_index, total:preview.statement_count}));
+      : VeqSqlI18n.translate("execution_review_progress", {current:preview.statement_index, total:preview.statement_count}));
   }
   $("#federatedConfirmSummary").textContent = unverified
     ? preview.target_name + " · " + tr("影響件数は確認できません。")
     : destructive
     ? preview.target_name + " / " + operation + " · " + preview.object_names
-    : typeof SafeSqlI18n === "undefined" ? "反映先：" + preview.target_name + " / " + preview.table + "　" + operation + "　対象：" + preview.rows + "件" : SafeSqlI18n.translate("preview_summary", {target:preview.target_name, table:preview.table, operation, rows:preview.rows});
+    : typeof VeqSqlI18n === "undefined" ? "反映先：" + preview.target_name + " / " + preview.table + "　" + operation + "　対象：" + preview.rows + "件" : VeqSqlI18n.translate("preview_summary", {target:preview.target_name, table:preview.table, operation, rows:preview.rows});
   const destination = unverified ? preview.target_name : preview.target_name + " / " + (destructive ? preview.object_names : preview.table);
   $("#reviewDestination").textContent = destination;
   $("#reviewDestination").title = destination;
   $("#reviewOperation").textContent = unverified ? "SQL" : operation;
   $("#reviewCount").textContent = preview.rows === null
-    ? (typeof SafeSqlI18n === "undefined" ? "不明" : SafeSqlI18n.translate("execution_review_unknown"))
-    : (typeof SafeSqlI18n === "undefined" ? String(preview.rows) + "件" : SafeSqlI18n.translate("execution_review_count_value", {rows:preview.rows}));
+    ? (typeof VeqSqlI18n === "undefined" ? "不明" : VeqSqlI18n.translate("execution_review_unknown"))
+    : (typeof VeqSqlI18n === "undefined" ? String(preview.rows) + "件" : VeqSqlI18n.translate("execution_review_count_value", {rows:preview.rows}));
   const reason = $("#reviewComparisonReason");
   if (reason) { reason.hidden = !unverified || !preview.comparison_reason; reason.textContent = reason.hidden ? "" : tr(String(preview.comparison_reason)); reason.title = reason.textContent; }
   $("#federatedAfterTitle").textContent = preview.native
@@ -1925,12 +1925,12 @@ function cell(v, col) {
   switch (v.t) {
     case "Null": return `<td${attr} class="null">NULL</td>`;
     case "Int": return `<td${attr} class="num" dir="ltr">${esc(v.v)}</td>`;
-    case "Float": return v.v === null ? `<td${attr} class="null">${esc(typeof SafeSqlI18n === "undefined" ? "取得不可" : SafeSqlI18n.translate("legacy_bd9f3fddb71b"))}</td>` : `<td${attr} class="num" dir="ltr">${esc(fmtNum(v.v))}</td>`;
+    case "Float": return v.v === null ? `<td${attr} class="null">${esc(typeof VeqSqlI18n === "undefined" ? "取得不可" : VeqSqlI18n.translate("legacy_bd9f3fddb71b"))}</td>` : `<td${attr} class="num" dir="ltr">${esc(fmtNum(v.v))}</td>`;
     case "Bool": return `<td${attr}>${esc(v.v ? "true" : "false")}</td>`;
-    case "Bytes": return `<td${attr} class="bin" dir="auto">${esc(typeof SafeSqlI18n === "undefined" ? `<BINARY ${v.v} bytes>` : SafeSqlI18n.translate("binary_size", {count:v.v}))}</td>`;
+    case "Bytes": return `<td${attr} class="bin" dir="auto">${esc(typeof VeqSqlI18n === "undefined" ? `<BINARY ${v.v} bytes>` : VeqSqlI18n.translate("binary_size", {count:v.v}))}</td>`;
     default: {
       const text=String(v.v ?? "");let preview="",count=0;for(const ch of text){if(++count>160)break;preview+=ch;}
-      const label=typeof SafeSqlI18n === "undefined" ? "全文を表示" : SafeSqlI18n.translate("cell_full_text");
+      const label=typeof VeqSqlI18n === "undefined" ? "全文を表示" : VeqSqlI18n.translate("cell_full_text");
       return `<td${attr} class="long-value"><span class="cell-preview" dir="auto">${esc(preview.replace(/\r?\n/g," ↵ "))}</span><button type="button" class="cell-more" data-long-cell aria-label="${esc(label)}" ${text.length<=64&&!/[\r\n]/.test(text)?"hidden":""}>…</button></td>`;
     }
   }
@@ -1964,7 +1964,7 @@ function paintResultKeys(grid, keys) {
       [".grid-column-key", true, "grid_primary_key"], [".grid-column-index", false, "grid_index_key"],
     ]) {
       const badge = th.querySelector(selector);
-      const label = SafeSqlI18n.translate(labelKey);
+      const label = VeqSqlI18n.translate(labelKey);
       const details = marks.filter(mark => mark.primary === primary).map(mark =>
         `${label}: ${mark.table} · ${mark.name}${mark.position == null ? "" : ` (#${mark.position})`}`);
       badge.hidden = details.length === 0;
@@ -2064,7 +2064,7 @@ function gridWidths(result) {
   const samples = Math.min(result.rows.length, 1000, Math.max(1, Math.floor(50000 / Math.max(1, result.columns.length))));
   for (let i = 0; i < samples; i++) for (let j = 0; j < result.columns.length; j++) {
     const value = result.rows[i]?.[j]; if (!value) continue;
-    const text = value.t === "Null" ? "NULL" : value.t === "Bytes" ? (typeof SafeSqlI18n === "undefined" ? `<BINARY ${value.v} bytes>` : SafeSqlI18n.translate("binary_size", {count:value.v})) : String(value.v ?? "");
+    const text = value.t === "Null" ? "NULL" : value.t === "Bytes" ? (typeof VeqSqlI18n === "undefined" ? `<BINARY ${value.v} bytes>` : VeqSqlI18n.translate("binary_size", {count:value.v})) : String(value.v ?? "");
     widths[j] = Math.min(460, Math.max(widths[j], (ctx ? ctx.measureText(text.slice(0, 120)).width : text.length * 8) + 28));
   }
   return widths.map(Math.ceil);
@@ -2115,11 +2115,11 @@ function resultComment(statement) {
 }
 function resultTabLabel(outcome, number) {
   if (outcome.executionPlan) {
-    const label = typeof SafeSqlI18n === "undefined" ? "実行計画" : SafeSqlI18n.translate("plan_view_title");
+    const label = typeof VeqSqlI18n === "undefined" ? "実行計画" : VeqSqlI18n.translate("plan_view_title");
     return {label, title:label};
   }
   const comment = resultComment(outcome.statement), chars = Array.from(comment), short = chars.length > 24 ? chars.slice(0, 24).join("") + "…" : comment;
-  const fallback = typeof SafeSqlI18n === "undefined" ? `結果 ${number}` : SafeSqlI18n.translate("result", {number});
+  const fallback = typeof VeqSqlI18n === "undefined" ? `結果 ${number}` : VeqSqlI18n.translate("result", {number});
   return { label: short || fallback, title: comment || fallback };
 }
 function updateCellOverflow(body) {
@@ -2133,7 +2133,7 @@ function showCellText(value,title,result,direction="auto") {
   $("#cellTextTitle").textContent=title;
   $("#cellTextValue").dir=direction === "ltr" ? "ltr" : "auto";
   $("#cellTextValue").textContent=String(value.v ?? "");
-  $("#cellTextNotice").textContent=result.truncated||result.warnings?.length ? (typeof SafeSqlI18n === "undefined" ? "取得結果に上限・警告があります。ここには取得できた値を表示します。" : SafeSqlI18n.translate("cell_result_warning")) : "";
+  $("#cellTextNotice").textContent=result.truncated||result.warnings?.length ? (typeof VeqSqlI18n === "undefined" ? "取得結果に上限・警告があります。ここには取得できた値を表示します。" : VeqSqlI18n.translate("cell_result_warning")) : "";
   if(!dlg.open)dlg.showModal();
 }
 function renderExecutionPlan(outcome,wrap,info) {
@@ -2150,10 +2150,10 @@ function renderExecutionPlan(outcome,wrap,info) {
   const panel=document.createElement("section");panel.className="execution-plan-panel";
   panel.innerHTML='<div class="plan-toolbar"><strong></strong><span class="plan-page"></span><button type="button" class="plan-prev soft">‹</button><button type="button" class="plan-next soft">›</button></div><pre class="execution-plan-text" tabindex="0"></pre>';
   wrap.appendChild(panel);
-  panel.querySelector("strong").textContent=typeof SafeSqlI18n==="undefined"?"実行計画":SafeSqlI18n.translate("plan_view_title");
+  panel.querySelector("strong").textContent=typeof VeqSqlI18n==="undefined"?"実行計画":VeqSqlI18n.translate("plan_view_title");
   const text=panel.querySelector("pre"),prev=panel.querySelector(".plan-prev"),next=panel.querySelector(".plan-next"),label=panel.querySelector(".plan-page");
   const format=value=>{
-    if(value.t==="Null")return "NULL";if(value.t==="Bytes")return typeof SafeSqlI18n === "undefined" ? `<BINARY ${value.v} bytes>` : SafeSqlI18n.translate("binary_size", {count:value.v});
+    if(value.t==="Null")return "NULL";if(value.t==="Bytes")return typeof VeqSqlI18n === "undefined" ? `<BINARY ${value.v} bytes>` : VeqSqlI18n.translate("binary_size", {count:value.v});
     const raw=String(value.v??"");
     if(raw.length<=1000000 && /^[\s]*[\[{]/.test(raw)){try{return JSON.stringify(JSON.parse(raw),null,2);}catch{}}
     return raw.replace(/>\s*</g,">\n<");
@@ -2164,7 +2164,7 @@ function renderExecutionPlan(outcome,wrap,info) {
     label.textContent=`${r.rows.length?start+1:0}–${end} / ${r.rows.length}`;prev.disabled=page===0;next.disabled=end>=r.rows.length;text.scrollTop=0;
   };
   prev.onclick=()=>{if(page>0){page--;paint();}};next.onclick=()=>{if((page+1)*size<r.rows.length){page++;paint();}};
-  info.textContent=typeof SafeSqlI18n==="undefined"?`実行計画 · ${r.rows.length} 行 · ${r.elapsed_ms||0} ms`:SafeSqlI18n.translate("plan_view_info",{count:r.rows.length,ms:r.elapsed_ms||0});paint();
+  info.textContent=typeof VeqSqlI18n==="undefined"?`実行計画 · ${r.rows.length} 行 · ${r.elapsed_ms||0} ms`:VeqSqlI18n.translate("plan_view_info",{count:r.rows.length,ms:r.elapsed_ms||0});paint();
 }
 function renderResults() {
   const t = curTab(), tabs = $("#resTabs"), wrap = $("#gridWrap"), info = $("#resInfo"); tabs.innerHTML = ""; info.innerHTML = ""; wrap.innerHTML = "";
@@ -2177,7 +2177,7 @@ function renderResults() {
     $("#resultWhereApply").disabled = whereInput.disabled;
     $("#resultWhereClear").disabled = !(whereOutcome?.whereDraft || whereOutcome?.whereApplied);
   }
-  const locale = typeof SafeSqlI18n === "undefined" ? undefined : SafeSqlI18n.getLanguage();
+  const locale = typeof VeqSqlI18n === "undefined" ? undefined : VeqSqlI18n.getLanguage();
   const elapsed = $("#resElapsed");
   if (elapsed) {
     const compared = t.evidenceIndex != null ? evidence.pairs[t.evidenceIndex] : null;
@@ -2185,8 +2185,8 @@ function renderResults() {
     const result = compared?.tabId === t.id ? compared.after : selected?.status === "ok" ? selected.result : null;
     const ms = result?.elapsed_ms;
     const label = selected?.executionPlan && !compared
-      ? (typeof SafeSqlI18n === "undefined" ? "計画取得時間" : SafeSqlI18n.translate("plan_elapsed_time"))
-      : (typeof SafeSqlI18n === "undefined" ? "実行時間" : SafeSqlI18n.translate("elapsed_time"));
+      ? (typeof VeqSqlI18n === "undefined" ? "計画取得時間" : VeqSqlI18n.translate("plan_elapsed_time"))
+      : (typeof VeqSqlI18n === "undefined" ? "実行時間" : VeqSqlI18n.translate("elapsed_time"));
     elapsed.hidden = typeof ms !== "number" || !Number.isFinite(ms) || ms < 0;
     elapsed.textContent = elapsed.hidden ? "" : `${label}: ${ms.toLocaleString(locale)} ms`;
   }
@@ -2194,16 +2194,16 @@ function renderResults() {
   if (totalElapsed) {
     const measured = t.outcomes.filter(o => o.status === "ok" && typeof o.result?.elapsed_ms === "number" && Number.isFinite(o.result.elapsed_ms) && o.result.elapsed_ms >= 0);
     const sum = measured.reduce((n,o) => n + o.result.elapsed_ms, 0);
-    const label = typeof SafeSqlI18n === "undefined" ? "合計" : SafeSqlI18n.translate("total_elapsed_time");
-    const unknown = typeof SafeSqlI18n === "undefined" ? "不明" : SafeSqlI18n.translate("result_source_unknown");
+    const label = typeof VeqSqlI18n === "undefined" ? "合計" : VeqSqlI18n.translate("total_elapsed_time");
+    const unknown = typeof VeqSqlI18n === "undefined" ? "不明" : VeqSqlI18n.translate("result_source_unknown");
     totalElapsed.hidden = !t.outcomes.length;
     totalElapsed.textContent = !t.outcomes.length ? "" : measured.length === t.outcomes.length ? `${label}: ${sum.toLocaleString(locale)} ms` : `${label}: ${unknown}`;
-    totalElapsed.title = typeof SafeSqlI18n === "undefined" ? "今回実行したSQL群の計測時間の合計（更新系も含む）。計測されていない文がある場合は不明と表示します。" : SafeSqlI18n.translate("total_elapsed_tip");
+    totalElapsed.title = typeof VeqSqlI18n === "undefined" ? "今回実行したSQL群の計測時間の合計（更新系も含む）。計測されていない文がある場合は不明と表示します。" : VeqSqlI18n.translate("total_elapsed_tip");
   }
   wrap.classList.remove("evidence-view", "plan-view");
   if (gridFrame) cancelAnimationFrame(gridFrame); gridFrame = 0; gridActive = null; wrap.scrollTop = 0; wrap.scrollLeft = 0;
-  if (!t.outcomes.length) { const title = typeof SafeSqlI18n === "undefined" ? "結果はまだありません" : SafeSqlI18n.translate("no_results_title"), help = typeof SafeSqlI18n === "undefined" ? "F5 で実行 / ツリーのテーブルをダブルクリック" : SafeSqlI18n.translate("no_results_help"); wrap.innerHTML = `<div class="empty"><div><b>${esc(title)}</b>${esc(help)}</div></div>`; return; }
-  const log = document.createElement("button"); log.className = `rtab rtab-log ${t.logActive && t.evidenceIndex == null ? "active" : ""}`; log.textContent = typeof SafeSqlI18n === "undefined" ? "実行結果ログ" : SafeSqlI18n.translate("result_log"); log.onclick = () => { t.logActive = true; t.evidenceIndex = null; renderResults(); renderChrome(); }; tabs.appendChild(log);
+  if (!t.outcomes.length) { const title = typeof VeqSqlI18n === "undefined" ? "結果はまだありません" : VeqSqlI18n.translate("no_results_title"), help = typeof VeqSqlI18n === "undefined" ? "F5 で実行 / ツリーのテーブルをダブルクリック" : VeqSqlI18n.translate("no_results_help"); wrap.innerHTML = `<div class="empty"><div><b>${esc(title)}</b>${esc(help)}</div></div>`; return; }
+  const log = document.createElement("button"); log.className = `rtab rtab-log ${t.logActive && t.evidenceIndex == null ? "active" : ""}`; log.textContent = typeof VeqSqlI18n === "undefined" ? "実行結果ログ" : VeqSqlI18n.translate("result_log"); log.onclick = () => { t.logActive = true; t.evidenceIndex = null; renderResults(); renderChrome(); }; tabs.appendChild(log);
   let resultNumber = 0;
   t.outcomes.forEach((o, i) => {
     if (o.status !== "ok" || !o.result.columns.length) return;
@@ -2227,7 +2227,7 @@ function renderResults() {
     const number = comparisonIndices.push(index);
     const button = document.createElement("button");
     button.className = `rtab ${t.evidenceIndex === index ? "active" : ""}`;
-    button.textContent = typeof SafeSqlI18n === "undefined" ? `比較 ${number}` : SafeSqlI18n.translate("comparison", {number});
+    button.textContent = typeof VeqSqlI18n === "undefined" ? `比較 ${number}` : VeqSqlI18n.translate("comparison", {number});
     button.title = pair.title;
     button.onclick = () => selectComparison(index);
     tabs.appendChild(button);
@@ -2238,11 +2238,11 @@ function renderResults() {
     {indices:comparisonIndices, position:comparisonPosition, select:selectComparison});
   if (t.logActive) {
     wrap.innerHTML = t.outcomes.map((o, i) => {
-      const item = typeof SafeSqlI18n === "undefined" ? `${i + 1}件目` : SafeSqlI18n.translate("log_item", {number:i + 1});
+      const item = typeof VeqSqlI18n === "undefined" ? `${i + 1}件目` : VeqSqlI18n.translate("log_item", {number:i + 1});
       if (o.status === "err") return `<div class="banner err">${esc(item)}: ${errorMessageHtml(o.message)}</div>`;
       const count = o.result.columns.length ? o.result.rows.length : o.result.affected;
-      const summary = !o.result.columns.length && o.result.affected_unknown ? (typeof SafeSqlI18n === "undefined" ? "影響行数を取得できません" : SafeSqlI18n.translate("affected_unknown")) : typeof SafeSqlI18n === "undefined" ? (o.result.columns.length ? `${count}行を取得` : `${count}行に影響`) : SafeSqlI18n.translate(o.result.columns.length ? "retrieved_rows" : "affected_rows", {count, suffix:count === 1 ? "" : "s"});
-      return `<div class="banner ${o.result.warnings?.length ? "warn" : "ok"}">${esc(item)}: ${esc(summary)}（${esc(o.result.elapsed_ms)} ms）${o.result.warnings?.length ? `<br>${o.result.warnings.map((warning) => esc(typeof SafeSqlI18n === "undefined" ? warning : SafeSqlI18n.translateText(warning))).join("<br>")}` : ""}</div>`;
+      const summary = !o.result.columns.length && o.result.affected_unknown ? (typeof VeqSqlI18n === "undefined" ? "影響行数を取得できません" : VeqSqlI18n.translate("affected_unknown")) : typeof VeqSqlI18n === "undefined" ? (o.result.columns.length ? `${count}行を取得` : `${count}行に影響`) : VeqSqlI18n.translate(o.result.columns.length ? "retrieved_rows" : "affected_rows", {count, suffix:count === 1 ? "" : "s"});
+      return `<div class="banner ${o.result.warnings?.length ? "warn" : "ok"}">${esc(item)}: ${esc(summary)}（${esc(o.result.elapsed_ms)} ms）${o.result.warnings?.length ? `<br>${o.result.warnings.map((warning) => esc(typeof VeqSqlI18n === "undefined" ? warning : VeqSqlI18n.translateText(warning))).join("<br>")}` : ""}</div>`;
     }).join("");
     return;
   }
@@ -2255,11 +2255,11 @@ function renderResults() {
     return curTab();
   });
   const count = r.columns.length ? r.rows.length : r.affected;
-  const summary = !r.columns.length && r.affected_unknown ? (typeof SafeSqlI18n === "undefined" ? "影響行数を取得できません" : SafeSqlI18n.translate("affected_unknown")) : typeof SafeSqlI18n === "undefined" ? (r.columns.length ? `${count} 行` : `${count} 行に影響`) : SafeSqlI18n.translate(r.columns.length ? "result_rows" : "affected_rows", {count, suffix:count === 1 ? "" : "s"});
-  const truncated = typeof SafeSqlI18n === "undefined" ? "上限で打ち切り" : SafeSqlI18n.translate("truncated");
+  const summary = !r.columns.length && r.affected_unknown ? (typeof VeqSqlI18n === "undefined" ? "影響行数を取得できません" : VeqSqlI18n.translate("affected_unknown")) : typeof VeqSqlI18n === "undefined" ? (r.columns.length ? `${count} 行` : `${count} 行に影響`) : VeqSqlI18n.translate(r.columns.length ? "result_rows" : "affected_rows", {count, suffix:count === 1 ? "" : "s"});
+  const truncated = typeof VeqSqlI18n === "undefined" ? "上限で打ち切り" : VeqSqlI18n.translate("truncated");
   info.innerHTML = `<span class="pill">${esc(summary)}</span>${r.truncated ? `<span class="pill warn">${esc(truncated)}</span>` : ""}`;
   const warnings = r.warnings || [];
-  if (warnings.length) wrap.insertAdjacentHTML("beforeend", `<div class="banner warn">⚠ ${warnings.map((warning) => esc(typeof SafeSqlI18n === "undefined" ? warning : SafeSqlI18n.translateText(warning))).join("<br>")}</div>`);
+  if (warnings.length) wrap.insertAdjacentHTML("beforeend", `<div class="banner warn">⚠ ${warnings.map((warning) => esc(typeof VeqSqlI18n === "undefined" ? warning : VeqSqlI18n.translateText(warning))).join("<br>")}</div>`);
   if (!r.columns.length) return wrap.insertAdjacentHTML("beforeend", `<div class="banner ok">${esc(summary)}</div>`);
   if (isPlan) return renderExecutionPlan(o, wrap, info);
   const visibleColumns = globalThis.VeqSqlResultColumns?.indices(r) || r.columns.map((_,i)=>i);
@@ -2272,13 +2272,13 @@ function renderResults() {
   const shownGrid = gridActive;
   if (typeof loadResultKeys === "function") loadResultKeys(shownGrid, o);
   Promise.resolve(numericWarnings(r)).then((numbers) => {
-    if (gridActive === shownGrid && numbers.length) wrap.insertAdjacentHTML("afterbegin", `<div class="banner warn">⚠ ${numbers.map(warning => esc(typeof SafeSqlI18n === "undefined" ? warning : SafeSqlI18n.translateText(warning))).join("<br>")}</div>`);
+    if (gridActive === shownGrid && numbers.length) wrap.insertAdjacentHTML("afterbegin", `<div class="banner warn">⚠ ${numbers.map(warning => esc(typeof VeqSqlI18n === "undefined" ? warning : VeqSqlI18n.translateText(warning))).join("<br>")}</div>`);
   });
   paintGridRows();
 }
 function renderEvidencePager(pair, wrap, {indices, position, select}) {
   if (indices.length < 2) return;
-  const tr = (key, fallback, values) => typeof SafeSqlI18n === "undefined" ? fallback : SafeSqlI18n.translate(key, values);
+  const tr = (key, fallback, values) => typeof VeqSqlI18n === "undefined" ? fallback : VeqSqlI18n.translate(key, values);
   const pager = document.createElement("div");
   pager.className = "evidence-pager";
   const positionLabel = document.createElement("span");
@@ -2314,7 +2314,7 @@ function renderEvidencePager(pair, wrap, {indices, position, select}) {
 function renderEvidence(pair, wrap, info, navigation) {
   wrap.classList.add("evidence-view");
   if (navigation) renderEvidencePager(pair, wrap, navigation);
-  const tr = (key, fallback) => typeof SafeSqlI18n === "undefined" ? fallback : SafeSqlI18n.translate(key) || fallback;
+  const tr = (key, fallback) => typeof VeqSqlI18n === "undefined" ? fallback : VeqSqlI18n.translate(key) || fallback;
   info.textContent = "";
   const pairs = pair.order || pair.before.rows.map((_, before) => ({ before, after: pair.comparison.before[before].counterpart }));
   if (!pair.order) pair.comparison.after.forEach((mark, after) => { if (mark.counterpart == null) pairs.push({ before: null, after }); });
@@ -2414,7 +2414,7 @@ $("#gridWrap").addEventListener("contextmenu", (event) => {
       fn:() => guard(async () => {
         let clause;
         try { clause = globalThis.VeqSqlResultFilter.predicate(grid.result.columns[col], grid.result.rows[row][col], identifierDialect(tab.conn)); }
-        catch { throw new Error(SafeSqlI18n.translate("result_where_unsupported")); }
+        catch { throw new Error(VeqSqlI18n.translate("result_where_unsupported")); }
         outcome.whereDraft = globalThis.VeqSqlResultFilter.append(outcome.whereDraft || "", clause);
         setResultWhereOpen(true);
         renderResults();
@@ -2574,7 +2574,7 @@ async function refreshSavedResultTree() {
 
 async function removeSavedResult(path) {
   const name = path.at(-1).slice("table:".length);
-  const message = SafeSqlI18n.translate("saved_result_delete_detail", {name});
+  const message = VeqSqlI18n.translate("saved_result_delete_detail", {name});
   if (await fileChoice("保存したテーブルを削除…", message, [[null, "キャンセル"], ["delete", "削除"]]) !== "delete") return;
   await invoke("delete_saved_result", {name});
   const key = pk(SAVED_RESULTS_ID, path);
@@ -2583,17 +2583,17 @@ async function removeSavedResult(path) {
     if ([key, key + ":federated"].includes(tab.previewKey)) tab.previewKey = undefined;
   }
   await refreshSavedResultTree();
-  setMsg(SafeSqlI18n.translate("saved_result_deleted", {name}), false, true, {key:"saved_result_deleted",values:{name}});
+  setMsg(VeqSqlI18n.translate("saved_result_deleted", {name}), false, true, {key:"saved_result_deleted",values:{name}});
 }
 
 async function showSavedResultInfo(path) {
   const name = path.at(-1).slice("table:".length);
   const stored = await invoke("saved_result_info", {name});
-  const tr = SafeSqlI18n.translate;
+  const tr = VeqSqlI18n.translate;
   const text = stored?.sql || tr("saved_result_sql_unavailable");
   showCellText({v:text}, tr("saved_result_sql_title", {name}), {}, stored?.sql ? "ltr" : "auto");
   if (!stored) return;
-  const date = new Date(stored.saved_at).toLocaleString(SafeSqlI18n.getLanguage());
+  const date = new Date(stored.saved_at).toLocaleString(VeqSqlI18n.getLanguage());
   $("#cellTextNotice").textContent = tr("saved_result_saved_time", {date}) +
     (stored.elapsed_ms == null ? "" : " · " + tr("saved_result_execution_time", {ms:stored.elapsed_ms}));
 }
@@ -2608,7 +2608,7 @@ function setupSavedResults() {
     const result = resultForSaving(tab);
     if (!result || (expected && result !== expected) || busy || dialog.open) return;
     if ((await numericWarnings(result)).length || result.warnings?.includes(ORACLE_COMPARISON_WARNING))
-      throw new Error(SafeSqlI18n.translate("saved_result_incomplete"));
+      throw new Error(VeqSqlI18n.translate("saved_result_incomplete"));
     if (curTab() !== tab || tab.rtab !== index || resultForSaving(tab) !== result || dialog.open) return;
     source = result;
     const indexes = $("#saveResultIndexes");
@@ -2643,7 +2643,7 @@ function setupSavedResults() {
       const indexes = Array.from($("#saveResultIndexes").querySelectorAll("input:checked"), item => Number(item.value));
       await invoke("save_query_result", {name, result:source, statement:statement || null, indexes});
     } catch (error) {
-      errorText.textContent = SafeSqlI18n.translateText(error?.message || String(error));
+      errorText.textContent = VeqSqlI18n.translateText(error?.message || String(error));
       return;
     } finally {
       busy = false;
@@ -2652,7 +2652,7 @@ function setupSavedResults() {
     close();
     await guard(async () => {
       await refreshSavedResultTree();
-      setMsg(SafeSqlI18n.translate("saved_result_saved", {name}), false, true, {key:"saved_result_saved",values:{name}});
+      setMsg(VeqSqlI18n.translate("saved_result_saved", {name}), false, true, {key:"saved_result_saved",values:{name}});
     });
   };
 }
@@ -2802,7 +2802,7 @@ async function chooseAutomaticComparisonKeys(before, after, ordered, outcome) {
     }
   }
   const dlg = $("#evidenceDlg"), form = $("#evidenceForm");
-  $("#evidenceKeys").innerHTML = before.columns.map((name, i) => `<label class="check"><input type="checkbox" value="${i}"> ${esc(name)}${esc(typeof SafeSqlI18n === "undefined" ? `（${i + 1}列目）` : SafeSqlI18n.translate("compare_column_number", {number:i + 1}))}</label>`).join("");
+  $("#evidenceKeys").innerHTML = before.columns.map((name, i) => `<label class="check"><input type="checkbox" value="${i}"> ${esc(name)}${esc(typeof VeqSqlI18n === "undefined" ? `（${i + 1}列目）` : VeqSqlI18n.translate("compare_column_number", {number:i + 1}))}</label>`).join("");
   $("#evidenceErr").textContent = "";
   return new Promise((resolve) => {
     let done = false;
@@ -2812,11 +2812,11 @@ async function chooseAutomaticComparisonKeys(before, after, ordered, outcome) {
     form.onsubmit = async (event) => {
       event.preventDefault();
       const keys = Array.from(form.querySelectorAll('#evidenceKeys input:checked'), (input) => Number(input.value));
-      if (!keys.length) { $("#evidenceErr").textContent = typeof SafeSqlI18n === "undefined" ? "比較キーを1列以上選択してください" : SafeSqlI18n.translate("legacy_9f4d62feeb46"); return; }
+      if (!keys.length) { $("#evidenceErr").textContent = typeof VeqSqlI18n === "undefined" ? "比較キーを1列以上選択してください" : VeqSqlI18n.translate("legacy_9f4d62feeb46"); return; }
       try {
         finish(await select(keys));
       }
-      catch (error) { const message = error?.message || String(error); $("#evidenceErr").textContent = typeof SafeSqlI18n === "undefined" ? message : SafeSqlI18n.translateText(message); }
+      catch (error) { const message = error?.message || String(error); $("#evidenceErr").textContent = typeof VeqSqlI18n === "undefined" ? message : VeqSqlI18n.translateText(message); }
     };
     dlg.showModal();
   });
@@ -2824,7 +2824,7 @@ async function chooseAutomaticComparisonKeys(before, after, ordered, outcome) {
 function openEvidenceExport() { return guard(async () => {
   if (!evidence.pairs.length) throw new Error("先に比較前と比較後の結果を記録してください");
   const dlg = $("#evidenceExportDlg"), form = $("#evidenceExportForm");
-  $("#evidenceCount").textContent = typeof SafeSqlI18n === "undefined" ? `${evidence.pairs.length}件の比較結果を、画面と同じ行順と差分強調で出力します。` : SafeSqlI18n.translate("evidence_count", {count:evidence.pairs.length});
+  $("#evidenceCount").textContent = typeof VeqSqlI18n === "undefined" ? `${evidence.pairs.length}件の比較結果を、画面と同じ行順と差分強調で出力します。` : VeqSqlI18n.translate("evidence_count", {count:evidence.pairs.length});
   const only=form.querySelector?.('input[name="differencesOnly"]');if(only && "checked" in only)only.checked=!!evidence.pairs[curTab()?.evidenceIndex]?.differencesOnly;
   $("#evidenceExportCancel").onclick = () => dlg.close();
   $("#evidenceClear").onclick = () => { evidence.pairs = []; evidence.before = null; S.tabs.forEach((tab) => { tab.evidenceIndex = null; }); dlg.close(); renderResults(); renderChrome(); setMsg("比較結果の記録を消去しました"); };
@@ -2835,12 +2835,12 @@ function openEvidenceExport() { return guard(async () => {
     const snapshots=evidence.pairs.slice();
     const path = format === "html" ? (T ? await T.dialog.save({filters:[{name:"HTML",extensions:["html"]}],defaultPath:"comparison.html"}) : "comparison.html") : await pickSavePath(); if (!path) return;
     if(evidence.pairs.length!==snapshots.length || snapshots.some((p,i)=>evidence.pairs[i]!==p))throw new Error("比較結果が変わったため出力を中止しました");
-    const language = typeof SafeSqlI18n === "undefined" ? undefined : SafeSqlI18n.getLanguage();
+    const language = typeof VeqSqlI18n === "undefined" ? undefined : VeqSqlI18n.getLanguage();
     const executionLog = [...new Set(snapshots.map(pair => pair.executionLog).filter(Boolean))].flat();
     await invoke("export_evidence_document", { pairs: snapshots.map(({ title, before, after, keys }, index) => ({
-      title: (language ? SafeSqlI18n.translate("comparison", {number:index + 1}) : "比較 " + (index + 1)) + " · " + title, before, after, keys,
+      title: (language ? VeqSqlI18n.translate("comparison", {number:index + 1}) : "比較 " + (index + 1)) + " · " + title, before, after, keys,
     })), metadata: snapshots.map((pair) => ({...pair.metadata, sql:pair.sql})), executionLog, options:snapshots.map(pair=>({order:pair.order || null,differences_only:differencesOnly})), separateSheets, format, path, ...(language ? {language} : {}) });
-    dlg.close(); setMsg(typeof SafeSqlI18n === "undefined" ? `比較結果を${format === "html" ? "HTML" : "Excel"}に出力しました: ${path}` : SafeSqlI18n.translate("comparison_exported",{format:format==="html"?"HTML":"Excel",path}), false, true, {key:"comparison_exported",values:{format:format==="html"?"HTML":"Excel",path}});
+    dlg.close(); setMsg(typeof VeqSqlI18n === "undefined" ? `比較結果を${format === "html" ? "HTML" : "Excel"}に出力しました: ${path}` : VeqSqlI18n.translate("comparison_exported",{format:format==="html"?"HTML":"Excel",path}), false, true, {key:"comparison_exported",values:{format:format==="html"?"HTML":"Excel",path}});
   }); };
   dlg.showModal();
 }); }
@@ -2916,19 +2916,19 @@ function resultLogEntries(outcomes) {
   return outcomes.map((outcome, index) => {
     const result = outcome.result;
     const table = outcome.status === "ok" && result.columns.length > 0;
-    const tr = (key, fallback, values) => typeof SafeSqlI18n === "undefined" ? fallback : SafeSqlI18n.translate(key, values);
+    const tr = (key, fallback, values) => typeof VeqSqlI18n === "undefined" ? fallback : VeqSqlI18n.translate(key, values);
     const logTitle = tr("log_item", (index + 1) + "件目", {number:index + 1});
     const title = table ? resultTabLabel(outcome, ++resultNumber).label : resultComment(outcome.statement) || logTitle;
     const count = table ? result.rows.length : result?.affected ?? 0;
     let message;
     if (outcome.status === "err") {
       const raw = String(outcome.message ?? "");
-      message = typeof SafeSqlI18n === "undefined" ? raw : SafeSqlI18n.translateText(raw);
+      message = typeof VeqSqlI18n === "undefined" ? raw : VeqSqlI18n.translateText(raw);
     }
     else if (result.affected_unknown && !table) message = tr("affected_unknown", "影響行数を取得できません");
     else message = tr(table ? "retrieved_rows" : "affected_rows", table ? count + "行を取得" : count + "行に影響", {count, suffix:count === 1 ? "" : "s"});
     if (result?.elapsed_ms != null) message += " (" + result.elapsed_ms + " ms)";
-    const warnings = (result?.warnings || []).map(value => typeof SafeSqlI18n === "undefined" ? value : SafeSqlI18n.translateText(value));
+    const warnings = (result?.warnings || []).map(value => typeof VeqSqlI18n === "undefined" ? value : VeqSqlI18n.translateText(value));
     if (warnings.length) message += "\n" + warnings.join("\n");
     return {title, message, sql:outcome.statement || ""};
   });
@@ -2943,21 +2943,21 @@ async function exportCurrentResult(format, tab, resultIndex, expected) {
   if (exceedsExcelRowLimit([[title, o.result]])) return setMsg("出力できる行数の合計は100万行までです", true);
   const path = format === "html" ? (T ? await T.dialog.save({filters:[{name:"HTML",extensions:["html"]}],defaultPath:"result.html"}) : "result.html") : await pickSavePath();
   if (!path) return;
-  if (!resultSnapshotValid(tab, outcomes, connection) || outcomes[resultIndex] !== o) return setMsg(typeof SafeSqlI18n === "undefined" ? "結果または接続先が変わったためExcel出力を中止しました" : SafeSqlI18n.translate("export_changed"), true, false, {key:"export_changed"});
-  const language = typeof SafeSqlI18n === "undefined" ? null : SafeSqlI18n.getLanguage();
-  const result = language && language !== "ja" && o.result.warnings?.length ? {...o.result, warnings:o.result.warnings.map(SafeSqlI18n.translateText)} : o.result;
+  if (!resultSnapshotValid(tab, outcomes, connection) || outcomes[resultIndex] !== o) return setMsg(typeof VeqSqlI18n === "undefined" ? "結果または接続先が変わったためExcel出力を中止しました" : VeqSqlI18n.translate("export_changed"), true, false, {key:"export_changed"});
+  const language = typeof VeqSqlI18n === "undefined" ? null : VeqSqlI18n.getLanguage();
+  const result = language && language !== "ja" && o.result.warnings?.length ? {...o.result, warnings:o.result.warnings.map(VeqSqlI18n.translateText)} : o.result;
   await invoke("export_xlsx", {sheets:[[title, result]], metadata, path, format, executionLog, ...(language ? {language} : {})});
   const warnings = await numericWarnings(o.result);
   const resultWarning = !!o.result.truncated || !!o.result.warnings?.length;
   if (format === "html") {
-    setMsg(typeof SafeSqlI18n === "undefined" ? "HTMLに出力しました: " + path : SafeSqlI18n.translate("export_html_done", {path}), resultWarning || warnings.length > 0, true, {key:"export_html_done",values:{path}});
+    setMsg(typeof VeqSqlI18n === "undefined" ? "HTMLに出力しました: " + path : VeqSqlI18n.translate("export_html_done", {path}), resultWarning || warnings.length > 0, true, {key:"export_html_done",values:{path}});
     return;
   }
   const clipped = await excelTextWillBeClipped([["", o.result]]);
-  setMsg(clipped ? excelClippedMessage(path, resultWarning || warnings.length > 0) : resultWarning ? (typeof SafeSqlI18n === "undefined" ? "Excelに出力しましたが、結果の警告を確認してください: " + path : SafeSqlI18n.translate("export_result_warning", {path})) : warnings.length ? "Excelに出力しましたが、数値の精度を確認してください: " + path : "Excelに出力しました: " + path, clipped || resultWarning || warnings.length > 0, true, clipped ? {key:resultWarning || warnings.length > 0 ? "export_text_clipped_with_warnings" : "export_text_clipped",values:{path}} : resultWarning ? {key:"export_result_warning",values:{path}} : null);
+  setMsg(clipped ? excelClippedMessage(path, resultWarning || warnings.length > 0) : resultWarning ? (typeof VeqSqlI18n === "undefined" ? "Excelに出力しましたが、結果の警告を確認してください: " + path : VeqSqlI18n.translate("export_result_warning", {path})) : warnings.length ? "Excelに出力しましたが、数値の精度を確認してください: " + path : "Excelに出力しました: " + path, clipped || resultWarning || warnings.length > 0, true, clipped ? {key:resultWarning || warnings.length > 0 ? "export_text_clipped_with_warnings" : "export_text_clipped",values:{path}} : resultWarning ? {key:"export_result_warning",values:{path}} : null);
 }
 function excelClippedMessage(path, otherWarnings) {
-  if (typeof SafeSqlI18n !== "undefined") return SafeSqlI18n.translate(otherWarnings ? "export_text_clipped_with_warnings" : "export_text_clipped", {path});
+  if (typeof VeqSqlI18n !== "undefined") return VeqSqlI18n.translate(otherWarnings ? "export_text_clipped_with_warnings" : "export_text_clipped", {path});
   return `Excelに出力しましたが、長い値または列名を切り詰めました${otherWarnings ? "。結果・数値の警告も確認してください" : ""}: ${path}`;
 }
 function resultSnapshotValid(tab, outcomes, connection) {
@@ -2967,7 +2967,7 @@ function resultSnapshotValid(tab, outcomes, connection) {
     (typeof hasForeignResults !== "function" || !hasForeignResults(tab));
 }
 async function chooseResultSheetLayout() {
-  const tr = (key, fallback) => typeof SafeSqlI18n === "undefined" ? fallback : SafeSqlI18n.translate(key);
+  const tr = (key, fallback) => typeof VeqSqlI18n === "undefined" ? fallback : VeqSqlI18n.translate(key);
   return fileChoice(tr("excel_current", "Excelに出力"), tr("excel_current", "Excelに出力"), [
     ["combined", tr("combined_sheet", "1シートに縦に並べる")],
     ["separate", tr("separate_sheets", "SELECTごとにシートを分ける")],
@@ -2988,13 +2988,13 @@ async function exportTabResults(tab) {
   const layout = await chooseResultSheetLayout(); if (!layout) return;
   const path = await pickSavePath(); if (!path) return;
   if (!resultSnapshotValid(tab, outcomes, connection) || sheets.some(([, result]) => !outcomes.some(o => o.result === result)))
-    return setMsg(typeof SafeSqlI18n === "undefined" ? "結果または接続先が変わったためExcel出力を中止しました" : SafeSqlI18n.translate("export_changed"), true, false, {key:"export_changed"});
-  const language = typeof SafeSqlI18n === "undefined" ? null : SafeSqlI18n.getLanguage();
-  const exportSheets = language && language !== "ja" ? sheets.map(([title, result]) => [title, result.warnings?.length ? {...result, warnings:result.warnings.map(SafeSqlI18n.translateText)} : result]) : sheets;
+    return setMsg(typeof VeqSqlI18n === "undefined" ? "結果または接続先が変わったためExcel出力を中止しました" : VeqSqlI18n.translate("export_changed"), true, false, {key:"export_changed"});
+  const language = typeof VeqSqlI18n === "undefined" ? null : VeqSqlI18n.getLanguage();
+  const exportSheets = language && language !== "ja" ? sheets.map(([title, result]) => [title, result.warnings?.length ? {...result, warnings:result.warnings.map(VeqSqlI18n.translateText)} : result]) : sheets;
   await invoke("export_xlsx", {sheets:exportSheets, metadata, executionLog:log, path, separateSheets:layout === "separate", ...(language ? {language} : {})});
   const hasWarnings = (await Promise.all(sheets.map(([, result]) => numericWarnings(result)))).some(warnings => warnings.length);
   const clipped = await excelTextWillBeClipped(sheets), resultWarning = sheets.some(([, result]) => result.truncated || result.warnings?.length);
-  setMsg(clipped ? excelClippedMessage(path, resultWarning || hasWarnings) : resultWarning ? (typeof SafeSqlI18n === "undefined" ? "Excelに出力しましたが、結果の警告を確認してください: " + path : SafeSqlI18n.translate("export_result_warning", {path})) : hasWarnings ? "Excelに出力しましたが、数値の精度を確認してください: " + path : "Excelに出力しました: " + path, clipped || resultWarning || hasWarnings, true);
+  setMsg(clipped ? excelClippedMessage(path, resultWarning || hasWarnings) : resultWarning ? (typeof VeqSqlI18n === "undefined" ? "Excelに出力しましたが、結果の警告を確認してください: " + path : VeqSqlI18n.translate("export_result_warning", {path})) : hasWarnings ? "Excelに出力しましたが、数値の精度を確認してください: " + path : "Excelに出力しました: " + path, clipped || resultWarning || hasWarnings, true);
 }
 $("#btnExcel").onclick = () => guard(async () => {
   const tab = curTab();
@@ -3005,7 +3005,7 @@ $("#btnExcel").onclick = () => guard(async () => {
     const snapshots = tabs.map(item => ({tab:item, outcomes:item.outcomes, connection:item.conn,
       results:item.outcomes.map(outcome => [outcome, outcome.result])}));
     const evidenceIndex = tab.evidenceIndex;
-    const tr = (key, fallback) => typeof SafeSqlI18n === "undefined" ? fallback : SafeSqlI18n.translate(key);
+    const tr = (key, fallback) => typeof VeqSqlI18n === "undefined" ? fallback : VeqSqlI18n.translate(key);
     const scope = await fileChoice(tr("excel_scope_title", "Excelに出力"), tr("excel_scope_prompt", "出力する結果を選択してください"), [
       ["current", tr("excel_scope_current", "このクエリタブ")],
       ["all", tr("excel_scope_all", "すべてのクエリタブ")],
@@ -3018,14 +3018,14 @@ $("#btnExcel").onclick = () => guard(async () => {
       ? S.tabs !== tabs || tabs.length !== snapshots.length || snapshots.some((snapshot,index) => tabs[index] !== snapshot.tab || !unchanged(snapshot))
       : !unchanged(snapshots.find(snapshot => snapshot.tab === tab));
     if (curTab() !== tab || tab.evidenceIndex !== evidenceIndex || scopeChanged)
-      return setMsg(typeof SafeSqlI18n === "undefined" ? "結果または接続先が変わったためExcel出力を中止しました" : SafeSqlI18n.translate("export_changed"), true, false, {key:"export_changed"});
+      return setMsg(typeof VeqSqlI18n === "undefined" ? "結果または接続先が変わったためExcel出力を中止しました" : VeqSqlI18n.translate("export_changed"), true, false, {key:"export_changed"});
     if (scope === "all") return exportAllTabResults();
     if (scope !== "current") return;
   }
   return exportTabResults(tab);
 });
 async function exportAllTabResults() {
-  const language = typeof SafeSqlI18n === "undefined" ? null : SafeSqlI18n.getLanguage();
+  const language = typeof VeqSqlI18n === "undefined" ? null : VeqSqlI18n.getLanguage();
   const snapshots = S.tabs.map((tab) => ({tab, outcomes:tab.outcomes, connection:tab.conn}));
   const sheets = [], metadata = [], executionLog = [], resultSnapshots = [];
   for (const {tab, outcomes} of snapshots) {
@@ -3043,14 +3043,14 @@ async function exportAllTabResults() {
   if (exceedsExcelRowLimit(sheets)) return setMsg("Excelに出力できる行数の合計は100万行までです", true);
   const layout = sheets.length > 1 ? await chooseResultSheetLayout() : "separate"; if (!layout) return;
   const path = await pickSavePath(); if (!path) return;
-  if (S.tabs.length !== snapshots.length || snapshots.some(({tab, outcomes, connection}, i) => S.tabs[i] !== tab || !resultSnapshotValid(tab, outcomes, connection)) || resultSnapshots.some(([outcome, result]) => outcome.result !== result)) return setMsg(typeof SafeSqlI18n === "undefined" ? "結果または接続先が変わったためExcel出力を中止しました" : SafeSqlI18n.translate("export_changed"), true, false, {key:"export_changed"});
+  if (S.tabs.length !== snapshots.length || snapshots.some(({tab, outcomes, connection}, i) => S.tabs[i] !== tab || !resultSnapshotValid(tab, outcomes, connection)) || resultSnapshots.some(([outcome, result]) => outcome.result !== result)) return setMsg(typeof VeqSqlI18n === "undefined" ? "結果または接続先が変わったためExcel出力を中止しました" : VeqSqlI18n.translate("export_changed"), true, false, {key:"export_changed"});
   const exportSheets = language && language !== "ja" ? sheets.map(([title, result]) => [title, result.warnings?.length ?
-    {...result, warnings:result.warnings.map(SafeSqlI18n.translateText)} : result]) : sheets;
+    {...result, warnings:result.warnings.map(VeqSqlI18n.translateText)} : result]) : sheets;
   await invoke("export_xlsx", { sheets:exportSheets, metadata, executionLog, path, separateSheets:layout === "separate", ...(language ? {language} : {}) });
   const hasWarnings = (await Promise.all(sheets.map(([, result]) => numericWarnings(result)))).some((warnings) => warnings.length);
   const clipped = await excelTextWillBeClipped(sheets);
   const resultWarning = sheets.some(([, result]) => result.truncated || result.warnings?.length);
-  setMsg(clipped ? excelClippedMessage(path, resultWarning || hasWarnings) : resultWarning ? (typeof SafeSqlI18n === "undefined" ? `Excelに出力しましたが、結果の警告を確認してください: ${path}` : SafeSqlI18n.translate("export_result_warning", {path})) : hasWarnings ? `Excelに出力しましたが、数値の精度を確認してください: ${path}` : `全タブの結果をExcelに出力しました: ${path}`, clipped || !!resultWarning || hasWarnings, true, clipped ? {key:resultWarning || hasWarnings ? "export_text_clipped_with_warnings" : "export_text_clipped",values:{path}} : resultWarning ? {key:"export_result_warning",values:{path}} : null);
+  setMsg(clipped ? excelClippedMessage(path, resultWarning || hasWarnings) : resultWarning ? (typeof VeqSqlI18n === "undefined" ? `Excelに出力しましたが、結果の警告を確認してください: ${path}` : VeqSqlI18n.translate("export_result_warning", {path})) : hasWarnings ? `Excelに出力しましたが、数値の精度を確認してください: ${path}` : `全タブの結果をExcelに出力しました: ${path}`, clipped || !!resultWarning || hasWarnings, true, clipped ? {key:resultWarning || hasWarnings ? "export_text_clipped_with_warnings" : "export_text_clipped",values:{path}} : resultWarning ? {key:"export_result_warning",values:{path}} : null);
 }
 
 async function copyResult(t = curTab(), scope = "all", row = null, col = null, columns = null, expected = null, selection = null) {
@@ -3063,7 +3063,7 @@ async function copyResult(t = curTab(), scope = "all", row = null, col = null, c
     ? columns.filter(i => selection.columnRange.columns.includes(i)) : [];
   if ((scope === "cell" || (scope === "row" && !ranges?.length)) && !o.result.rows[row]) return;
   if ((scope === "cell" || (scope === "column" && !selectedColumns.length)) && !columns.includes(col)) return;
-  const valueText = (v) => String(v.t === "Null" ? "" : v.t === "Bytes" ? `<BINARY ${v.v}>` : v.t === "Float" && v.v === null ? (typeof SafeSqlI18n === "undefined" ? "取得不可" : SafeSqlI18n.translate("legacy_bd9f3fddb71b")) : v.v);
+  const valueText = (v) => String(v.t === "Null" ? "" : v.t === "Bytes" ? `<BINARY ${v.v}>` : v.t === "Float" && v.v === null ? (typeof VeqSqlI18n === "undefined" ? "取得不可" : VeqSqlI18n.translate("legacy_bd9f3fddb71b")) : v.v);
   const field = (v) => /[\t\r\n"]/.test(v) ? '"' + v.replaceAll('"', '""') + '"' : v;
   const lines = scope === "all" ? [columns.map(i => field(o.result.columns[i])).join("\t")] : [];
   if (scope === "cell") lines.push(valueText(o.result.rows[row][col]));
@@ -3078,11 +3078,11 @@ async function copyResult(t = curTab(), scope = "all", row = null, col = null, c
     }
   }
   const tsv = lines.join("\n");
-  if (typeof resultSnapshotValid === "function" && (!resultSnapshotValid(t, outcomes, connection) || t.outcomes[resultIndex] !== o)) return setMsg(typeof SafeSqlI18n === "undefined" ? "結果または接続先が変わったためコピーを中止しました" : SafeSqlI18n.translate("copy_changed"), true, false, {key:"copy_changed"});
+  if (typeof resultSnapshotValid === "function" && (!resultSnapshotValid(t, outcomes, connection) || t.outcomes[resultIndex] !== o)) return setMsg(typeof VeqSqlI18n === "undefined" ? "結果または接続先が変わったためコピーを中止しました" : VeqSqlI18n.translate("copy_changed"), true, false, {key:"copy_changed"});
   if ((await clip(tsv)) === false) return;
   const warnings = await numericWarnings(o.result);
   const resultWarning = !!o.result.truncated || !!o.result.warnings?.length;
-  setMsg(resultWarning ? (typeof SafeSqlI18n === "undefined" ? "結果をコピーしましたが、結果の警告を確認してください" : SafeSqlI18n.translate("copy_result_warning")) : warnings.length ? "結果をコピーしましたが、数値の精度を確認してください" : scope === "cell" ? "コピーしました" : "結果をコピーしました（TSV）", resultWarning || warnings.length > 0, undefined, resultWarning ? {key:"copy_result_warning"} : null);
+  setMsg(resultWarning ? (typeof VeqSqlI18n === "undefined" ? "結果をコピーしましたが、結果の警告を確認してください" : VeqSqlI18n.translate("copy_result_warning")) : warnings.length ? "結果をコピーしましたが、数値の精度を確認してください" : scope === "cell" ? "コピーしました" : "結果をコピーしました（TSV）", resultWarning || warnings.length > 0, undefined, resultWarning ? {key:"copy_result_warning"} : null);
 }
 
 async function copyGridSql(grid, outcome, bounds, operation) {
@@ -3097,17 +3097,17 @@ async function copyGridSql(grid, outcome, bounds, operation) {
     return message("コピー範囲が大きすぎます。行・列の選択を絞ってください");
   const rows = bounds.ranges.flatMap(({first,end}) => result.rows.slice(first,end));
   if (result.truncated || result.warnings?.length || (await numericWarnings({...result, rows})).length)
-    return setMsg(SafeSqlI18n.translate("saved_result_incomplete"), true, false, {key:"saved_result_incomplete"});
+    return setMsg(VeqSqlI18n.translate("saved_result_incomplete"), true, false, {key:"saved_result_incomplete"});
   if (!current()) return;
   const payload = {id:outcome.connectionId, statement:outcome.statement, columns:result.columns,
     rows, selected:bounds.columns, operation:operation.toLowerCase()};
   if (JSON.stringify(payload).length > 5 * 1024 * 1024)
     return message("コピー範囲が大きすぎます。行・列の選択を絞ってください");
   const sql = await invoke("format_result_dml", payload);
-  if (!current()) return setMsg(SafeSqlI18n.translate("copy_changed"), true, false, {key:"copy_changed"});
+  if (!current()) return setMsg(VeqSqlI18n.translate("copy_changed"), true, false, {key:"copy_changed"});
   if ((await clip(sql)) !== false) {
     const message = sql.startsWith("INSERT INTO {{target_table}} ") ? "copy_insert_template_done" : "copy_dml_done";
-    setMsg(SafeSqlI18n.translate(message, {operation, count}), false, true, {key:message,values:{operation,count}});
+    setMsg(VeqSqlI18n.translate(message, {operation, count}), false, true, {key:message,values:{operation,count}});
   }
 }
 
@@ -3122,20 +3122,20 @@ async function saveResultSql(grid, outcome) {
     rows:result.rows.map(row => columns.map(i => row[i])),
   };
   if (result.truncated || (await numericWarnings(selected)).length || result.warnings?.includes(ORACLE_COMPARISON_WARNING))
-    return setMsg(SafeSqlI18n.translate("saved_result_incomplete"), true, false, {key:"saved_result_incomplete"});
+    return setMsg(VeqSqlI18n.translate("saved_result_incomplete"), true, false, {key:"saved_result_incomplete"});
   if (!current()) return;
-  const target = await invoke("choose_text_save_path", {english:SafeSqlI18n.getLanguage() === "en", labels:SafeSqlI18n.fileDialogLabels?.(), resultSql:true});
+  const target = await invoke("choose_text_save_path", {english:VeqSqlI18n.getLanguage() === "en", labels:VeqSqlI18n.fileDialogLabels?.(), resultSql:true});
   if (!target || !current()) return;
   if (S.tabs.some(tab => tab.file?.id === target.id)) return setMsg("保存先は別のタブですでに開かれています", true);
   if (openingPaths.has(target.id)) return setMsg("読み込み中のファイルには保存できません", true);
   if (savingPaths.has(target.id)) return setMsg("保存先のファイルは別のタブで保存中です", true);
   const filename = target.path.split(/[\\/]/).pop();
-  if (!/\.sql$/i.test(filename)) return setMsg(SafeSqlI18n.translate("result_sql_extension"), true, false, {key:"result_sql_extension"});
+  if (!/\.sql$/i.test(filename)) return setMsg(VeqSqlI18n.translate("result_sql_extension"), true, false, {key:"result_sql_extension"});
   const name = filename.replace(/\.sql$/i, "") || "result";
   savingPaths.add(target.id);
   try {
     const text = await invoke("format_result_sql", {name, result:selected});
-    if (!current()) return setMsg(SafeSqlI18n.translate("export_changed"), true, false, {key:"export_changed"});
+    if (!current()) return setMsg(VeqSqlI18n.translate("export_changed"), true, false, {key:"export_changed"});
     const written = await invoke("write_text_file", {id:target.id, text, encoding:"utf8", bom:false, eol:"lf", expected:null});
     setMsg(`${filename} を保存しました${written.history_warning ? "（履歴を保存できませんでした）" : ""}`, written.history_warning, true);
   } catch (error) {
@@ -3170,7 +3170,7 @@ function highlightMacro(src) {
 }
 function paintEditor() {
   const tab=curTab();
-  $("#gutter").title=tab?.kind==="macro" ? SafeSqlI18n.translate("macro_debug_breakpoint_tip") : "";
+  $("#gutter").title=tab?.kind==="macro" ? VeqSqlI18n.translate("macro_debug_breakpoint_tip") : "";
   $("#hl").innerHTML = tab?.kind === "macro" ? highlightMacro(editor.value) : highlight(editor.value, isPostgresTab());
   const n = editor.value.split("\n").length;
   if (tab?.kind === "macro")
@@ -3193,7 +3193,7 @@ function syncScroll() {
   if (overlay) { overlay.hidden=!Number.isInteger(line); if (!overlay.hidden) overlay.style.top=`${12+(line-1)*20-editor.scrollTop}px`; }
   if (gutter.style) gutter.style.backgroundImage=Number.isInteger(line) ? `linear-gradient(to bottom, transparent ${12+(line-1)*20-editor.scrollTop}px, color-mix(in srgb, var(--accent) 35%, var(--panel)) ${12+(line-1)*20-editor.scrollTop}px, color-mix(in srgb, var(--accent) 35%, var(--panel)) ${32+(line-1)*20-editor.scrollTop}px, transparent ${32+(line-1)*20-editor.scrollTop}px)` : "";
 }
-function updatePos() { const b = editor.value.slice(0, editor.selectionStart).split("\n"); $("#stPos").textContent = SafeSqlI18n.translate("editor_position", {line:b.length, column:b.at(-1).length + 1}); }
+function updatePos() { const b = editor.value.slice(0, editor.selectionStart).split("\n"); $("#stPos").textContent = VeqSqlI18n.translate("editor_position", {line:b.length, column:b.at(-1).length + 1}); }
 editor.addEventListener("scroll", syncScroll);
 ["keyup", "click"].forEach((ev) => editor.addEventListener(ev, updatePos));
 // ---- SQL整形（簡易版。本実装は Rust 側で行う想定。HANDOFF参照） ----
@@ -3289,7 +3289,7 @@ function replaceRange(a, b, text, selA, selB) {
 }
 async function formatAction() {
   if (editor.readOnly) return setMsg("読み取り専用です。編集するには別名で保存してください", true);
-  if (curTab()?.kind && curTab().kind !== "sql") return setMsg(typeof SafeSqlI18n === "undefined" ? "マクロをSQLとして整形できません" : SafeSqlI18n.translate("macro_format_blocked"), true, false, {key:"macro_format_blocked"});
+  if (curTab()?.kind && curTab().kind !== "sql") return setMsg(typeof VeqSqlI18n === "undefined" ? "マクロをSQLとして整形できません" : VeqSqlI18n.translate("macro_format_blocked"), true, false, {key:"macro_format_blocked"});
   const a = editor.selectionStart, b = editor.selectionEnd;
   const original = editor.value, tab = curTab();
   const sql = a !== b ? original.slice(a, b) : original;
@@ -3369,7 +3369,7 @@ async function showSuggest(force) {
   if (my !== busyN || curTab() !== tab || editor.value !== sql || completionCursor() !== cursor) return;
   if (!r.length) return hideSuggest();
   cands = r; sel = 0; sug.innerHTML = "";
-  r.forEach((c, i) => { const li = document.createElement("li"); const type = c.detail || { keyword: "キーワード", table: "テーブル", column: "列" }[c.kind] || ""; li.innerHTML = `<span>${esc(c.label)}</span><small>${esc(typeof SafeSqlI18n === "undefined" ? type : SafeSqlI18n.translateText(type))}</small>`; li.onmousedown = (e) => { e.preventDefault(); accept(i); }; sug.appendChild(li); });
+  r.forEach((c, i) => { const li = document.createElement("li"); const type = c.detail || { keyword: "キーワード", table: "テーブル", column: "列" }[c.kind] || ""; li.innerHTML = `<span>${esc(c.label)}</span><small>${esc(typeof VeqSqlI18n === "undefined" ? type : VeqSqlI18n.translateText(type))}</small>`; li.onmousedown = (e) => { e.preventDefault(); accept(i); }; sug.appendChild(li); });
   paintSel();
   const cw = meas.getBoundingClientRect().width / 100, ln = editor.value.slice(0, editor.selectionStart).split("\n"), code = $(".code");
   sug.style.top = Math.min(12 + ln.length * 20 - editor.scrollTop + 2, code.clientHeight - 30) + "px";
@@ -3418,7 +3418,7 @@ editor.addEventListener("contextmenu", (e) => {
       { menuKey:"menu_toggle_block_comment", kbd:"Ctrl+Shift+/", disabled:!hasSel, fn:toggleBlockComment }, "-",
       { menuKey:"menu_cut", kbd:"Ctrl+X", disabled:!hasSel, fn:cutSelectionSafely },
       { menuKey:"copy", kbd:"Ctrl+C", disabled:!hasSel, fn:()=>clip(cur()) },
-      { menuKey:"menu_paste", kbd:"Ctrl+V", fn:async()=>{ try { insertAtCursor(await navigator.clipboard.readText()); } catch { const values={shortcut:globalThis.VeqSqlPlatform?.shortcut("Ctrl+V") ?? "Ctrl+V"}; setMsg(SafeSqlI18n.translate("paste_shortcut", values), true, false, {key:"paste_shortcut",values}); } } },
+      { menuKey:"menu_paste", kbd:"Ctrl+V", fn:async()=>{ try { insertAtCursor(await navigator.clipboard.readText()); } catch { const values={shortcut:globalThis.VeqSqlPlatform?.shortcut("Ctrl+V") ?? "Ctrl+V"}; setMsg(VeqSqlI18n.translate("paste_shortcut", values), true, false, {key:"paste_shortcut",values}); } } },
       { menuKey:"menu_select_all", kbd:"Ctrl+A", fn:()=>{editor.focus(); editor.select();} },
     ]);
     return;
@@ -3437,7 +3437,7 @@ editor.addEventListener("contextmenu", (e) => {
     "-",
     { menuKey: "menu_cut", kbd: "Ctrl+X", disabled: !hasSel, fn: cutSelectionSafely },
     { menuKey: "copy", kbd: "Ctrl+C", disabled: !hasSel, fn: () => clip(cur()) },
-    { menuKey: "menu_paste", kbd: "Ctrl+V", fn: async () => { try { insertAtCursor(await navigator.clipboard.readText()); } catch { const values={shortcut:globalThis.VeqSqlPlatform?.shortcut("Ctrl+V") ?? "Ctrl+V"}; setMsg(SafeSqlI18n.translate("paste_shortcut", values), true, false, {key:"paste_shortcut",values}); } } },
+    { menuKey: "menu_paste", kbd: "Ctrl+V", fn: async () => { try { insertAtCursor(await navigator.clipboard.readText()); } catch { const values={shortcut:globalThis.VeqSqlPlatform?.shortcut("Ctrl+V") ?? "Ctrl+V"}; setMsg(VeqSqlI18n.translate("paste_shortcut", values), true, false, {key:"paste_shortcut",values}); } } },
     { menuKey: "menu_select_all", kbd: "Ctrl+A", fn: () => { editor.focus(); editor.select(); } },
   ]);
 });
@@ -3535,7 +3535,7 @@ if (form.read_only) form.read_only.onchange = syncKind;
 async function chooseConnectionFile(kind, input) {
   if (!T) return setMsg("ファイル選択はアプリ版で利用できます", true);
   const epoch = connDialogEpoch;
-  await guard(async () => { const allFiles = typeof SafeSqlI18n === "undefined" ? undefined : SafeSqlI18n.translate("file_filter_all"); const path = await invoke("choose_connection_file", { kind, allFiles }); if (path && epoch === connDialogEpoch && dlg.open) { input.value = path; connFormRevision++; $("#connTestResult").textContent = ""; delete $("#connTestResult").dataset?.i18n; delete $("#connTestResult").dataset?.i18nError; } });
+  await guard(async () => { const allFiles = typeof VeqSqlI18n === "undefined" ? undefined : VeqSqlI18n.translate("file_filter_all"); const path = await invoke("choose_connection_file", { kind, allFiles }); if (path && epoch === connDialogEpoch && dlg.open) { input.value = path; connFormRevision++; $("#connTestResult").textContent = ""; delete $("#connTestResult").dataset?.i18n; delete $("#connTestResult").dataset?.i18nError; } });
 }
 $("#chooseSqliteFile").onclick = () => chooseConnectionFile("sqlite", form.database_file);
 $("#chooseAccessFile").onclick = () => chooseConnectionFile("access", form.access_file);
@@ -3555,7 +3555,7 @@ function openDialog(c) {
   if (typeof VeqSqlTls !== "undefined") VeqSqlTls.configure(form, c);
   delete form.dataset.connectAfterSave;
   const saveButton = $("#connSave"); saveButton.dataset.i18n = "save";
-  saveButton.textContent = typeof SafeSqlI18n === "undefined" ? "保存" : SafeSqlI18n.translate("save");
+  saveButton.textContent = typeof VeqSqlI18n === "undefined" ? "保存" : VeqSqlI18n.translate("save");
   if (c) {
     if (form.default_schema) form.default_schema.value = c.default_schema || "";
     form.name.value = c.name; form.kind.value = c.kind; form.host.value = c.host || ""; form.port.value = c.port || "";
@@ -3587,7 +3587,7 @@ function openDroppedDatabase(files) {
   (file.kind === "sqlite" ? form.database_file : form.access_file).value = file.path;
   form.dataset.connectAfterSave = "true";
   const saveButton = $("#connSave"); saveButton.dataset.i18n = "save_connect";
-  saveButton.textContent = typeof SafeSqlI18n === "undefined" ? "保存して接続" : SafeSqlI18n.translate("save_connect");
+  saveButton.textContent = typeof VeqSqlI18n === "undefined" ? "保存して接続" : VeqSqlI18n.translate("save_connect");
   syncKind();
   form.name.focus();
 }
@@ -3595,12 +3595,12 @@ async function delConn(c) {
   if (S.federatedBusy?.has(c.id)) return setMsg("SQL実行中の接続は削除できません", true);
   if (S.tabs.some((t) => t.conn === c.id && runningTabs.has(t))) return setMsg("SQL実行中の接続は削除できません", true);
   const unknown = S.txUncertain?.has(c.id);
-  const message = typeof SafeSqlI18n === "undefined" ? (unknown ? `接続「${c.name}」のSQLの結果と接続状態が不明です。削除すると未コミットの変更が失われる可能性があります。削除しますか？` : S.tx.has(c.id) ? `接続「${c.name}」には未コミットの変更があります。削除すると変更は破棄されます。削除しますか？` : `接続「${c.name}」を削除しますか？`) : SafeSqlI18n.translate(unknown ? "confirm_delete_unknown" : S.tx.has(c.id) ? "confirm_delete_tx" : "confirm_delete_connection", { name: c.name });
+  const message = typeof VeqSqlI18n === "undefined" ? (unknown ? `接続「${c.name}」のSQLの結果と接続状態が不明です。削除すると未コミットの変更が失われる可能性があります。削除しますか？` : S.tx.has(c.id) ? `接続「${c.name}」には未コミットの変更があります。削除すると変更は破棄されます。削除しますか？` : `接続「${c.name}」を削除しますか？`) : VeqSqlI18n.translate(unknown ? "confirm_delete_unknown" : S.tx.has(c.id) ? "confirm_delete_tx" : "confirm_delete_connection", { name: c.name });
   if (!await confirmConnectionAction(message)) return;
   if (S.federatedBusy?.has(c.id)) return setMsg("SQL実行中の接続は削除できません", true);
   if (S.tabs.some((t) => t.conn === c.id && runningTabs.has(t))) return setMsg("SQL実行中の接続は削除できません", true);
   try { await invoke("delete_connection", { id: c.id }); }
-  catch (error) { S.txUncertain?.add(c.id); setMsg(`${typeof SafeSqlI18n === "undefined" ? "接続の削除を確認できません。状態を確認してください" : SafeSqlI18n.translate("delete_unknown_error")}: ${error}`, true, false, {key:"delete_unknown_error",raw:String(error)}); return; }
+  catch (error) { S.txUncertain?.add(c.id); setMsg(`${typeof VeqSqlI18n === "undefined" ? "接続の削除を確認できません。状態を確認してください" : VeqSqlI18n.translate("delete_unknown_error")}: ${error}`, true, false, {key:"delete_unknown_error",raw:String(error)}); return; }
   if (typeof VeqSqlConnectionColors !== "undefined") { VeqSqlConnectionColors.set(c.id, ""); void flushWorkspace().catch(() => {}); }
   S.open.delete(c.id); S.tx.delete(c.id); S.txUncertain?.delete(c.id);
   if (typeof VeqSqlTls !== "undefined") VeqSqlTls.disconnected(c.id);
@@ -3649,22 +3649,22 @@ $("#connTest").onclick = async () => {
   if (button.disabled) return;
   if (!form.reportValidity()) return;
   delete result.dataset?.i18nError;
-  if (!T) { if(result.dataset)result.dataset.i18n="legacy_b6f811cf2f8f"; result.textContent = typeof SafeSqlI18n === "undefined" ? "接続テストはアプリ版で利用できます" : SafeSqlI18n.translate("legacy_b6f811cf2f8f"); return; }
-  button.disabled = true; result.classList.remove("err"); if(result.dataset)result.dataset.i18n="legacy_c1822046d14a"; result.textContent = typeof SafeSqlI18n === "undefined" ? "接続を確認しています…" : SafeSqlI18n.translate("legacy_c1822046d14a");
+  if (!T) { if(result.dataset)result.dataset.i18n="legacy_b6f811cf2f8f"; result.textContent = typeof VeqSqlI18n === "undefined" ? "接続テストはアプリ版で利用できます" : VeqSqlI18n.translate("legacy_b6f811cf2f8f"); return; }
+  button.disabled = true; result.classList.remove("err"); if(result.dataset)result.dataset.i18n="legacy_c1822046d14a"; result.textContent = typeof VeqSqlI18n === "undefined" ? "接続を確認しています…" : VeqSqlI18n.translate("legacy_c1822046d14a");
   try {
     await invoke("test_connection", { config: connectionFormConfig(), password: form.password.value || null });
-    if (epoch === connDialogEpoch && revision === connFormRevision && dlg.open) {if(result.dataset)result.dataset.i18n="legacy_d9c8f568aa47";result.textContent = typeof SafeSqlI18n === "undefined" ? "接続できました" : SafeSqlI18n.translate("legacy_d9c8f568aa47");}
+    if (epoch === connDialogEpoch && revision === connFormRevision && dlg.open) {if(result.dataset)result.dataset.i18n="legacy_d9c8f568aa47";result.textContent = typeof VeqSqlI18n === "undefined" ? "接続できました" : VeqSqlI18n.translate("legacy_d9c8f568aa47");}
   } catch (error) {
     if (typeof VeqSqlTls !== "undefined" && VeqSqlTls.safeDiagnostic(error)) {
       if (epoch === connDialogEpoch && revision === connFormRevision && dlg.open) {
         delete result.dataset?.i18n;
         if(result.dataset) result.dataset.i18nError=error;
-        result.textContent = SafeSqlI18n.translateText(error);
+        result.textContent = VeqSqlI18n.translateText(error);
         result.classList.add("err");
       }
       return;
     }
-    if (epoch === connDialogEpoch && revision === connFormRevision && dlg.open) { delete result.dataset?.i18n; const message = error?.validation ? error.message : typeof error === "string" && (error.startsWith("tnsnames.ora:") || error === "このAccessドライバーではファイルパスにセミコロン、波括弧、前後の空白を使用できません") ? error : "接続できませんでした。接続先と認証情報を確認してください"; if(result.dataset)result.dataset.i18nError=message; result.textContent = typeof SafeSqlI18n === "undefined" ? message : SafeSqlI18n.translateText(message); result.classList.add("err"); }
+    if (epoch === connDialogEpoch && revision === connFormRevision && dlg.open) { delete result.dataset?.i18n; const message = error?.validation ? error.message : typeof error === "string" && (error.startsWith("tnsnames.ora:") || error === "このAccessドライバーではファイルパスにセミコロン、波括弧、前後の空白を使用できません") ? error : "接続できませんでした。接続先と認証情報を確認してください"; if(result.dataset)result.dataset.i18nError=message; result.textContent = typeof VeqSqlI18n === "undefined" ? message : VeqSqlI18n.translateText(message); result.classList.add("err"); }
   } finally { if (epoch === connDialogEpoch) button.disabled = false; }
 };
 form.onsubmit = (e) => {
@@ -3677,11 +3677,11 @@ form.onsubmit = (e) => {
       const config = connectionFormConfig(), editing = !!form.dataset.id;
       const connectAfterSave = !editing && ["access", "sqlite"].includes(form.kind.value) && form.dataset.connectAfterSave === "true";
       const previousColors = typeof VeqSqlConnectionColors !== "undefined" ? VeqSqlConnectionColors.snapshot() : null;
-      if (previousColors && form.color_category && form.color_category.value && T && !workspaceAvailable) throw Error(SafeSqlI18n.translate("connection_color_save_error"));
+      if (previousColors && form.color_category && form.color_category.value && T && !workspaceAvailable) throw Error(VeqSqlI18n.translate("connection_color_save_error"));
       await invoke("save_connection", { config, password: form.password.value || null });
       if (previousColors && form.color_category) {
         VeqSqlConnectionColors.set(config.id, form.color_category.value, form.custom_color.value);
-        try { await flushWorkspace(); } catch (error) { VeqSqlConnectionColors.restore(previousColors); await refreshConns(); throw Error(`${SafeSqlI18n.translate("connection_color_partial_error")}: ${error}`); }
+        try { await flushWorkspace(); } catch (error) { VeqSqlConnectionColors.restore(previousColors); await refreshConns(); throw Error(`${VeqSqlI18n.translate("connection_color_partial_error")}: ${error}`); }
       }
       if (editing) S.tabs.forEach((tab) => { tab.outcomes.forEach((outcome) => { if (outcome.connectionId === config.id) outcome.connectionId = null; }); });
       dlg.close();
@@ -3764,7 +3764,7 @@ if ($("#btnSettings")) {
       const previousColors = VeqSqlConnectionColors.snapshot();
       const palette = {production:$("#connectionColorProduction").value, test:$("#connectionColorTest").value, development:$("#connectionColorDevelopment").value};
       if (JSON.stringify(palette) !== JSON.stringify(previousColors.palette)) {
-        if (T && !workspaceAvailable) { setMsg(SafeSqlI18n.translate("connection_color_save_error"), true); return; }
+        if (T && !workspaceAvailable) { setMsg(VeqSqlI18n.translate("connection_color_save_error"), true); return; }
         VeqSqlConnectionColors.setPalette(palette);
         try { await flushWorkspace(); } catch (error) { VeqSqlConnectionColors.restore(previousColors); return; }
         renderTree(); renderChrome();
@@ -3778,14 +3778,14 @@ if ($("#btnSettings")) {
   };
 }
 function setLanguage(language) {
-  const selected = SafeSqlI18n.listLanguages().includes(language) ? language : "ja";
-  SafeSqlI18n.setLanguage(selected);
+  const selected = VeqSqlI18n.listLanguages().includes(language) ? language : "ja";
+  VeqSqlI18n.setLanguage(selected);
   document.documentElement.lang = selected;
-  document.documentElement.dir = SafeSqlI18n.direction(selected);
+  document.documentElement.dir = VeqSqlI18n.direction(selected);
   $("#languageSelect").value = selected;
-  SafeSqlI18n.apply(document);
+  VeqSqlI18n.apply(document);
   const connError = $("#connTestResult");
-  if (connError?.dataset?.i18nError) connError.textContent = SafeSqlI18n.translateText(connError.dataset.i18nError);
+  if (connError?.dataset?.i18nError) connError.textContent = VeqSqlI18n.translateText(connError.dataset.i18nError);
   if (typeof updatePos === "function") updatePos();
   if (typeof T !== "undefined" && T && typeof invoke === "function") {
     setLanguage.trayUpdate = (setLanguage.trayUpdate || Promise.resolve())
@@ -3798,7 +3798,7 @@ for (const [code, label] of Object.entries({
   "zh-CN": "简体中文", ko: "한국어", es: "Español", de: "Deutsch",
   fr: "Français", ar: "العربية", "pt-BR": "Português (Brasil)", hi: "हिन्दी",
 })) {
-  if (!SafeSqlI18n.listLanguages().includes(code)) continue;
+  if (!VeqSqlI18n.listLanguages().includes(code)) continue;
   const option = document.createElement("option");
   option.value = code;
   option.textContent = label;
@@ -3859,12 +3859,12 @@ if (T?.window?.getCurrentWindow) {
       if (sqlRunning()) return waitForSql();
       if (fileSaving()) return waitForSave();
       if (T && T.event && T.event.listen) trayReady=await invoke("tray_available").catch(()=>false);
-      if ((!trayReady || quitRequested) && macroRunning()) { quitRequested=false;setMsg(SafeSqlI18n.translate("macro_exit_running"),true,false,{key:"macro_exit_running"});return; }
+      if ((!trayReady || quitRequested) && macroRunning()) { quitRequested=false;setMsg(VeqSqlI18n.translate("macro_exit_running"),true,false,{key:"macro_exit_running"});return; }
       if ((!trayReady || quitRequested) && (S.tx.size || S.txUncertain.size) && !closingWithTransaction) {
         const unknown = S.txUncertain.size > 0;
         const title = closeDlg.querySelector("h2"), help = closeDlg.querySelector("p");
-        title.textContent = SafeSqlI18n.translate(unknown ? "unknown_close_title" : "uncommitted_title");
-        help.textContent = SafeSqlI18n.translate(unknown ? "unknown_close_help" : "uncommitted_help");
+        title.textContent = VeqSqlI18n.translate(unknown ? "unknown_close_title" : "uncommitted_title");
+        help.textContent = VeqSqlI18n.translate(unknown ? "unknown_close_help" : "uncommitted_help");
         if (!closeDlg.open) closeDlg.showModal(); return;
       }
       if (trayReady && !quitRequested) await invoke("hide_main_to_tray");
@@ -3873,13 +3873,13 @@ if (T?.window?.getCurrentWindow) {
           let tasks;
           try { tasks=await invoke("list_macro_tasks"); } catch { tasks=null; }
           if (!Array.isArray(tasks) || tasks.length>0) {
-            const choice=await fileChoice(SafeSqlI18n.translate("macro_task_no_tray_title"),SafeSqlI18n.translate("macro_task_no_tray_help"),
-              [[null,SafeSqlI18n.translate("cancel")],["exit",SafeSqlI18n.translate("exit")]]);
+            const choice=await fileChoice(VeqSqlI18n.translate("macro_task_no_tray_title"),VeqSqlI18n.translate("macro_task_no_tray_help"),
+              [[null,VeqSqlI18n.translate("cancel")],["exit",VeqSqlI18n.translate("exit")]]);
             if(choice!=="exit")return;
           }
         }
         if (T && T.event && T.event.listen && !(await invoke("prepare_scheduler_exit"))) {
-          quitRequested=false;setMsg(SafeSqlI18n.translate("macro_task_exit_running"),true,false,{key:"macro_task_exit_running"});return;
+          quitRequested=false;setMsg(VeqSqlI18n.translate("macro_task_exit_running"),true,false,{key:"macro_task_exit_running"});return;
         }
         try { await appWindow.destroy(); }
         catch (error) { if (T && T.event && T.event.listen) await invoke("cancel_scheduler_exit"); throw error; }
@@ -3947,7 +3947,7 @@ function applyReleaseRestrictions(enabled) {
   for (const [value, key, fallback] of [["odbc", "odbc_unavailable", "ODBC詳細設定（今回の版では利用不可）"]]) {
     const option = form.kind.querySelector(`option[value="${value}"]`); if (!option) continue;
     if (globalThis.VeqSqlPlatform?.mac) continue;
-    option.disabled = true; option.dataset.i18n = key; option.textContent = typeof SafeSqlI18n === "undefined" ? fallback : SafeSqlI18n.translate(key);
+    option.disabled = true; option.dataset.i18n = key; option.textContent = typeof VeqSqlI18n === "undefined" ? fallback : VeqSqlI18n.translate(key);
   }
 }
 if (T) invoke("release_restrictions_enabled").then(applyReleaseRestrictions).catch(() => {});
@@ -3972,8 +3972,8 @@ guard(async () => {
         renderChrome(); paintEditor();
       }
       const message = failed.length
-        ? SafeSqlI18n.translate("demo_connection_partial", {names: failed.join(", ")})
-        : SafeSqlI18n.translate("demo_connection_ready", {count: connected.length});
+        ? VeqSqlI18n.translate("demo_connection_partial", {names: failed.join(", ")})
+        : VeqSqlI18n.translate("demo_connection_ready", {count: connected.length});
       setMsg(message, failed.length > 0);
       await invoke("demo_connection_completed", {connected: connected.length});
     }

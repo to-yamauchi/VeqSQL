@@ -24,9 +24,9 @@ pub async fn run_auto(handle:tauri::AppHandle) {
     loop {
         let path=super::business_calendar_path(&handle.state::<super::AppState>()).await;
         if let Ok(path)=path {
-            let default=safesql_core::business_calendar::system_country().unwrap_or("");
-            let _=safesql_core::business_calendar::select_country(&path,default,true).await;
-            if let Ok(snapshot)=safesql_core::business_calendar::load(&path).await {
+            let default=veqsql_core::business_calendar::system_country().unwrap_or("");
+            let _=veqsql_core::business_calendar::select_country(&path,default,true).await;
+            if let Ok(snapshot)=veqsql_core::business_calendar::load(&path).await {
                 let now=SystemTime::now().duration_since(UNIX_EPOCH).map(|x|x.as_secs()).unwrap_or(0);
                 let updated=snapshot.updated_at.as_deref().and_then(|value|value.parse::<u64>().ok()).unwrap_or(0);
                 let due=updated==0 || now<updated || now.saturating_sub(updated)>=86400;
@@ -43,9 +43,9 @@ pub async fn run_auto(handle:tauri::AppHandle) {
 
 pub async fn refresh_japan(path:&Path)->Result<(),String> {
     let bytes=download(JAPAN_CSV).await?;
-    let holidays=safesql_core::business_calendar::parse_japanese_holidays(&bytes)?;
+    let holidays=veqsql_core::business_calendar::parse_japanese_holidays(&bytes)?;
     let now=SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_|"Invalid clock")?.as_secs().to_string();
-    safesql_core::business_calendar::replace_holidays(path,"JP",&holidays,&now).await
+    veqsql_core::business_calendar::replace_holidays(path,"JP",&holidays,&now).await
 }
 
 pub async fn refresh(path:&Path,country:&str)->Result<(),String> {
@@ -57,10 +57,10 @@ pub async fn refresh(path:&Path,country:&str)->Result<(),String> {
     let bytes=download(&url).await?;
     let holidays=parse_openholidays(&bytes,year)?;
     let now=SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_|"Invalid clock")?.as_secs().to_string();
-    safesql_core::business_calendar::replace_holidays(path,country,&holidays,&now).await
+    veqsql_core::business_calendar::replace_holidays(path,country,&holidays,&now).await
 }
 
-fn parse_openholidays(bytes:&[u8],year:i32)->Result<Vec<safesql_core::business_calendar::Holiday>,String> {
+fn parse_openholidays(bytes:&[u8],year:i32)->Result<Vec<veqsql_core::business_calendar::Holiday>,String> {
     use chrono::{Datelike,NaiveDate};
     use std::collections::{BTreeMap,BTreeSet};
     let values:Vec<serde_json::Value>=serde_json::from_slice(bytes).map_err(|_|"Invalid holiday data")?;
@@ -76,7 +76,7 @@ fn parse_openholidays(bytes:&[u8],year:i32)->Result<Vec<safesql_core::business_c
         loop {dates.entry(day).or_default().insert(name.to_owned());if day==end {break;}day=day.succ_opt().ok_or("Invalid holiday date")?;}
     }
     if !(year..=year+1).all(|y|dates.keys().any(|d|d.year()==y)) {return Err("Incomplete holiday data".into());}
-    Ok(dates.into_iter().map(|(date,names)|safesql_core::business_calendar::Holiday{date,name:names.into_iter().collect::<Vec<_>>().join(" / ")}).collect())
+    Ok(dates.into_iter().map(|(date,names)|veqsql_core::business_calendar::Holiday{date,name:names.into_iter().collect::<Vec<_>>().join(" / ")}).collect())
 }
 
 #[cfg(test)]
@@ -96,9 +96,9 @@ mod tests {
     fn german_feed_updates_isolated_calendar() {
         tauri::async_runtime::block_on(async {
             let dir=tempfile::tempdir().unwrap();let path=dir.path().join("calendar.db");
-            safesql_core::business_calendar::select_country(&path,"DE",false).await.unwrap();
+            veqsql_core::business_calendar::select_country(&path,"DE",false).await.unwrap();
             super::refresh(&path,"DE").await.unwrap();
-            let snapshot=safesql_core::business_calendar::load(&path).await.unwrap();
+            let snapshot=veqsql_core::business_calendar::load(&path).await.unwrap();
             assert_eq!(snapshot.country.as_deref(),Some("DE"));assert!(!snapshot.holidays.is_empty());
         });
     }
@@ -108,7 +108,7 @@ mod tests {
         tauri::async_runtime::block_on(async {
         let dir=tempfile::tempdir().unwrap();let path=dir.path().join("calendar.db");
         super::refresh_japan(&path).await.unwrap();
-        let snapshot=safesql_core::business_calendar::load(&path).await.unwrap();
+        let snapshot=veqsql_core::business_calendar::load(&path).await.unwrap();
         assert_eq!(snapshot.country.as_deref(),Some("JP"));
         assert!(snapshot.holidays.iter().any(|h|h.date.to_string()=="2026-11-23"));
         });

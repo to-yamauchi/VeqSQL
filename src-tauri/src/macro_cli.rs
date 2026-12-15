@@ -3,7 +3,7 @@ use std::{path::Path, sync::atomic::AtomicBool};
 
 pub(super) async fn run(profile: &Path, name: &str) -> Result<(), &'static str> {
     run_with_key(profile, name, |registry| {
-        safesql_core::macro_key::load(registry).map_err(|_| "Macro approval key is unavailable")
+        veqsql_core::macro_key::load(registry).map_err(|_| "Macro approval key is unavailable")
     })
     .await
 }
@@ -22,7 +22,7 @@ async fn run_with_key(
         .open(profile.join("profile.lock"))
         .map_err(|_| "Profile is unavailable")?;
     lock.try_lock_shared().map_err(|_| "Profile is busy")?;
-    if profile.join(safesql_core::profile_backup::PENDING).exists()
+    if profile.join(veqsql_core::profile_backup::PENDING).exists()
         || profile.join("restore-in-progress.veqbackup").exists()
     {
         return Err("Profile restoration is pending");
@@ -31,17 +31,17 @@ async fn run_with_key(
     if !registry.is_file() {
         return Err("Macro is not approved");
     }
-    let entry = safesql_core::macro_registry::load(&registry, name)
+    let entry = veqsql_core::macro_registry::load(&registry, name)
         .await
         .map_err(|_| "Macro approval is unavailable")?
         .ok_or("Macro is not approved")?;
     let key = key_loader(&registry)?;
-    let connections = safesql_core::config::load_configs(&profile.join("connections.json"))
+    let connections = veqsql_core::config::load_configs(&profile.join("connections.json"))
         .map_err(|_| "Connection settings are unavailable")?;
-    let zone = safesql_core::workspace::macro_timezone(&profile.join("workspace.db"))
+    let zone = veqsql_core::workspace::macro_timezone(&profile.join("workspace.db"))
         .await
         .map_err(|_| "Macro time zone is unavailable")?;
-    safesql_core::macro_runner::run_for_zone_with_cancel(
+    veqsql_core::macro_runner::run_for_zone_with_cancel(
         &registry,
         &profile.join("macro-queries.sqlite3"),
         &profile.join("macro-history.sqlite3"),
@@ -72,11 +72,11 @@ mod tests {
             std::fs::write(root.join("profile.lock"), "").unwrap();
             let db = root.join("source.sqlite");
             std::fs::File::create(&db).unwrap();
-            let config: safesql_core::ConnConfig = serde_json::from_value(serde_json::json!({
+            let config: veqsql_core::ConnConfig = serde_json::from_value(serde_json::json!({
                 "id":"db", "name":"db", "kind":"sqlite", "database":db.to_str().unwrap()
             }))
             .unwrap();
-            safesql_core::config::save_configs(&root.join("connections.json"), &[config.clone()])
+            veqsql_core::config::save_configs(&root.join("connections.json"), &[config.clone()])
                 .unwrap();
             let file = root.join("macro.vqm");
             std::fs::write(
@@ -86,11 +86,11 @@ mod tests {
             .unwrap();
             let queries = root.join("macro-queries.sqlite3");
             let registry = root.join("macro-registry.sqlite3");
-            safesql_core::macro_queries::create(&queries, "q", "SELECT 42")
+            veqsql_core::macro_queries::create(&queries, "q", "SELECT 42")
                 .await
                 .unwrap();
             let key = [9; 32];
-            let approval = safesql_core::macro_execution::prepare_guarded_approval_for_zone(
+            let approval = veqsql_core::macro_execution::prepare_guarded_approval_for_zone(
                 &file,
                 "m",
                 &registry,
@@ -100,7 +100,7 @@ mod tests {
             )
             .await
             .unwrap();
-            safesql_core::macro_execution::confirm_approval_for_zone(
+            veqsql_core::macro_execution::confirm_approval_for_zone(
                 approval,
                 &registry,
                 &queries,
@@ -114,7 +114,7 @@ mod tests {
             assert!(run_with_key(root, "unknown", |_| Ok(key)).await.is_err());
             std::fs::write(&file, "veqsql-macro 2\nmacro \"m\"\nuse connection \"db\"\nrows = query \"q\"\nlog \"changed\"\n").unwrap();
             assert!(run_with_key(root, "m", |_| Ok(key)).await.is_err());
-            std::fs::write(root.join(safesql_core::profile_backup::PENDING), "pending").unwrap();
+            std::fs::write(root.join(veqsql_core::profile_backup::PENDING), "pending").unwrap();
             assert_eq!(
                 run_with_key(root, "m", |_| Ok(key)).await,
                 Err("Profile restoration is pending")

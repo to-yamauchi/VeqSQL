@@ -35,7 +35,7 @@ function fixture(options={}) {
   };
   const ctx=vm.createContext({$:element,document:{documentElement:{lang:options.language || 'ja'},createElement:()=>element(Symbol()),createTextNode:text=>({textContent:text})},
     T:{event:{listen:(name,fn)=>{events[name]=fn;return Promise.resolve();}}},invoke,workspaceReady:Promise.resolve(),curTab:()=>tab,editor:{value:'script'},
-    SafeSqlI18n:options.i18n || {translate:(key,values)=>key+(values?.count===undefined?'':':'+values.count)},VeqSqlLocaleFormat:require('../locale-format.js'),showMenu(_x,_y,items){menu=items;},fileChoice:async()=>null,console});
+    VeqSqlI18n:options.i18n || {translate:(key,values)=>key+(values?.count===undefined?'':':'+values.count)},VeqSqlLocaleFormat:require('../locale-format.js'),showMenu(_x,_y,items){menu=items;},fileChoice:async()=>null,console});
   ctx.refreshSavedResultTree=async()=>{calls.push(['refreshSavedResultTree']);};
   vm.runInContext(source,ctx);
   return {element,calls,tab,events,menu:()=>menu};

@@ -1,7 +1,7 @@
 "use strict";
 (() => {
   const $ = id => document.getElementById(id);
-  const tr = key => SafeSqlI18n.translate(key);
+  const tr = key => VeqSqlI18n.translate(key);
   const menu = $("helpMenu");
   const app = window.__TAURI__;
   const version = $("appVersion");

@@ -1,7 +1,7 @@
 "use strict";
 
 (() => {
-  const tr = (key, values) => SafeSqlI18n.translate(key, values);
+  const tr = (key, values) => VeqSqlI18n.translate(key, values);
   const queryDialog = $("#macroQueriesDlg"), queryList = $("#macroQueryList"), queryStatus = $("#macroQueryStatus");
   let queries = [], loading = false;
   async function refreshQueries() {

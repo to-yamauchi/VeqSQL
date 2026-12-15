@@ -72,7 +72,7 @@ if ($LASTEXITCODE -ne 0) {
 
 if (-not $SkipTests) {
   Step "コアのテスト"
-  Run cargo @("test", "-p", "safesql-core")
+  Run cargo @("test", "-p", "veqsql-core")
 }
 
 Push-Location (Join-Path $PSScriptRoot "src-tauri")

@@ -20,7 +20,7 @@ const { values: options } = parseArgs({ options: {
   'allow-unrun': { type: 'boolean' }, 'workspace-only': { type: 'boolean' }, list: { type: 'boolean' }, help: { type: 'boolean' },
 } });
 const cargoBase = ['test', '--locked', ...(options.online ? [] : ['--offline'])];
-const core = [...cargoBase, '-p', 'safesql-core', '--all-features'];
+const core = [...cargoBase, '-p', 'veqsql-core', '--all-features'];
 const integration = readdirSync(join(root, 'core/tests'))
   .filter(name => name.endsWith('.rs')).sort()
   .flatMap(name => ['--test', name.slice(0, -3)]);
@@ -94,10 +94,10 @@ async function desktop(suite, dir) {
 
 const suites = {
   ui: () => ({ command: process.execPath, args: ['--test', ...ui], ...timed }),
-  'portable-core': () => ({ command: 'cargo', args: [...cargoBase, '-p', 'safesql-core', '--no-default-features', '--features', 'sqlite,pro-macros', '--lib', ...workspaceSkips], ...timed }),
-  'portable-integration': () => ({ command: 'cargo', args: [...cargoBase, '-p', 'safesql-core', '--no-default-features', '--features', 'sqlite,pro-macros', '--test', 'sqlite', '--test', 'cross_platform_workflow'], ...timed }),
-  'portable-ddl': () => ({ command: 'cargo', args: [...cargoBase, '-p', 'safesql-core', '--no-default-features', '--features', 'sqlite,pro-macros', '--test', 'sqlite', 'generated_ddl_round_trips_composite_primary_key_order', '--', '--ignored', '--exact'], ...timed }),
-  'portable-xlsx': () => ({ command: 'cargo', args: [...cargoBase, '-p', 'safesql-core', '--no-default-features', '--features', 'sqlite,pro-macros', '--lib', 'excel::tests::', '--', '--ignored'], ...timed }),
+  'portable-core': () => ({ command: 'cargo', args: [...cargoBase, '-p', 'veqsql-core', '--no-default-features', '--features', 'sqlite,pro-macros', '--lib', ...workspaceSkips], ...timed }),
+  'portable-integration': () => ({ command: 'cargo', args: [...cargoBase, '-p', 'veqsql-core', '--no-default-features', '--features', 'sqlite,pro-macros', '--test', 'sqlite', '--test', 'cross_platform_workflow'], ...timed }),
+  'portable-ddl': () => ({ command: 'cargo', args: [...cargoBase, '-p', 'veqsql-core', '--no-default-features', '--features', 'sqlite,pro-macros', '--test', 'sqlite', 'generated_ddl_round_trips_composite_primary_key_order', '--', '--ignored', '--exact'], ...timed }),
+  'portable-xlsx': () => ({ command: 'cargo', args: [...cargoBase, '-p', 'veqsql-core', '--no-default-features', '--features', 'sqlite,pro-macros', '--lib', 'excel::tests::', '--', '--ignored'], ...timed }),
   core: () => ({ command: 'cargo', args: [...core, '--lib', ...workspaceSkips], ...timed }),
   integration: () => ({ command: 'cargo', args: [...core, ...integration], ...timed }),
   app: () => ({ command: 'cargo', args: [...cargoBase, '--manifest-path', 'src-tauri/Cargo.toml', '--features', 'release-safe', ...workspaceSkips], ...timed }),

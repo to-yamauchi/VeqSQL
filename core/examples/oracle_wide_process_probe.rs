@@ -3,7 +3,7 @@
 
 #[cfg(all(windows, feature = "odbc"))]
 fn main() {
-    use safesql_core::{ConnConfig, DbKind, Param, Session};
+    use veqsql_core::{ConnConfig, DbKind, Param, Session};
     use serde_json::{json, Value};
     use std::io::{self, BufRead, Write};
 

@@ -1,7 +1,7 @@
 "use strict";
 (() => {
   const dialog=$("#businessCalendarDlg"), status=$("#businessCalendarStatus");
-  const tr=key=>SafeSqlI18n.translate(key);
+  const tr=key=>VeqSqlI18n.translate(key);
   let snapshot=null,busy=false,statusKey=null;
   function setStatus(key){statusKey=key;status.textContent=key?tr(key):"";}
   const countries="JP AD AL AT BE BG BR BY CH CZ DE EE ES FR HR HU IE IT LI LT LU LV MC MD MT MX NL PL PT RO RS SE SI SK SM VA ZA".split(" ");

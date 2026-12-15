@@ -1,5 +1,5 @@
 //! Only disposable loopback databases created for this test run.
-use safesql_core::{ConnConfig, DbKind, Param, ParamType, QueryResult, Session, Value};
+use veqsql_core::{ConnConfig, DbKind, Param, ParamType, QueryResult, Session, Value};
 fn config(kind: DbKind, port: u16, password: Option<String>) -> ConnConfig {
     let mut cfg:ConnConfig=serde_json::from_value(serde_json::json!({"id":"plan-dedicated-test","name":"plan-test","kind":match kind{DbKind::Postgres=>"postgres",DbKind::Mysql=>"mysql",DbKind::Mssql=>"mssql",_=>"odbc"},"host":"127.0.0.1","port":port,"database":if kind==DbKind::Mssql{"master"}else{"veqsql_plans"},"user":match kind{DbKind::Postgres=>"veqsql_plan",DbKind::Mysql=>"root",_=>"sa"},"read_only":false,"ssl_mode":"disable"})).unwrap();
     cfg.password = password;

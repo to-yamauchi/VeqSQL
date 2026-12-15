@@ -1,6 +1,6 @@
 #![cfg(all(feature = "odbc", windows))]
 //! Dedicated UI fixture only; never prints credentials or uses a business database.
-use safesql_core::{
+use veqsql_core::{
     config::{load_configs, save_configs},
     ConnConfig, DbKind, Session,
 };

@@ -116,7 +116,7 @@ test('experimental Access worker configuration error is localized without alteri
 
 test('macro format refusal has a distinct, translated explanation in every language',()=>{
   const source=fs.readFileSync(path.join(__dirname,'../app.js'),'utf8');
-  assert.match(source,/SafeSqlI18n\.translate\("macro_format_blocked"\)/);
+  assert.match(source,/VeqSqlI18n\.translate\("macro_format_blocked"\)/);
   try {
     for(const language of ['ja','en','zh-CN','ko','es','de','fr','ar','pt-BR','hi']) {
       i18n.setLanguage(language);
@@ -132,7 +132,7 @@ test('keyed status follows language changes while preserving supplied names and 
   const source=fs.readFileSync(path.join(__dirname,'../app.js'),'utf8');
   const start=source.indexOf('let msgTimer, statusMessage'),end=source.indexOf('\nconst guard =',start);
   assert.ok(start>=0 && end>start);
-  const element={textContent:'',classList:{toggle(){}}}, context=vm.createContext({$:()=>element,SafeSqlI18n:i18n,setTimeout:()=>1,clearTimeout(){}});
+  const element={textContent:'',classList:{toggle(){}}}, context=vm.createContext({$:()=>element,VeqSqlI18n:i18n,setTimeout:()=>1,clearTimeout(){}});
   vm.runInContext(source.slice(start,end),context);
   const name='顧客 <raw> مرحبا';
   try {
@@ -839,7 +839,7 @@ test('cursor position is translated without changing SQL text', () => {
   const sql = 'SELECT 日本語\nFROM example';
   const editor = {value:sql, selectionStart:sql.length};
   const label = {textContent:''};
-  const context = vm.createContext({editor, $:() => label, SafeSqlI18n:i18n});
+  const context = vm.createContext({editor, $:() => label, VeqSqlI18n:i18n});
   vm.runInContext(app.slice(start, end), context);
   try {
     i18n.setLanguage('ja'); context.updatePos();
@@ -1045,7 +1045,7 @@ test('未コミットの切断・削除確認を英語にし、接続名と拒�
   const section = (start, end) => source.slice(source.indexOf(start), source.indexOf(end, source.indexOf(start)));
   const prompts = [], calls = [];
   const ctx = vm.createContext({
-    SafeSqlI18n:i18n, S:{tabs:[], tx:new Set(['db']), open:new Set(['db'])}, runningTabs:new WeakSet(),
+    VeqSqlI18n:i18n, S:{tabs:[], tx:new Set(['db']), open:new Set(['db'])}, runningTabs:new WeakSet(),
     confirmConnectionAction:async (message) => { prompts.push(message); return false; },
     invoke:async (...args) => { calls.push(args); }, setMsg(){},
   });
@@ -1074,7 +1074,7 @@ test('状態不明の切断は結果を断定せず確認し拒否なら接続�
   const start = source.indexOf('async function disconnectConn(cid)'), end = source.indexOf('\nfunction leafMatch', start);
   const prompts = [], calls = [];
   const S = {tabs:[], tx:new Set(['db']), txUncertain:new Set(['db']), open:new Set(['db'])};
-  const ctx = vm.createContext({ SafeSqlI18n:i18n, S, runningTabs:new WeakSet(),
+  const ctx = vm.createContext({ VeqSqlI18n:i18n, S, runningTabs:new WeakSet(),
     confirmConnectionAction:async (message) => { prompts.push(message); return false; }, invoke:async (...args) => calls.push(args) });
   i18n.setLanguage('en'); vm.runInContext(source.slice(start, end), ctx);
   await ctx.disconnectConn('db');
@@ -1106,7 +1106,7 @@ test('選択を保存し、不正な保存値は日本語へ戻す', () => {
   const start = source.indexOf('function setLanguage(language)'), end = source.indexOf('function dragResize(', start);
   assert.ok(start >= 0 && end > start);
   const select = {append(){}}, values = {}, document = {documentElement:{lang:''}, createElement:()=>({}), querySelectorAll:() => []};
-  const ctx = vm.createContext({SafeSqlI18n:i18n, document, $:() => select, store:{get:(k) => values[k],set:(k,v) => {values[k]=v;}}, S:{tabs:[]},
+  const ctx = vm.createContext({VeqSqlI18n:i18n, document, $:() => select, store:{get:(k) => values[k],set:(k,v) => {values[k]=v;}}, S:{tabs:[]},
     hideMenu(){}, hideSuggest(){}, renderStatusMessage(){}, renderTree(){}});
   vm.runInContext(source.slice(start,end), ctx);
   assert.equal(document.documentElement.lang, 'ja');
@@ -1127,7 +1127,7 @@ test('Arabic sets RTL while the SQL editor and highlighting stay LTR', () => {
   const app = fs.readFileSync(path.join(__dirname, '../app.js'), 'utf8');
   const start = app.indexOf('function setLanguage(language)'), end = app.indexOf('for (const [code, label]', start);
   const doc = {documentElement:{}, querySelectorAll:() => []};
-  const context = vm.createContext({SafeSqlI18n:isolated, document:doc, $:() => ({}), store:{set(){}}, renderStatusMessage(){}});
+  const context = vm.createContext({VeqSqlI18n:isolated, document:doc, $:() => ({}), store:{set(){}}, renderStatusMessage(){}});
   vm.runInContext(app.slice(start, end), context);
   context.setLanguage('ar');
   assert.equal(doc.documentElement.lang, 'ar');
@@ -1143,7 +1143,7 @@ test('rapid language changes update the tray in the same order', async () => {
   const start = source.indexOf('function setLanguage(language)'), end = source.indexOf('for (const [code, label]', start);
   const calls = [], pending = [];
   const document = {documentElement:{}, querySelectorAll:() => []};
-  const context = vm.createContext({SafeSqlI18n:i18n, document, $:() => ({}), store:{set(){}}, renderStatusMessage(){}, T:{},
+  const context = vm.createContext({VeqSqlI18n:i18n, document, $:() => ({}), store:{set(){}}, renderStatusMessage(){}, T:{},
     invoke(_command, args) { calls.push(args.language); return new Promise(resolve => pending.push(resolve)); }});
   vm.runInContext(source.slice(start, end), context);
   try {
@@ -1164,7 +1164,7 @@ test('connection diagnostic rerender preserves unknown mixed-language source tex
   const start=source.indexOf('function setLanguage(language)'),end=source.indexOf('for (const [code, label]',start);
   const raw='tnsnames.ora: vendor 日本語 <raw> مرحبا',result={dataset:{i18nError:raw},textContent:''},select={};
   const document={documentElement:{},querySelectorAll:()=>[]};
-  const context=vm.createContext({SafeSqlI18n:i18n,document,$:selector=>selector==='#connTestResult'?result:select,store:{set(){}},renderStatusMessage(){}});
+  const context=vm.createContext({VeqSqlI18n:i18n,document,$:selector=>selector==='#connTestResult'?result:select,store:{set(){}},renderStatusMessage(){}});
   vm.runInContext(source.slice(start,end),context);
   try {for(const language of ['ja','en','zh-CN','ko','es','de','fr','ar','pt-BR','hi']){
     context.setLanguage(language);assert.equal(result.textContent,raw,language);
@@ -1247,7 +1247,7 @@ test('結果のメニューは翻訳キーで日英表示し、生データだ�
   const source=fs.readFileSync(path.join(__dirname,'../app.js'),'utf8');
   const buttons=[];
   const ctx=vm.createContext({
-    SafeSqlI18n:i18n, esc:text=>String(text),
+    VeqSqlI18n:i18n, esc:text=>String(text),
     ctx:{appendChild:button=>buttons.push(button),classList:{remove(){}},style:{},getBoundingClientRect:()=>({width:10,height:10})},
     document:{createElement:()=>({})},innerWidth:100,innerHeight:100,
   });
@@ -1342,7 +1342,7 @@ test('export execution log localizes known errors and warnings but preserves SQL
   const source=fs.readFileSync(path.join(__dirname,'../app.js'),'utf8');
   const start=source.indexOf('function resultLogEntries('), end=source.indexOf('async function exportCurrentResult(',start);
   assert.ok(start>=0 && end>start);
-  const ctx=vm.createContext({SafeSqlI18n:i18n,resultComment:()=>'',resultTabLabel:()=>({label:'result'})});
+  const ctx=vm.createContext({VeqSqlI18n:i18n,resultComment:()=>'',resultTabLabel:()=>({label:'result'})});
   vm.runInContext(source.slice(start,end),ctx);
   const sql='SELECT * FROM "日本語 <raw>"';
   const known='SQLエラー: '+baseJa.legacy_8000000000f6;

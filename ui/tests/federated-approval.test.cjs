@@ -76,8 +76,8 @@ test('Escape cancels the update confirmation',async()=>{
 });
 test('unlimited native review still requires the full exact count',async()=>{
   const {context,$,preview}=dialogFixture();
-  context.SafeSqlI18n=require('../i18n.js');
-  context.SafeSqlI18n.setLanguage('en');
+  context.VeqSqlI18n=require('../i18n.js');
+  context.VeqSqlI18n.setLanguage('en');
   const pending=context.confirmFederatedUpdate({...preview,native:true,unlimited:true,token:'large',rows:100000,
     before:{columns:['label'],rows:[[{t:'Text',v:'a'}]]}});
   await Promise.resolve();
@@ -87,7 +87,7 @@ test('unlimited native review still requires the full exact count',async()=>{
   input.value='100000';input.oninput();assert.equal(submit.disabled,false);
   $('#federatedConfirmForm').onsubmit({preventDefault(){}});
   assert.equal(await pending,'100000');
-  context.SafeSqlI18n.setLanguage('ja');
+  context.VeqSqlI18n.setLanguage('ja');
 });
 test('normal review omits long attention banners while keeping target and count',async()=>{
   const {context,$,preview}=dialogFixture();
@@ -102,17 +102,17 @@ test('normal review omits long attention banners while keeping target and count'
 });
 test('federated update review title follows all supported languages',async()=>{
   const {context,$,preview}=dialogFixture();
-  context.SafeSqlI18n=require('../i18n.js');
+  context.VeqSqlI18n=require('../i18n.js');
   try {
     for(const lang of ['ja','en','zh-CN','ko','es','de','fr','ar','pt-BR','hi']){
-      context.SafeSqlI18n.setLanguage(lang);
+      context.VeqSqlI18n.setLanguage(lang);
       const pending=context.confirmFederatedUpdate({...preview,native:false});
       await Promise.resolve();
-      assert.equal($('#federatedConfirmTitle').textContent,context.SafeSqlI18n.translate('execution_review_title'),lang);
+      assert.equal($('#federatedConfirmTitle').textContent,context.VeqSqlI18n.translate('execution_review_title'),lang);
       $('#federatedConfirmCancel').onclick();
       assert.equal(await pending,false);
     }
-  } finally {context.SafeSqlI18n.setLanguage('ja');}
+  } finally {context.VeqSqlI18n.setLanguage('ja');}
 });
 test('native reviews share one dialog and skip an execution that ended while queued',async()=>{
   const {context,$,preview}=dialogFixture();
@@ -241,13 +241,13 @@ test('unavailable comparison reason is shown as text before approval',async()=>{
 });
 
 test('comparison unavailable reason follows the selected language',async()=>{
-  const {context,$,preview}=dialogFixture();context.SafeSqlI18n=require('../i18n.js');
-  context.SafeSqlI18n.setLanguage('en');
+  const {context,$,preview}=dialogFixture();context.VeqSqlI18n=require('../i18n.js');
+  context.VeqSqlI18n.setLanguage('en');
   try {
     const pending=context.confirmFederatedUpdate({...preview,native:true,unverified:true,operation:'unverified',rows:null,comparison_reason:'このSQLは自動比較の対象にできません。'});
     await Promise.resolve();assert.match($('#reviewComparisonReason').textContent,/cannot be compared automatically/);
     $('#federatedConfirmCancel').onclick();assert.equal(await pending,false);
-  } finally {context.SafeSqlI18n.setLanguage('ja');}
+  } finally {context.VeqSqlI18n.setLanguage('ja');}
 });
 test('production confirmation is required for each reviewed write and targets the supplied connection',async()=>{
   const {context,$,preview}=dialogFixture();

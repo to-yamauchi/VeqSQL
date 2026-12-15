@@ -11,7 +11,7 @@ fn all_complete_guide_examples_parse_as_current_macro_syntax() {
         if !code.trim_start().starts_with("veqsql-macro") { continue; }
         let source = code.replace("&gt;", ">").replace("&lt;", "<").replace("&amp;", "&").replace("&quot;", "\"");
         assert!(source.starts_with("veqsql-macro 2"), "legacy macro in example {count}");
-        safesql_core::macro_language::parse(&source).unwrap_or_else(|error| panic!("example {}: {:?}", count + 1, error));
+        veqsql_core::macro_language::parse(&source).unwrap_or_else(|error| panic!("example {}: {:?}", count + 1, error));
         count += 1;
     }
     assert!(count >= 10, "expected Japanese and English examples, found {count}");

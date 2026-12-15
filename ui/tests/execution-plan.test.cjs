@@ -1,4 +1,4 @@
-﻿const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 const source=fs.readFileSync(require('node:path').join(__dirname,'../execution-plan.js'),'utf8');
 test('literal plan labels are registered in the shared translation catalog',()=>{
  const ja=require('../locales/ja.json');
@@ -22,11 +22,11 @@ function el(tag){return {tag,children:[],style:{},textContent:'',append(c){this.
 function setup(){const c=vm.createContext({document:{documentElement:{lang:'ja'},createElement:el}});vm.runInContext(source,c);return c.VeqSqlExecutionPlan;}
 test('plan labels keep a valid translation identical to Japanese and fall back only for unknown text',()=>{
  const context=vm.createContext({document:{documentElement:{lang:'zh-CN'},createElement:el},
-   SafeSqlI18n:{translateText:text=>text,hasLegacyText:text=>text==='DB（形式不明）'}});
+   VeqSqlI18n:{translateText:text=>text,hasLegacyText:text=>text==='DB（形式不明）'}});
  vm.runInContext(source,context);
  const plan=context.VeqSqlExecutionPlan.parse({columns:[],rows:[]},'unknown');
  assert.equal(plan.db,'DB（形式不明）');
- context.SafeSqlI18n.hasLegacyText=()=>false;
+ context.VeqSqlI18n.hasLegacyText=()=>false;
  assert.equal(context.VeqSqlExecutionPlan.parse({columns:[],rows:[]},'unknown').db,'DB (unknown format)');
 });
 const value=v=>({t:typeof v==='number'?'Int':'Text',v}),result=(columns,rows,extra={})=>({columns,rows:rows.map(r=>r.map(value)),elapsed_ms:3,...extra});
@@ -92,7 +92,7 @@ test('plan headings use each locale and unknown plan text stays unchanged',()=>{
   for(const lang of ['ja','en','zh-CN','ko','es','de','fr','ar','pt-BR','hi']){
    i18n.setLanguage(lang);
    const c=vm.createContext({document:{documentElement:{lang},createElement:el},__i18n:i18n});
-   vm.runInContext('const SafeSqlI18n = __i18n;',c);
+   vm.runInContext('const VeqSqlI18n = __i18n;',c);
    vm.runInContext(source,c);
    for(const [operation,key] of [['Table Scan','025'],['Index Only Scan','026'],['Index Seek','027'],['Hash Join','028'],['Nested Loop','029'],['Merge Join','02a'],['Sort','02b'],['Aggregate','02c'],['Limit','02d'],['Filter','02e'],['Result','02f'],['SCAN t USING INDEX i','030']])
     assert.equal(c.VeqSqlExecutionPlan.operationTitle(operation), i18n.translate('legacy_800000000'+key), lang+': '+operation);

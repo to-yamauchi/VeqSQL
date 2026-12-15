@@ -16,7 +16,7 @@ test('execution progress uses the selected locale without altering its SQL state
   const source = fs.readFileSync(path.join(__dirname, '../app.js'), 'utf8');
   const start = source.indexOf('const runActivity ='), end = source.indexOf('async function receiveResultChunks(', start);
   const els = {}, tab = {conn:'db'};
-  const ctx = vm.createContext({$:id => els[id] ||= {}, curTab:() => tab, setInterval:() => 1, clearInterval(){}, SafeSqlI18n:i18n});
+  const ctx = vm.createContext({$:id => els[id] ||= {}, curTab:() => tab, setInterval:() => 1, clearInterval(){}, VeqSqlI18n:i18n});
   vm.runInContext(source.slice(start, end), ctx);
   ctx.setRunPhase(tab, 'SQL実行・結果待ち', 'one');
   vm.runInContext('runActivity.get(curTab()).federatedStage = "loading"; updateRunProgress()', ctx);
@@ -214,7 +214,7 @@ test('英語表示でも停止状態は内部状態と分離される', async ()
   const start = source.indexOf('const runActivity ='), end = source.indexOf('async function run(mode)', start);
   const els = {}, $ = (id) => els[id] ||= {}, tab = {conn:'sqlite'};
   const i18n = require('../i18n.js'); i18n.setLanguage('en');
-  const ctx = vm.createContext({ $, SafeSqlI18n:i18n, curTab:() => tab, setInterval:() => 1, clearInterval(){}, setMsg(){}, invoke:async () => {} });
+  const ctx = vm.createContext({ $, VeqSqlI18n:i18n, curTab:() => tab, setInterval:() => 1, clearInterval(){}, setMsg(){}, invoke:async () => {} });
   vm.runInContext(source.slice(start, end), ctx);
   ctx.setRunPhase(tab, 'SQL実行・結果待ち', 'run-1');
   assert.match($('#runProgress').textContent, /Executing or waiting/);

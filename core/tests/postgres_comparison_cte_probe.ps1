@@ -17,7 +17,7 @@ try {
     }
     if (-not $ready) { throw 'Dedicated PostgreSQL did not become ready' }
     $env:SAFESQL_TEST_PG_URL = "postgres://safesql_test:${secret}@127.0.0.1:15432/safesql_test"
-    cargo test -p safesql-core --all-features --locked --offline --test postgres comparison_with_select_preserves_transaction_and_refuses_write_cte -- --ignored --test-threads=1
+    cargo test -p veqsql-core --all-features --locked --offline --test postgres comparison_with_select_preserves_transaction_and_refuses_write_cte -- --ignored --test-threads=1
     if ($LASTEXITCODE -ne 0) { throw 'Dedicated PostgreSQL comparison test failed' }
 } finally {
     Remove-Item Env:POSTGRES_PASSWORD,Env:SAFESQL_TEST_PG_URL -ErrorAction SilentlyContinue

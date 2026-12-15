@@ -13,7 +13,7 @@ fi
 
 check_db() {
     VEQSQL_SMOKE_ENGINE="$1" cargo test --manifest-path "$root/Cargo.toml" --locked \
-        -p safesql-core --features mysql,postgres,mssql --test desktop_db_smoke \
+        -p veqsql-core --features mysql,postgres,mssql --test desktop_db_smoke \
         -- --ignored --nocapture
 }
 

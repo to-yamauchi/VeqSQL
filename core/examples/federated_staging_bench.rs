@@ -1,5 +1,5 @@
 //! 専用メモリ上で取込の時間と行数・合計値を測る。業務DBを使わない。
-use safesql_core::federated::{StagedValue, Staging};
+use veqsql_core::federated::{StagedValue, Staging};
 use std::time::Instant;
 
 #[tokio::main(flavor = "current_thread")]

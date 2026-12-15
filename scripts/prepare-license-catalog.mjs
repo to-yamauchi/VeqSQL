@@ -69,7 +69,7 @@ for (const triple of targets) {
     }
   }
   for (const pkg of packages) {
-    if (seen.has(pkg.id) && !["safesql-app", "safesql-core"].includes(pkg.name)) rust.set(pkg.id, pkg);
+    if (seen.has(pkg.id) && !["veqsql-app", "veqsql-core"].includes(pkg.name)) rust.set(pkg.id, pkg);
   }
 }
 for (const pkg of [...rust.values()].sort((a,b) => a.name.localeCompare(b.name) || a.version.localeCompare(b.version))) {

@@ -2,7 +2,7 @@
 //! MySQL/MariaDBの実DBテスト。専用のテストDBを指定して手動実行する。
 
 use percent_encoding::percent_decode_str;
-use safesql_core::{drivers, BindValue, ConnConfig, DbKind, Value};
+use veqsql_core::{drivers, BindValue, ConnConfig, DbKind, Value};
 use url::Url;
 
 #[path = "common/format_cases.rs"]
@@ -11,7 +11,7 @@ mod format_cases;
 #[tokio::test]
 #[ignore = "専用のMySQL/MariaDBテストDBが必要"]
 async fn formatted_queries_preserve_results() {
-    let mut session = safesql_core::Session::open(config(false)).await.unwrap();
+    let mut session = veqsql_core::Session::open(config(false)).await.unwrap();
     format_cases::verify(&mut session).await;
 }
 
@@ -40,7 +40,7 @@ fn config(read_only: bool) -> ConnConfig {
 async fn comparison_with_select_preserves_transaction_and_refuses_updates() {
     use calamine::{Data, Reader, Xlsx};
     use std::io::Cursor;
-    let mut session = safesql_core::Session::open(config(false)).await.unwrap();
+    let mut session = veqsql_core::Session::open(config(false)).await.unwrap();
     for result in session.run_script("CREATE TEMPORARY TABLE safesql_cte (id integer PRIMARY KEY, n integer); INSERT INTO safesql_cte VALUES(1,10)", &[]).await { result.unwrap(); }
     let select = "WITH chosen AS (SELECT id,n FROM safesql_cte) SELECT id,n FROM chosen";
     session.begin().await.unwrap();
@@ -55,19 +55,19 @@ async fn comparison_with_select_preserves_transaction_and_refuses_updates() {
     assert_eq!(before.rows[0][1], Value::Int(10));
     assert_eq!(after.rows[0][1], Value::Int(11));
     assert_eq!(
-        safesql_core::comparison::compare(&before, &after, &[0])
+        veqsql_core::comparison::compare(&before, &after, &[0])
             .unwrap()
             .before[0]
             .changed,
         [false, true]
     );
-    let pair = safesql_core::excel::EvidencePair {
+    let pair = veqsql_core::excel::EvidencePair {
         title: "cte".into(),
         before,
         after,
         keys: vec![0],
     };
-    let bytes = safesql_core::excel::evidence_to_xlsx_bytes(&[pair], true).unwrap();
+    let bytes = veqsql_core::excel::evidence_to_xlsx_bytes(&[pair], true).unwrap();
     let mut book: Xlsx<_> = Xlsx::new(Cursor::new(bytes)).unwrap();
     let sheet = book.worksheet_range("cte").unwrap();
     assert_eq!(sheet.get_value((2, 2)), Some(&Data::Float(10.0)));
@@ -108,7 +108,7 @@ async fn comparison_with_select_preserves_transaction_and_refuses_updates() {
 #[tokio::test]
 #[ignore = "専用MySQL/MariaDBテストDBが必要"]
 async fn explain_select_returns_plan_and_rejects_unsafe_input() {
-    let mut session = safesql_core::Session::open(config(false)).await.unwrap();
+    let mut session = veqsql_core::Session::open(config(false)).await.unwrap();
     let plan = session
         .explain_statement("-- 計画\nSELECT 1 AS value")
         .unwrap();
@@ -205,7 +205,7 @@ async fn generated_ddl_quotes_special_column_and_primary_key() {
 #[tokio::test]
 #[ignore = "専用のMySQL/MariaDBテストDBが必要"]
 async fn selected_query_with_hash_comment_does_not_run_update() {
-    let mut session = safesql_core::Session::open(config(false)).await.unwrap();
+    let mut session = veqsql_core::Session::open(config(false)).await.unwrap();
     session.run_script("CREATE TEMPORARY TABLE safesql_selected (n INT); INSERT INTO safesql_selected VALUES (42)", &[]).await.into_iter().for_each(|result| { result.unwrap(); });
     let result = session
         .run_script(
@@ -226,7 +226,7 @@ async fn selected_query_with_hash_comment_does_not_run_update() {
 #[tokio::test]
 #[ignore = "専用のMySQL/MariaDBテストDBが必要"]
 async fn no_backslash_mode_does_not_execute_hidden_later_update() {
-    let mut session = safesql_core::Session::open(config(false)).await.unwrap();
+    let mut session = veqsql_core::Session::open(config(false)).await.unwrap();
     for item in session.run_script("CREATE TEMPORARY TABLE safesql_mode_probe (n INT, note VARCHAR(20)); INSERT INTO safesql_mode_probe VALUES (0, '')", &[]).await { item.unwrap(); }
     for mode in ["", "NO_BACKSLASH_ESCAPES"] {
         session
@@ -268,7 +268,7 @@ async fn no_backslash_mode_does_not_execute_hidden_later_update() {
 #[tokio::test]
 #[ignore = "専用のMySQL/MariaDBテストDBが必要"]
 async fn executable_comment_does_not_run_hidden_later_update() {
-    let mut session = safesql_core::Session::open(config(false)).await.unwrap();
+    let mut session = veqsql_core::Session::open(config(false)).await.unwrap();
     for item in session.run_script("CREATE TEMPORARY TABLE safesql_exec_comment (n INT); INSERT INTO safesql_exec_comment VALUES (0)", &[]).await { item.unwrap(); }
     for sql in [
         "UPDATE safesql_exec_comment SET n=1 /*!; UPDATE safesql_exec_comment SET n=2 */;",
@@ -300,14 +300,14 @@ async fn read_only_rejects_executable_comment_outfile() {
     let control = directory.path().join("control.txt");
     let forbidden = directory.path().join("forbidden.txt");
     let path = |p: &std::path::Path| p.to_string_lossy().replace('\\', "/").replace('\'', "''");
-    let mut writer = safesql_core::Session::open(config(false)).await.unwrap();
+    let mut writer = veqsql_core::Session::open(config(false)).await.unwrap();
     writer
         .run_script(&format!("SELECT 42 INTO OUTFILE '{}'", path(&control)), &[])
         .await
         .remove(0)
         .expect("対照のファイル出力が可能であること");
     assert!(control.exists());
-    let mut readonly = safesql_core::Session::open(config(true)).await.unwrap();
+    let mut readonly = veqsql_core::Session::open(config(true)).await.unwrap();
     let result = readonly
         .run_script(
             &format!("SELECT 42 /*! INTO OUTFILE '{}' */", path(&forbidden)),
@@ -344,8 +344,8 @@ async fn read_only_rejects_executable_comment_outfile() {
 #[tokio::test]
 #[ignore = "専用のMySQL/MariaDBテストDBとテーブル作成権限が必要"]
 async fn deadlock_rollback_updates_transaction_state() {
-    let mut first = safesql_core::Session::open(config(false)).await.unwrap();
-    let mut second = safesql_core::Session::open(config(false)).await.unwrap();
+    let mut first = veqsql_core::Session::open(config(false)).await.unwrap();
+    let mut second = veqsql_core::Session::open(config(false)).await.unwrap();
     let table = format!("safesql_deadlock_{}", std::process::id());
     first.run_script(&format!("CREATE TABLE `{table}` (id INT PRIMARY KEY, value INT) ENGINE=InnoDB; INSERT INTO `{table}` VALUES (1,0),(2,0)"), &[]).await.into_iter().for_each(|result| { result.unwrap(); });
     first
@@ -390,7 +390,7 @@ async fn deadlock_rollback_updates_transaction_state() {
     let second_active = second.in_transaction();
     drop(first);
     drop(second);
-    let mut cleanup = safesql_core::Session::open(config(false)).await.unwrap();
+    let mut cleanup = veqsql_core::Session::open(config(false)).await.unwrap();
     cleanup
         .run_script(&format!("DROP TABLE `{table}`"), &[])
         .await
@@ -413,7 +413,7 @@ async fn deadlock_rollback_updates_transaction_state() {
 #[tokio::test]
 #[ignore = "専用のMySQL/MariaDBテストDBとテーブル作成権限が必要"]
 async fn manual_transaction_state_tracks_server_and_implicit_commit() {
-    let mut session = safesql_core::Session::open(config(false)).await.unwrap();
+    let mut session = veqsql_core::Session::open(config(false)).await.unwrap();
     let table = format!("safesql_state_{}", std::process::id());
     session
         .run_script(
@@ -498,7 +498,7 @@ async fn manual_transaction_state_tracks_server_and_implicit_commit() {
 #[tokio::test]
 #[ignore = "専用のMariaDBテストDBが必要"]
 async fn mariadb_manual_transactions_and_implicit_commit_are_synchronized() {
-    let mut session = safesql_core::Session::open(config(false)).await.unwrap();
+    let mut session = veqsql_core::Session::open(config(false)).await.unwrap();
     let version = session
         .run_script("SELECT VERSION()", &[])
         .await
@@ -664,7 +664,7 @@ async fn row_limit_keeps_connection_usable() {
 #[tokio::test]
 #[ignore = "専用MySQL/MariaDBテストDBと大量結果のメモリが必要"]
 async fn large_result_limit_preserves_warning_and_recovers_after_rollback() {
-    use safesql_core::{Param, ParamType, Session};
+    use veqsql_core::{Param, ParamType, Session};
     let mut session = Session::open(config(false)).await.unwrap();
     let sql = "WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n<512) SELECT REPEAT('x',90000) FROM seq";
     let bound_sql = "WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n<512) SELECT REPEAT(:text,90000) FROM seq";
@@ -860,7 +860,7 @@ async fn tree_reports_comments_and_views() {
         .any(|(table, columns)| table == &view && columns.iter().any(|column| column == "名称")));
 }
 
-async fn verify_isolated_review_server(session: &mut safesql_core::Session, port: u16) {
+async fn verify_isolated_review_server(session: &mut veqsql_core::Session, port: u16) {
     let expected = match port {
         25494 => "c:/veqsql-safety-mysql-20261130/data",
         25495 => "c:/veqsql-safety-mariadb-20261130/data",
@@ -884,7 +884,7 @@ async fn verify_isolated_review_server(session: &mut safesql_core::Session, port
 
 // The partial-revoke integration tests change a server-wide setting. Serialize
 // them across test processes and restore the value observed under the lock.
-async fn enable_partial_revoke_fixture(session: &mut safesql_core::Session) -> bool {
+async fn enable_partial_revoke_fixture(session: &mut veqsql_core::Session) -> bool {
     let lock = session.run_script("SELECT GET_LOCK('veqsql_partial_revoke_tests', 30)", &[]).await;
     assert!(matches!(lock[0].as_ref().unwrap().rows[0][0], Value::Int(1)), "could not acquire isolated fixture lock");
     let state = session.run_script("SELECT CAST(@@GLOBAL.partial_revokes AS CHAR)", &[]).await;
@@ -897,7 +897,7 @@ async fn enable_partial_revoke_fixture(session: &mut safesql_core::Session) -> b
     previous
 }
 
-async fn restore_partial_revoke_fixture(session: &mut safesql_core::Session, previous: bool) {
+async fn restore_partial_revoke_fixture(session: &mut veqsql_core::Session, previous: bool) {
     let sql = if previous { "SET GLOBAL partial_revokes = ON" } else { "SET GLOBAL partial_revokes = OFF" };
     assert!(session.run_script(sql, &[]).await[0].is_ok(), "could not restore isolated server setting");
     let unlock = session.run_script("SELECT RELEASE_LOCK('veqsql_partial_revoke_tests')", &[]).await;
@@ -907,7 +907,7 @@ async fn restore_partial_revoke_fixture(session: &mut safesql_core::Session, pre
 #[tokio::test]
 #[ignore = "isolated local MySQL cluster required"]
 async fn isolated_duplicate_insert_requires_approval_and_rolls_back() {
-    use safesql_core::{Error, Session, write_review::Preview};
+    use veqsql_core::{Error, Session, write_review::Preview};
     use std::{future::Future, pin::Pin};
     let cfg = config(false);
     assert_eq!(cfg.host, "127.0.0.1");
@@ -950,7 +950,7 @@ async fn isolated_duplicate_insert_requires_approval_and_rolls_back() {
 #[tokio::test]
 #[ignore = "isolated local MySQL cluster required"]
 async fn isolated_nontransactional_conflict_update_is_rejected() {
-    use safesql_core::{Session, write_review::Preview};
+    use veqsql_core::{Session, write_review::Preview};
     use std::{future::Future, pin::Pin};
     let cfg = config(false);
     assert_eq!((&*cfg.host, &*cfg.database), ("127.0.0.1", "veqsql_safety_test"));
@@ -977,7 +977,7 @@ async fn isolated_nontransactional_conflict_update_is_rejected() {
 #[tokio::test]
 #[ignore = "isolated local MySQL cluster required"]
 async fn isolated_unverified_insert_holds_metadata_lock_until_rollback() {
-    use safesql_core::{Session, write_review::Preview};
+    use veqsql_core::{Session, write_review::Preview};
     use std::{future::Future, pin::Pin};
     let cfg = config(false);
     assert_eq!((&*cfg.host, &*cfg.database), ("127.0.0.1", "veqsql_safety_test"));
@@ -1002,7 +1002,7 @@ async fn isolated_unverified_insert_holds_metadata_lock_until_rollback() {
 #[tokio::test]
 #[ignore = "isolated local MySQL cluster required"]
 async fn isolated_reviewed_update_must_not_leave_nontransactional_trigger_effect() {
-    use safesql_core::{Session, write_review::Preview};
+    use veqsql_core::{Session, write_review::Preview};
     use std::{future::Future, pin::Pin};
     let cfg = config(false);
     assert_eq!((&*cfg.host, &*cfg.database), ("127.0.0.1", "veqsql_safety_test"));
@@ -1029,7 +1029,7 @@ async fn isolated_reviewed_update_must_not_leave_nontransactional_trigger_effect
 #[tokio::test]
 #[ignore = "isolated local MySQL cluster required"]
 async fn isolated_review_refuses_update_without_trigger_visibility() {
-    use safesql_core::{Session, write_review::Preview};
+    use veqsql_core::{Session, write_review::Preview};
     use std::{future::Future, pin::Pin};
     let cfg = config(false);
     assert_eq!((&*cfg.host, &*cfg.database), ("127.0.0.1", "veqsql_safety_test"));
@@ -1057,7 +1057,7 @@ async fn isolated_review_refuses_update_without_trigger_visibility() {
 #[tokio::test]
 #[ignore = "isolated local MySQL cluster required"]
 async fn isolated_partial_revoke_of_global_trigger_prevents_hidden_trigger_effect() {
-    use safesql_core::{Session, write_review::Preview};
+    use veqsql_core::{Session, write_review::Preview};
     use std::{future::Future, pin::Pin};
     let cfg = config(false);
     assert_eq!((&*cfg.host, &*cfg.database), ("127.0.0.1", "veqsql_safety_test"));
@@ -1087,7 +1087,7 @@ async fn isolated_partial_revoke_of_global_trigger_prevents_hidden_trigger_effec
 #[tokio::test]
 #[ignore = "isolated local MySQL cluster required"]
 async fn isolated_partial_revoke_rejection_preserves_prior_transaction() {
-    use safesql_core::{write_review::Preview, Session};
+    use veqsql_core::{write_review::Preview, Session};
     use std::{future::Future, pin::Pin};
     let cfg = config(false);
     assert_eq!((&*cfg.host, cfg.port, &*cfg.database), ("127.0.0.1", Some(25494), "veqsql_safety_test"));
@@ -1132,7 +1132,7 @@ async fn isolated_partial_revoke_rejection_preserves_prior_transaction() {
 #[tokio::test]
 #[ignore = "isolated local MySQL cluster required"]
 async fn isolated_partial_revoke_prevents_hidden_insert_trigger_effect() {
-    use safesql_core::{Session, write_review::Preview};
+    use veqsql_core::{Session, write_review::Preview};
     use std::{future::Future, pin::Pin};
     let cfg = config(false);
     assert_eq!((&*cfg.host, &*cfg.database), ("127.0.0.1", "veqsql_safety_test"));
@@ -1173,7 +1173,7 @@ async fn isolated_partial_revoke_prevents_hidden_insert_trigger_effect() {
 #[tokio::test]
 #[ignore = "isolated local MySQL cluster required"]
 async fn isolated_partial_revoke_prevents_hidden_upsert_trigger_effect() {
-    use safesql_core::{Session, write_review::Preview};
+    use veqsql_core::{Session, write_review::Preview};
     use std::{future::Future, pin::Pin};
     let cfg = config(false);
     assert_eq!((&*cfg.host, &*cfg.database), ("127.0.0.1", "veqsql_safety_test"));
@@ -1215,7 +1215,7 @@ async fn isolated_partial_revoke_prevents_hidden_upsert_trigger_effect() {
 #[tokio::test]
 #[ignore = "isolated local MySQL cluster required"]
 async fn isolated_partial_revoke_prevents_hidden_delete_trigger_effect() {
-    use safesql_core::{Session, write_review::Preview};
+    use veqsql_core::{Session, write_review::Preview};
     use std::{future::Future, pin::Pin};
     let cfg = config(false);
     assert_eq!((&*cfg.host, &*cfg.database), ("127.0.0.1", "veqsql_safety_test"));
@@ -1257,7 +1257,7 @@ async fn isolated_partial_revoke_prevents_hidden_delete_trigger_effect() {
 #[tokio::test]
 #[ignore = "isolated local MySQL cluster required"]
 async fn isolated_trigger_privilege_allows_review_of_trigger_free_table() {
-    use safesql_core::{Session, write_review::Preview};
+    use veqsql_core::{Session, write_review::Preview};
     use std::{future::Future, pin::Pin};
     let cfg = config(false);
     assert_eq!((&*cfg.host, &*cfg.database), ("127.0.0.1", "veqsql_safety_test"));
@@ -1281,7 +1281,7 @@ async fn isolated_trigger_privilege_allows_review_of_trigger_free_table() {
 #[tokio::test]
 #[ignore = "isolated local MySQL cluster required"]
 async fn isolated_direct_global_trigger_privilege_allows_safe_review() {
-    use safesql_core::{write_review::Preview, Session};
+    use veqsql_core::{write_review::Preview, Session};
     use std::{future::Future, pin::Pin};
     let cfg = config(false);
     assert_eq!((&*cfg.host, &*cfg.database), ("127.0.0.1", "veqsql_safety_test"));
@@ -1314,7 +1314,7 @@ async fn isolated_direct_global_trigger_privilege_allows_safe_review() {
 #[tokio::test]
 #[ignore = "isolated local MySQL cluster required"]
 async fn isolated_plain_insert_must_not_leave_nontransactional_trigger_effect() {
-    use safesql_core::{Session, write_review::Preview};
+    use veqsql_core::{Session, write_review::Preview};
     use std::{future::Future, pin::Pin};
     let cfg = config(false);
     assert_eq!((&*cfg.host, &*cfg.database), ("127.0.0.1", "veqsql_safety_test"));
@@ -1341,7 +1341,7 @@ async fn isolated_plain_insert_must_not_leave_nontransactional_trigger_effect() 
 #[tokio::test]
 #[ignore = "isolated local MySQL cluster required"]
 async fn isolated_rejected_plain_insert_preserves_prior_transaction() {
-    use safesql_core::{Session, write_review::Preview};
+    use veqsql_core::{Session, write_review::Preview};
     use std::{future::Future, pin::Pin};
     let cfg=config(false);
     assert_eq!((&*cfg.host,&*cfg.database), ("127.0.0.1","veqsql_safety_test"));
@@ -1368,7 +1368,7 @@ async fn isolated_rejected_plain_insert_preserves_prior_transaction() {
 #[tokio::test]
 #[ignore = "isolated local MySQL 8 cluster required"]
 async fn isolated_active_role_trigger_privilege_allows_safe_review() {
-    use safesql_core::{Session, write_review::Preview};
+    use veqsql_core::{Session, write_review::Preview};
     use std::{future::Future, pin::Pin};
     let cfg=config(false);
     assert_eq!((&*cfg.host,cfg.port,&*cfg.database),("127.0.0.1",Some(25494),"veqsql_safety_test"));
@@ -1400,7 +1400,7 @@ async fn isolated_active_role_trigger_privilege_allows_safe_review() {
 #[tokio::test]
 #[ignore = "isolated local MySQL 8 cluster required"]
 async fn isolated_role_privilege_on_other_table_cannot_authorize_hidden_trigger() {
-    use safesql_core::{Session, write_review::Preview};
+    use veqsql_core::{Session, write_review::Preview};
     use std::{future::Future, pin::Pin};
     let cfg=config(false);
     assert_eq!((&*cfg.host,cfg.port,&*cfg.database),("127.0.0.1",Some(25494),"veqsql_safety_test"));
@@ -1426,7 +1426,7 @@ async fn isolated_role_privilege_on_other_table_cannot_authorize_hidden_trigger(
 #[tokio::test]
 #[ignore = "isolated local MySQL 8 cluster required"]
 async fn isolated_schema_role_trigger_privilege_allows_safe_review() {
-    use safesql_core::{Session, write_review::Preview};
+    use veqsql_core::{Session, write_review::Preview};
     use std::{future::Future, pin::Pin};
     let cfg=config(false);
     assert_eq!((&*cfg.host,cfg.port,&*cfg.database),("127.0.0.1",Some(25494),"veqsql_safety_test"));
@@ -1458,7 +1458,7 @@ async fn isolated_schema_role_trigger_privilege_allows_safe_review() {
 #[tokio::test]
 #[ignore = "isolated local MySQL 8 cluster required"]
 async fn isolated_global_role_trigger_privilege_fails_closed() {
-    use safesql_core::{Session, write_review::Preview};
+    use veqsql_core::{Session, write_review::Preview};
     use std::{future::Future, pin::Pin};
     let cfg=config(false);
     assert_eq!((&*cfg.host,cfg.port,&*cfg.database),("127.0.0.1",Some(25494),"veqsql_safety_test"));
@@ -1491,7 +1491,7 @@ async fn isolated_global_role_trigger_privilege_fails_closed() {
 #[tokio::test]
 #[ignore = "isolated local MySQL 8 cluster required"]
 async fn isolated_role_privilege_on_other_schema_cannot_authorize_hidden_trigger() {
-    use safesql_core::{Session, write_review::Preview};
+    use veqsql_core::{Session, write_review::Preview};
     use std::{future::Future, pin::Pin};
     let cfg=config(false);
     assert_eq!((&*cfg.host,cfg.port,&*cfg.database),("127.0.0.1",Some(25494),"veqsql_safety_test"));
@@ -1518,7 +1518,7 @@ async fn isolated_role_privilege_on_other_schema_cannot_authorize_hidden_trigger
 #[tokio::test]
 #[ignore = "isolated local MySQL 8 cluster required"]
 async fn isolated_nested_schema_role_trigger_privilege_allows_safe_review() {
-    use safesql_core::{Session, write_review::Preview};
+    use veqsql_core::{Session, write_review::Preview};
     use std::{future::Future, pin::Pin};
     let cfg=config(false);
     assert_eq!((&*cfg.host,cfg.port,&*cfg.database),("127.0.0.1",Some(25494),"veqsql_safety_test"));
@@ -1551,7 +1551,7 @@ async fn isolated_nested_schema_role_trigger_privilege_allows_safe_review() {
 #[tokio::test]
 #[ignore = "isolated local MariaDB cluster required"]
 async fn isolated_mariadb_schema_role_trigger_privilege_allows_safe_review() {
-    use safesql_core::{Session, write_review::Preview};
+    use veqsql_core::{Session, write_review::Preview};
     use std::{future::Future, pin::Pin};
     let cfg=config(false);
     assert_eq!((&*cfg.host,cfg.port,&*cfg.database),("127.0.0.1",Some(25495),"veqsql_safety_test"));
@@ -1583,7 +1583,7 @@ async fn isolated_mariadb_schema_role_trigger_privilege_allows_safe_review() {
 #[tokio::test]
 #[ignore = "isolated local MariaDB cluster required"]
 async fn isolated_mariadb_role_on_other_schema_cannot_authorize_hidden_trigger() {
-    use safesql_core::{Session, write_review::Preview};
+    use veqsql_core::{Session, write_review::Preview};
     use std::{future::Future, pin::Pin};
     let cfg=config(false);
     assert_eq!((&*cfg.host,cfg.port,&*cfg.database),("127.0.0.1",Some(25495),"veqsql_safety_test"));
@@ -1610,7 +1610,7 @@ async fn isolated_mariadb_role_on_other_schema_cannot_authorize_hidden_trigger()
 #[tokio::test]
 #[ignore = "isolated local MariaDB cluster required"]
 async fn isolated_mariadb_table_role_trigger_privilege_allows_safe_review() {
-    use safesql_core::{Session, write_review::Preview};
+    use veqsql_core::{Session, write_review::Preview};
     use std::{future::Future, pin::Pin};
     let cfg=config(false);
     assert_eq!((&*cfg.host,cfg.port,&*cfg.database),("127.0.0.1",Some(25495),"veqsql_safety_test"));
@@ -1643,7 +1643,7 @@ async fn isolated_mariadb_table_role_trigger_privilege_allows_safe_review() {
 #[tokio::test]
 #[ignore = "isolated local MariaDB cluster required"]
 async fn isolated_mariadb_role_on_other_table_cannot_authorize_hidden_trigger() {
-    use safesql_core::{Session, write_review::Preview};
+    use veqsql_core::{Session, write_review::Preview};
     use std::{future::Future, pin::Pin};
     let cfg=config(false);
     assert_eq!((&*cfg.host,cfg.port,&*cfg.database),("127.0.0.1",Some(25495),"veqsql_safety_test"));
@@ -1671,7 +1671,7 @@ async fn isolated_mariadb_role_on_other_table_cannot_authorize_hidden_trigger() 
 #[tokio::test]
 #[ignore = "isolated local MariaDB cluster required"]
 async fn isolated_mariadb_nested_schema_role_trigger_privilege_allows_safe_review() {
-    use safesql_core::{Session, write_review::Preview};
+    use veqsql_core::{Session, write_review::Preview};
     use std::{future::Future, pin::Pin};
     let cfg=config(false);
     assert_eq!((&*cfg.host,cfg.port,&*cfg.database),("127.0.0.1",Some(25495),"veqsql_safety_test"));
@@ -1705,7 +1705,7 @@ async fn isolated_mariadb_nested_schema_role_trigger_privilege_allows_safe_revie
 #[tokio::test]
 #[ignore = "isolated local MariaDB cluster required"]
 async fn isolated_mariadb_nested_role_on_other_schema_cannot_authorize_hidden_trigger() {
-    use safesql_core::{Session, write_review::Preview};
+    use veqsql_core::{Session, write_review::Preview};
     use std::{future::Future, pin::Pin};
     let cfg=config(false);
     assert_eq!((&*cfg.host,cfg.port,&*cfg.database),("127.0.0.1",Some(25495),"veqsql_safety_test"));
@@ -1734,7 +1734,7 @@ async fn isolated_mariadb_nested_role_on_other_schema_cannot_authorize_hidden_tr
 #[tokio::test]
 #[ignore = "isolated local MySQL or MariaDB cluster required"]
 async fn isolated_review_rejects_changed_or_new_rows_before_approval_mysql() {
-    use safesql_core::{write_review::Preview, Session};
+    use veqsql_core::{write_review::Preview, Session};
     use std::{future::Future, pin::Pin, sync::Arc};
     let cfg = config(false);
     assert_eq!((&*cfg.host, &*cfg.user, &*cfg.database), ("127.0.0.1", "root", "veqsql_safety_test"));

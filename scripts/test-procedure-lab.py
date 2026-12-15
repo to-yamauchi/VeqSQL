@@ -35,7 +35,7 @@ for engine in ('postgres','mysql','mariadb','sqlserver','oracle','oracle_odbc'):
     if os.environ.get('VEQSQL_PROC_TAURI') == '1':
         command=['cargo','test','--locked','--offline','--manifest-path','src-tauri/Cargo.toml']
     else:
-        command=['cargo','test','-p','safesql-core','--features','sqlite,postgres,mysql,mssql,direct-worker,odbc',
+        command=['cargo','test','-p','veqsql-core','--features','sqlite,postgres,mysql,mssql,direct-worker,odbc',
                  '--test','procedure_lab']
     if os.environ.get('VEQSQL_PROC_TEST_FILTER'):
         command.append(os.environ['VEQSQL_PROC_TEST_FILTER'])

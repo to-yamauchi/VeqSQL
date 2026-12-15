@@ -1,7 +1,7 @@
 #![cfg(feature = "mssql")]
 //! 専用SQL ServerテストDBで手動実行する結合テスト。
 use connection_string::AdoNetString;
-use safesql_core::{
+use veqsql_core::{
     drivers, BindValue, ConnConfig, DbKind, Error, Param, ParamType, Session, Value,
 };
 
@@ -91,19 +91,19 @@ async fn comparison_with_select_preserves_transaction_and_refuses_updates() {
     assert_eq!(before.rows[0][1], Value::Int(10));
     assert_eq!(after.rows[0][1], Value::Int(11));
     assert_eq!(
-        safesql_core::comparison::compare(&before, &after, &[0])
+        veqsql_core::comparison::compare(&before, &after, &[0])
             .unwrap()
             .before[0]
             .changed,
         [false, true]
     );
-    let pair = safesql_core::excel::EvidencePair {
+    let pair = veqsql_core::excel::EvidencePair {
         title: "cte".into(),
         before,
         after,
         keys: vec![0],
     };
-    let bytes = safesql_core::excel::evidence_to_xlsx_bytes(&[pair], true).unwrap();
+    let bytes = veqsql_core::excel::evidence_to_xlsx_bytes(&[pair], true).unwrap();
     let mut book: Xlsx<_> = Xlsx::new(Cursor::new(bytes)).unwrap();
     let sheet = book.worksheet_range("cte").unwrap();
     assert_eq!(sheet.get_value((2, 2)), Some(&Data::Float(10.0)));
@@ -265,12 +265,12 @@ async fn formatted_queries_preserve_sql_server_results() {
         "select (select max(id) from (select 1 as id union all select 2 as id) s) as max_id, 'name' as name",
         "select 1 as id -- comment\nwhere :minimum=1",
     ] {
-        let formatted = safesql_core::format::format_sql(sql);
+        let formatted = veqsql_core::format::format_sql(sql);
         let original = session.run_script(sql, std::slice::from_ref(&parameter)).await.remove(0).unwrap();
         let actual = session.run_script(&formatted, std::slice::from_ref(&parameter)).await.remove(0).unwrap();
         assert_eq!(actual.columns, original.columns, "{sql} -> {formatted}");
         assert_eq!(actual.rows, original.rows, "{sql} -> {formatted}");
-        assert_eq!(safesql_core::format::format_sql(&formatted), formatted);
+        assert_eq!(veqsql_core::format::format_sql(&formatted), formatted);
     }
 }
 
@@ -580,7 +580,7 @@ async fn money_preserves_precision() {
     let output = js.wait_with_output().unwrap();
     assert!(output.status.success());
     let restored = serde_json::from_slice(&output.stdout).unwrap();
-    let bytes = safesql_core::excel::to_xlsx_bytes(&[("money".into(), restored)]).unwrap();
+    let bytes = veqsql_core::excel::to_xlsx_bytes(&[("money".into(), restored)]).unwrap();
     let mut book: Xlsx<_> = Xlsx::new(Cursor::new(bytes)).unwrap();
     let sheet = book.worksheet_range("money").unwrap();
     for (column, expected) in [

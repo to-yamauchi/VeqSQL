@@ -1,4 +1,4 @@
-use safesql_core::fileio::{write_text_file, LineEnding, TextEncoding};
+use veqsql_core::fileio::{write_text_file, LineEnding, TextEncoding};
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{File, OpenOptions},

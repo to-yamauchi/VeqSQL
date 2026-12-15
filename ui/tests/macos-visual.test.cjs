@@ -23,7 +23,7 @@ async function runVisualCheck({damageSql=false,brokenRtl=false,damageDiagnostic=
       throw new Error('Unexpected command: '+command);
     }}}},
     document:{documentElement:root,body:{},querySelector:selector=>elements[selector]},
-    SafeSqlI18n:i18n,getComputedStyle:(element,pseudo)=>({direction:'ltr',fontFamily:pseudo && brokenPlaceholderFont?'wrong-font':'ui-font',textAlign:pseudo && select.value==='ar' && !brokenPlaceholderAlign?'right':'left'}),
+    VeqSqlI18n:i18n,getComputedStyle:(element,pseudo)=>({direction:'ltr',fontFamily:pseudo && brokenPlaceholderFont?'wrong-font':'ui-font',textAlign:pseudo && select.value==='ar' && !brokenPlaceholderAlign?'right':'left'}),
     Event:class {constructor(type){this.type=type;}},setTimeout:callback=>callback(),
   };
   await vm.runInNewContext(source,ctx);
@@ -104,7 +104,7 @@ test('Mac binary check covers ten languages and detects incorrect labels',async(
     const table={innerHTML:'',querySelector:()=>item,querySelectorAll:()=>[],remove(){this.removed=true;}};
     const ctx={window:{__TAURI__:{core:{invoke:async (command,args)=>command==='visual_test_config'?{numbers:[8],delay:0}:events.push(args.message)}}},
       document:{querySelector:()=>select,createElement:()=>table,body:{append(){}}},cell:()=>'',
-      SafeSqlI18n:{translate:()=> 'binary:'+select.value},Event:class{},setTimeout:f=>f()};
+      VeqSqlI18n:{translate:()=> 'binary:'+select.value},Event:class{},setTimeout:f=>f()};
     await vm.runInNewContext(source,ctx);
     assert.equal(events.includes('VEQSQL_VISUAL_PASS'),!broken);
     assert.equal(events.some(e=>e.startsWith('VEQSQL_VISUAL_FAIL')),broken);

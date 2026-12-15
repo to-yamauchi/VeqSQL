@@ -1,5 +1,5 @@
 #![cfg(feature = "sqlite")]
-use safesql_core::{
+use veqsql_core::{
     federated_dml,
     write_review::{Preview, ReviewLimit},
     ConnConfig, DbKind, QueryResult, Session, Value,
@@ -35,7 +35,7 @@ async fn federated(
     a: &mut Session,
     b: &mut Session,
     text: &str,
-) -> safesql_core::Result<QueryResult> {
+) -> veqsql_core::Result<QueryResult> {
     federated_dml::execute(
         text,
         &[],
@@ -133,7 +133,7 @@ async fn repeated_queries_joins_updates_cancellation_and_reconnects() {
             max_cancel_ms = max_cancel_ms.max(elapsed);
             assert!(matches!(
                 result.as_slice(),
-                [Err(safesql_core::error::Error::Cancelled)]
+                [Err(veqsql_core::error::Error::Cancelled)]
             ));
             assert!(
                 elapsed < 5000,

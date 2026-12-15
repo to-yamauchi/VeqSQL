@@ -1,6 +1,6 @@
 #![cfg(all(feature = "odbc", windows))]
 //! 専用のAccessテストファイルで手動実行する結合テスト。
-use safesql_core::{drivers, BindValue, ConnConfig, DbKind, Error, Session, Value};
+use veqsql_core::{drivers, BindValue, ConnConfig, DbKind, Error, Session, Value};
 
 fn config() -> ConnConfig {
     let path = std::env::var("SAFESQL_TEST_ACCESS_PATH")
@@ -24,7 +24,7 @@ fn config() -> ConnConfig {
 #[tokio::test]
 #[ignore = "専用Accessテストファイルが必要"]
 async fn access_formatting_preserves_query_results() {
-    use safesql_core::{format::format_sql, Param, ParamType};
+    use veqsql_core::{format::format_sql, Param, ParamType};
     let mut session = Session::open(config()).await.unwrap();
     for result in session.run_script("CREATE TABLE safesql_format_test (id LONG, [名前] TEXT(40), d DATETIME); INSERT INTO safesql_format_test VALUES (1, '日本語', #2026-11-20#); INSERT INTO safesql_format_test VALUES (2, 'two', #2026-11-21#)", &[]).await { result.unwrap(); }
     let parameter = Param {
@@ -59,7 +59,7 @@ async fn access_formatting_preserves_query_results() {
 #[tokio::test]
 #[ignore = "専用Accessテストファイルが必要"]
 async fn access_federated_payload_long_text_and_overflow() {
-    use safesql_core::federated::Staging;
+    use veqsql_core::federated::Staging;
     use sqlx::Row;
     let cfg = config();
     let mut driver = drivers::connect(&cfg).await.unwrap();
@@ -113,7 +113,7 @@ async fn access_federated_payload_long_text_and_overflow() {
 #[ignore = "専用Accessテストファイルが必要"]
 async fn access_federated_payload_binary_and_null() {
     use odbc_api::IntoParameter;
-    use safesql_core::federated::Staging;
+    use veqsql_core::federated::Staging;
     use sqlx::Row;
     let cfg = config();
     let expected = (0..12_345).map(|n| (n % 256) as u8).collect::<Vec<_>>();
@@ -203,7 +203,7 @@ async fn access_federated_rejects_fractional_seconds_instead_of_truncating() {
     ] {
         access.run_script(sql, &[]).await.remove(0).unwrap();
     }
-    let result = safesql_core::federated::execute(
+    let result = veqsql_core::federated::execute(
         "SELECT * FROM \"odbc-test\".safesql_fraction",
         &[],
         &mut [&mut access],
@@ -240,7 +240,7 @@ async fn access_federated_datetime_matches_sqlite_values() {
     sqlite_cfg.odbc_conn_str.clear();
     let mut sqlite = Session::open(sqlite_cfg).await.unwrap();
     for result in sqlite.run_script("CREATE TABLE events(id INTEGER, event_at TEXT); INSERT INTO events VALUES(1,'2026-11-20 12:34:56'),(2,'2001-02-03 00:00:00'),(3,NULL)", &[]).await { result.unwrap(); }
-    let result = safesql_core::federated::execute(
+    let result = veqsql_core::federated::execute(
         "SELECT a.id, a.event_at, b.id FROM \"odbc-test\".safesql_datetime a JOIN \"SQLite\".events b ON a.event_at = b.event_at ORDER BY a.id",
         &[], &mut [&mut access, &mut sqlite], Arc::new(AtomicBool::new(false)), 100, 100_000, 100,
     ).await.unwrap();
@@ -259,7 +259,7 @@ async fn access_federated_datetime_matches_sqlite_values() {
             ],
         ]
     );
-    let null_result = safesql_core::federated::execute(
+    let null_result = veqsql_core::federated::execute(
         "SELECT id FROM \"odbc-test\".safesql_datetime WHERE event_at IS NULL",
         &[],
         &mut [&mut access],
@@ -293,7 +293,7 @@ async fn access_federated_yesno_keeps_numeric_values_for_join() {
     sqlite_cfg.odbc_conn_str.clear();
     let mut sqlite = Session::open(sqlite_cfg).await.unwrap();
     for result in sqlite.run_script("CREATE TABLE flags(value INTEGER, label TEXT); INSERT INTO flags VALUES(-1,'true'),(0,'false')", &[]).await { result.unwrap(); }
-    let result = safesql_core::federated::execute(
+    let result = veqsql_core::federated::execute(
         "SELECT a.id, a.enabled, b.label FROM \"odbc-test\".safesql_boolean a JOIN \"SQLite\".flags b ON a.enabled = b.value ORDER BY a.id",
         &[], &mut [&mut access, &mut sqlite], Arc::new(AtomicBool::new(false)), 100, 100_000, 100,
     ).await.unwrap();
@@ -320,7 +320,7 @@ async fn access_federated_stream_and_sqlite_join() {
     sqlite_cfg.odbc_conn_str.clear();
     let mut sqlite = Session::open(sqlite_cfg).await.unwrap();
     for result in sqlite.run_script("CREATE TABLE users(id INTEGER, dept TEXT); INSERT INTO users VALUES(1,'営業'),(2,'総務')", &[]).await { result.unwrap(); }
-    let result = safesql_core::federated::execute("SELECT a.id, a.label, b.dept FROM \"odbc-test\".safesql_federated a JOIN \"SQLite\".users b ON a.id=b.id ORDER BY a.id", &[], &mut [&mut access, &mut sqlite], Arc::new(AtomicBool::new(false)), 100, 100_000, 100).await.unwrap();
+    let result = veqsql_core::federated::execute("SELECT a.id, a.label, b.dept FROM \"odbc-test\".safesql_federated a JOIN \"SQLite\".users b ON a.id=b.id ORDER BY a.id", &[], &mut [&mut access, &mut sqlite], Arc::new(AtomicBool::new(false)), 100, 100_000, 100).await.unwrap();
     assert_eq!(
         result.rows,
         vec![
@@ -338,7 +338,7 @@ async fn access_federated_stream_and_sqlite_join() {
         .await
         .remove(0)
         .unwrap();
-    let pending = safesql_core::federated::execute(
+    let pending = veqsql_core::federated::execute(
         "SELECT label FROM \"odbc-test\".safesql_federated WHERE id=3",
         &[],
         &mut [&mut access],
@@ -351,7 +351,7 @@ async fn access_federated_stream_and_sqlite_join() {
     .unwrap();
     assert_eq!(pending.rows, vec![vec![Value::Text("未確定".into())]]);
     assert!(access.in_transaction());
-    let limited = safesql_core::federated::execute(
+    let limited = veqsql_core::federated::execute(
         "SELECT * FROM \"odbc-test\".safesql_federated",
         &[],
         &mut [&mut access],
@@ -364,7 +364,7 @@ async fn access_federated_stream_and_sqlite_join() {
     assert!(limited.is_err());
     assert!(access.transaction_state_uncertain());
     access.rollback().await.unwrap();
-    let result = safesql_core::federated::execute(
+    let result = veqsql_core::federated::execute(
         "SELECT * FROM \"odbc-test\".safesql_precise",
         &[],
         &mut [&mut access],
@@ -380,7 +380,7 @@ async fn access_federated_stream_and_sqlite_join() {
 #[tokio::test]
 #[ignore = "専用Accessテストファイルが必要"]
 async fn access_comments_dates_and_bound_parameters_work_in_multiple_statements() {
-    use safesql_core::{Param, ParamType};
+    use veqsql_core::{Param, ParamType};
     let mut session = Session::open(config()).await.unwrap();
     let setup = session
         .run_script(
@@ -436,8 +436,8 @@ async fn currency_preserves_four_decimal_places_in_json_and_excel() {
         .remove(0)
         .unwrap();
     let json = serde_json::to_string(&result).unwrap();
-    let restored: safesql_core::QueryResult = serde_json::from_str(&json).unwrap();
-    let bytes = safesql_core::excel::to_xlsx_bytes(&[("Access".into(), restored)]).unwrap();
+    let restored: veqsql_core::QueryResult = serde_json::from_str(&json).unwrap();
+    let bytes = veqsql_core::excel::to_xlsx_bytes(&[("Access".into(), restored)]).unwrap();
     let mut workbook: Xlsx<_> = Xlsx::new(Cursor::new(bytes)).unwrap();
     let range = workbook.worksheet_range("Access").unwrap();
     assert_eq!(
@@ -458,8 +458,8 @@ async fn access_decimal_preserves_precision_through_json_and_excel() {
         .remove(0)
         .unwrap();
     let json = serde_json::to_string(&result).unwrap();
-    let restored: safesql_core::QueryResult = serde_json::from_str(&json).unwrap();
-    let bytes = safesql_core::excel::to_xlsx_bytes(&[("Access".into(), restored)]).unwrap();
+    let restored: veqsql_core::QueryResult = serde_json::from_str(&json).unwrap();
+    let bytes = veqsql_core::excel::to_xlsx_bytes(&[("Access".into(), restored)]).unwrap();
     let mut workbook: Xlsx<_> = Xlsx::new(Cursor::new(bytes)).unwrap();
     assert_eq!(
         workbook
@@ -833,7 +833,7 @@ async fn access_result_budget_prevents_following_update() {
         .unwrap_err()
         .to_string()
         .contains("後続SQLは実行されませんでした"));
-    session.max_script_result_bytes = safesql_core::types::MAX_SCRIPT_RESULT_BYTES;
+    session.max_script_result_bytes = veqsql_core::types::MAX_SCRIPT_RESULT_BYTES;
     let result = session
         .run_script(&format!("SELECT id FROM [{table}]"), &[])
         .await
@@ -850,7 +850,7 @@ async fn access_result_budget_prevents_following_update() {
 #[tokio::test]
 #[ignore = "専用Accessテストファイルと約50MBの空き領域が必要"]
 async fn access_large_result_is_limited_with_warning() {
-    use safesql_core::{Param, ParamType};
+    use veqsql_core::{Param, ParamType};
     let mut session = Session::open(config()).await.unwrap();
     let table = format!("safesql_large_{}", std::process::id());
     let seed = format!("safesql_large_seed_{}", std::process::id());
@@ -1409,7 +1409,7 @@ async fn access_long_text_is_clipped_and_overflow_is_rejected() {
         .warnings
         .iter()
         .any(|warning| warning.contains("セルの文字数上限")));
-    assert!(safesql_core::comparison::compare(&result, &result, &[0]).is_err());
+    assert!(veqsql_core::comparison::compare(&result, &result, &[0]).is_err());
     assert!(driver
         .execute("SELECT ?", &[BindValue::Int(i64::MAX)], 10)
         .await

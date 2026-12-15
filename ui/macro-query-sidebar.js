@@ -5,7 +5,7 @@ var VeqSqlMacroQuerySidebar = (() => {
   const filesSection=$("#macroFileSection"), filesList=$("#macroFileSidebarList"), filesStatus=$("#macroFileSidebarStatus");
   const nameDlg=$("#macroQueryNameDlg"), nameInput=$("#macroQueryNewName"), nameStatus=$("#macroQueryNameStatus");
   let enabled=false, revision=0, fileRevision=0, pending=null, saving=false, nameStatusKey=null;
-  const tr=(key,values)=>SafeSqlI18n.translate(key,values);
+  const tr=(key,values)=>VeqSqlI18n.translate(key,values);
   const newQuery=()=>{if(enabled) newTab(tr("macro_query_new"),"",S.activeConn);};
   const newMacro=()=>{if(enabled) $("#btnMacroEditor").click();};
   function menu(event,items){event.preventDefault();event.stopPropagation();showMenu(event.clientX,event.clientY,items);}

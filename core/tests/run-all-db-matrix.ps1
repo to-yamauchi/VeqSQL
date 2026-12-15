@@ -26,7 +26,7 @@ try {
     $env:SAFESQL_TEST_ODBC_WORKER=$WorkerExe
     $env:SSL_CERT_FILE='D:\VeqSQL-cross-tls-20261121\ca.pem'
     $env:CARGO_TARGET_DIR='D:\SafeSQL-core-fileio-tests-20261119'
-    cargo test -p safesql-core --all-features --locked --offline --test federated_dml every_database_pair_supports_direct_insert_update_delete -- --ignored --test-threads=1 --nocapture
+    cargo test -p veqsql-core --all-features --locked --offline --test federated_dml every_database_pair_supports_direct_insert_update_delete -- --ignored --test-threads=1 --nocapture
     if($LASTEXITCODE -ne 0){throw 'All-database matrix failed'}
 } finally {
     $env:SSL_CERT_FILE=$originalCa

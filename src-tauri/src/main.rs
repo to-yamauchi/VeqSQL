@@ -1,7 +1,7 @@
 // Windowsではデバッグ版も含めて起動時にコンソール窓を出さない。
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
-//! Tauri 側は「UIとコアの橋渡し」だけを担当する。DB処理のロジックは safesql-core に置く。
+//! Tauri 側は「UIとコアの橋渡し」だけを担当する。DB処理のロジックは veqsql-core に置く。
 
 mod demo_profile;
 mod file_commands;
@@ -56,13 +56,13 @@ struct MacroTimezoneSettings { timezone:Option<String>, needs_recovery:bool, rul
 async fn get_macro_timezone_settings(st:State<'_,AppState>)->Result<MacroTimezoneSettings,String> {
     let path=st.workspace_path.lock().await.clone();
     if !path.is_absolute() { return Err("Workspace path is unavailable".into()); }
-    let timezone=match safesql_core::workspace::macro_timezone(&path).await {
+    let timezone=match veqsql_core::workspace::macro_timezone(&path).await {
         Ok(zone)=>Some(zone),
         Err(error) if error=="Invalid macro time zone" || error=="Invalid macro time-zone data" => None,
         Err(error)=>return Err(error),
     };
     let needs_recovery=timezone.is_none();
-    Ok(MacroTimezoneSettings {timezone,needs_recovery,rules_version:safesql_core::macro_clock::rules_version().into(),zones:safesql_core::macro_clock::available_zones().into_iter().map(str::to_owned).collect()})
+    Ok(MacroTimezoneSettings {timezone,needs_recovery,rules_version:veqsql_core::macro_clock::rules_version().into(),zones:veqsql_core::macro_clock::available_zones().into_iter().map(str::to_owned).collect()})
 }
 
 #[cfg(feature = "pro-macros")]
@@ -70,13 +70,13 @@ async fn get_macro_timezone_settings(st:State<'_,AppState>)->Result<MacroTimezon
 async fn set_macro_timezone(st:State<'_,AppState>,timezone:String)->Result<(),String> {
     let path=st.workspace_path.lock().await.clone();
     if !path.is_absolute() { return Err("Workspace path is unavailable".into()); }
-    safesql_core::workspace::set_macro_timezone(&path,&timezone).await
+    veqsql_core::workspace::set_macro_timezone(&path,&timezone).await
 }
 
 #[cfg(feature = "pro-macros")]
 #[tauri::command]
-fn validate_macro_syntax(source: String) -> Result<safesql_core::macro_language::MacroDefinition, safesql_core::macro_language::ParseError> {
-    safesql_core::macro_language::parse(&source)
+fn validate_macro_syntax(source: String) -> Result<veqsql_core::macro_language::MacroDefinition, veqsql_core::macro_language::ParseError> {
+    veqsql_core::macro_language::parse(&source)
 }
 
 #[cfg(feature = "pro-macros")]
@@ -91,7 +91,7 @@ async fn create_macro_query(st: State<'_, AppState>, name: String, sql: String, 
     let workspace = st.workspace_path.lock().await.clone();
     if !workspace.is_absolute() { return Err("Workspace path is unavailable".into()); }
     let path = workspace.parent().ok_or("Workspace path is unavailable")?.join("macro-queries.sqlite3");
-    safesql_core::macro_queries::create_with_connection(&path, &name, &sql, connection_id.as_deref()).await
+    veqsql_core::macro_queries::create_with_connection(&path, &name, &sql, connection_id.as_deref()).await
 }
 
 #[cfg(feature = "pro-macros")]
@@ -105,17 +105,17 @@ async fn set_macro_query_connection(st: State<'_, AppState>, name: String, expec
         }
     }
     let (_, store) = macro_paths(&st).await?;
-    safesql_core::macro_queries::set_connection_if_unchanged(&store, &name, &expected_sql,
+    veqsql_core::macro_queries::set_connection_if_unchanged(&store, &name, &expected_sql,
         expected_connection.as_deref(), connection_id.as_deref()).await
 }
 
 #[cfg(feature = "pro-macros")]
 #[tauri::command]
-async fn list_macro_queries(st: State<'_, AppState>) -> Result<Vec<safesql_core::macro_queries::RegisteredQuery>, String> {
+async fn list_macro_queries(st: State<'_, AppState>) -> Result<Vec<veqsql_core::macro_queries::RegisteredQuery>, String> {
     let workspace = st.workspace_path.lock().await.clone();
     if !workspace.is_absolute() { return Err("Workspace path is unavailable".into()); }
     let path = workspace.parent().ok_or("Workspace path is unavailable")?.join("macro-queries.sqlite3");
-    safesql_core::macro_queries::list(&path).await
+    veqsql_core::macro_queries::list(&path).await
 }
 
 #[cfg(feature = "pro-macros")]
@@ -127,17 +127,17 @@ struct MacroFileLink { path:String, available:bool, label:Option<String> }
 async fn remember_macro_file(st:State<'_,AppState>,access:State<'_,file_commands::FileAccess>,file_id:u64)->Result<(),String> {
     let file=access.path(file_id).map_err(|_|"Macro file was not selected")?;
     let (_,store)=macro_paths(&st).await?;
-    safesql_core::macro_links::remember(&store,&file).await
+    veqsql_core::macro_links::remember(&store,&file).await
 }
 
 #[cfg(feature = "pro-macros")]
 #[tauri::command]
 async fn list_macro_file_links(st:State<'_,AppState>)->Result<Vec<MacroFileLink>,String> {
     let (registry,store)=macro_paths(&st).await?;
-    let mut paths=safesql_core::macro_links::list(&store).await?;
-    paths.extend(safesql_core::macro_registry::registered_paths(&registry).await?);
+    let mut paths=veqsql_core::macro_links::list(&store).await?;
+    paths.extend(veqsql_core::macro_registry::registered_paths(&registry).await?);
     paths.sort();paths.dedup();
-    let labels:std::collections::HashMap<_,_>=safesql_core::macro_links::labels(&store).await?.into_iter().collect();
+    let labels:std::collections::HashMap<_,_>=veqsql_core::macro_links::labels(&store).await?.into_iter().collect();
     Ok(paths.into_iter().map(|path| {let available=std::path::Path::new(&path).is_file();let label=labels.get(&path).cloned(); MacroFileLink{path,available,label}}).collect())
 }
 
@@ -145,16 +145,16 @@ async fn list_macro_file_links(st:State<'_,AppState>)->Result<Vec<MacroFileLink>
 #[tauri::command]
 async fn rename_macro_file_link(st:State<'_,AppState>,path:String,expected:Option<String>,label:String)->Result<(),String> {
     let file=std::path::Path::new(&path);let (registry,store)=macro_paths(&st).await?;
-    let known=safesql_core::macro_links::contains(&store,file).await? || safesql_core::macro_registry::registered_paths(&registry).await?.iter().any(|p|p==&path);
+    let known=veqsql_core::macro_links::contains(&store,file).await? || veqsql_core::macro_registry::registered_paths(&registry).await?.iter().any(|p|p==&path);
     if !file.is_absolute() || !known {return Err("Macro file link unavailable".into());}
-    safesql_core::macro_links::rename(&store,file,expected.as_deref(),&label).await
+    veqsql_core::macro_links::rename(&store,file,expected.as_deref(),&label).await
 }
 
 #[cfg(feature = "pro-macros")]
 #[tauri::command]
 async fn rename_macro_query(st:State<'_,AppState>,name:String,expected:String,expected_connection:Option<String>,new_name:String)->Result<(),String> {
     let (_,store)=macro_paths(&st).await?;
-    safesql_core::macro_queries::rename_if_unchanged_and_connection(&store,&name,&expected,expected_connection.as_deref(),&new_name).await
+    veqsql_core::macro_queries::rename_if_unchanged_and_connection(&store,&name,&expected,expected_connection.as_deref(),&new_name).await
 }
 
 #[cfg(feature = "pro-macros")]
@@ -162,7 +162,7 @@ async fn rename_macro_query(st:State<'_,AppState>,name:String,expected:String,ex
 async fn open_macro_file_link(st:State<'_,AppState>,access:State<'_,file_commands::FileAccess>,path:String)->Result<file_commands::SelectedFile,String> {
     let file=std::path::Path::new(&path);
     let (registry,store)=macro_paths(&st).await?;
-    let known=safesql_core::macro_links::contains(&store,file).await? || safesql_core::macro_registry::registered_paths(&registry).await?.iter().any(|p|p==&path);
+    let known=veqsql_core::macro_links::contains(&store,file).await? || veqsql_core::macro_registry::registered_paths(&registry).await?.iter().any(|p|p==&path);
     if !file.is_absolute() || !known || !file.is_file() {return Err("Macro file link unavailable".into());}
     access.grant(file.to_owned())
 }
@@ -173,7 +173,7 @@ async fn update_macro_query(st: State<'_, AppState>, name: String, expected: Str
     let workspace = st.workspace_path.lock().await.clone();
     if !workspace.is_absolute() { return Err("Workspace path is unavailable".into()); }
     let path = workspace.parent().ok_or("Workspace path is unavailable")?.join("macro-queries.sqlite3");
-    safesql_core::macro_queries::update_if_unchanged_and_connection(&path, &name, &expected, expected_connection.as_deref(), &sql).await
+    veqsql_core::macro_queries::update_if_unchanged_and_connection(&path, &name, &expected, expected_connection.as_deref(), &sql).await
 }
 
 #[cfg(feature = "pro-macros")]
@@ -182,7 +182,7 @@ async fn delete_macro_query(st: State<'_, AppState>, name: String, expected: Str
     let workspace=st.workspace_path.lock().await.clone();
     if !workspace.is_absolute() { return Err("Workspace path is unavailable".into()); }
     let path=workspace.parent().ok_or("Workspace path is unavailable")?.join("macro-queries.sqlite3");
-    safesql_core::macro_queries::delete_if_unchanged_and_connection(&path,&name,&expected,expected_connection.as_deref()).await
+    veqsql_core::macro_queries::delete_if_unchanged_and_connection(&path,&name,&expected,expected_connection.as_deref()).await
 }
 
 #[cfg(feature = "pro-macros")]
@@ -200,20 +200,20 @@ struct MacroReferenceCheck {
 #[cfg(feature = "pro-macros")]
 #[tauri::command]
 async fn check_macro_references(st: State<'_, AppState>, source: String) -> Result<MacroReferenceCheck, String> {
-    let definition = safesql_core::macro_language::parse(&source).map_err(|_| "Invalid macro syntax")?;
+    let definition = veqsql_core::macro_language::parse(&source).map_err(|_| "Invalid macro syntax")?;
     let connections = configured_connections(&st).await?;
     let workspace = st.workspace_path.lock().await.clone();
     check_macro_references_inner(&definition, &connections, &workspace).await
 }
 
 #[cfg(feature = "pro-macros")]
-async fn check_macro_references_inner(definition: &safesql_core::macro_language::MacroDefinition, connections: &[ConnConfig], workspace: &std::path::Path) -> Result<MacroReferenceCheck, String> {
+async fn check_macro_references_inner(definition: &veqsql_core::macro_language::MacroDefinition, connections: &[ConnConfig], workspace: &std::path::Path) -> Result<MacroReferenceCheck, String> {
     let matched: Vec<_> = connections.iter().filter(|config| config.name == definition.connection).collect();
     let connection_matches = matched.len();
-    let connection_supported = if matched.len() == 1 { Some(safesql_core::macro_runner::supports_connection(matched[0])) } else { None };
+    let connection_supported = if matched.len() == 1 { Some(veqsql_core::macro_runner::supports_connection(matched[0])) } else { None };
     if !workspace.is_absolute() { return Err("Workspace path is unavailable".into()); }
     let path = workspace.parent().ok_or("Workspace path is unavailable")?.join("macro-queries.sqlite3");
-    let (missing_queries, bindings) = safesql_core::macro_queries::inspect_references(&path,&definition.queries).await?;
+    let (missing_queries, bindings) = veqsql_core::macro_queries::inspect_references(&path,&definition.queries).await?;
     let mut missing_query_connections = Vec::new();
     let mut ambiguous_query_connections = Vec::new();
     let mut unsupported_query_connections = Vec::new();
@@ -222,24 +222,24 @@ async fn check_macro_references_inner(definition: &safesql_core::macro_language:
         match (found.next(), found.next()) {
             (None, _) => missing_query_connections.push(query_name),
             (Some(_), Some(_)) => ambiguous_query_connections.push(query_name),
-            (Some(config), None) if !safesql_core::macro_runner::supports_connection(config) => unsupported_query_connections.push(query_name),
+            (Some(config), None) if !veqsql_core::macro_runner::supports_connection(config) => unsupported_query_connections.push(query_name),
             _ => {}
         }
     }
-    let time_zone=safesql_core::workspace::macro_timezone(&workspace).await?;
+    let time_zone=veqsql_core::workspace::macro_timezone(&workspace).await?;
     Ok(MacroReferenceCheck { connection_matches, connection_supported, missing_queries,
         missing_query_connections, ambiguous_query_connections, unsupported_query_connections, time_zone })
 }
 
 #[cfg(feature = "pro-macros")]
 struct PendingMacroApproval {
-    prepared: safesql_core::macro_execution::PreparedApproval,
+    prepared: veqsql_core::macro_execution::PreparedApproval,
     created: Instant,
 }
 
 #[cfg(feature = "pro-macros")]
 struct PendingMacroRevocation {
-    snapshot:safesql_core::macro_registry::RevocationSnapshot,
+    snapshot:veqsql_core::macro_registry::RevocationSnapshot,
     registry:PathBuf,
     created:Instant,
 }
@@ -250,10 +250,10 @@ struct MacroRevocationResponse {token:String,name:String}
 
 #[cfg(feature = "pro-macros")]
 #[tauri::command]
-async fn list_macro_revocations_for_file(st:State<'_,AppState>,access:State<'_,file_commands::FileAccess>,file_id:u64,after:Option<String>)->Result<safesql_core::macro_registry::ApprovalPage,String> {
+async fn list_macro_revocations_for_file(st:State<'_,AppState>,access:State<'_,file_commands::FileAccess>,file_id:u64,after:Option<String>)->Result<veqsql_core::macro_registry::ApprovalPage,String> {
     let path=access.path(file_id).map_err(|_|"Macro file was not selected")?;
     let (registry,_)=macro_paths(&st).await?;
-    safesql_core::macro_registry::approvals_for_file(&registry,&path,after.as_deref()).await
+    veqsql_core::macro_registry::approvals_for_file(&registry,&path,after.as_deref()).await
 }
 
 #[cfg(feature = "pro-macros")]
@@ -261,7 +261,7 @@ async fn list_macro_revocations_for_file(st:State<'_,AppState>,access:State<'_,f
 async fn prepare_macro_revocation(st:State<'_,AppState>,access:State<'_,file_commands::FileAccess>,file_id:u64,name:String)->Result<MacroRevocationResponse,String> {
     let path=access.path(file_id).map_err(|_|"Macro file was not selected")?;
     let (registry,_)=macro_paths(&st).await?;
-    let snapshot=safesql_core::macro_registry::prepare_revocation(&registry,&name,&path).await?;
+    let snapshot=veqsql_core::macro_registry::prepare_revocation(&registry,&name,&path).await?;
     let name=snapshot.name().to_owned();
     let mut pending=st.pending_macro_revocations.lock().await;
     pending.retain(|_,p|p.created.elapsed()<Duration::from_secs(120));
@@ -283,14 +283,14 @@ async fn confirm_macro_revocation_inner(st:&AppState,token:&str)->Result<(),Stri
     if pending.created.elapsed()>=Duration::from_secs(120) { return Err("Macro review expired".into()); }
     let (registry,_)=macro_paths(&st).await?;
     if registry!=pending.registry { return Err("Macro approval changed; review it again".into()); }
-    safesql_core::macro_registry::confirm_revocation(&registry,pending.snapshot).await
+    veqsql_core::macro_registry::confirm_revocation(&registry,pending.snapshot).await
 }
 
 #[cfg(feature = "pro-macros")]
 #[derive(Serialize)]
 struct MacroApprovalResponse {
     token: String,
-    preview: safesql_core::macro_execution::ApprovalPreview,
+    preview: veqsql_core::macro_execution::ApprovalPreview,
 }
 
 #[cfg(feature = "pro-macros")]
@@ -314,15 +314,15 @@ async fn business_calendar_path(st:&AppState)->Result<PathBuf,String> {
 }
 
 #[cfg(feature = "pro-macros")]
-async fn initialized_business_calendar(st:&AppState)->Result<safesql_core::business_calendar::Snapshot,String> {
+async fn initialized_business_calendar(st:&AppState)->Result<veqsql_core::business_calendar::Snapshot,String> {
     let path=business_calendar_path(st).await?;
-    safesql_core::business_calendar::select_country(&path,safesql_core::business_calendar::system_country().unwrap_or(""),true).await?;
-    safesql_core::business_calendar::load(&path).await
+    veqsql_core::business_calendar::select_country(&path,veqsql_core::business_calendar::system_country().unwrap_or(""),true).await?;
+    veqsql_core::business_calendar::load(&path).await
 }
 
 #[cfg(feature = "pro-macros")]
 #[tauri::command]
-async fn load_business_calendar(st:State<'_,AppState>)->Result<safesql_core::business_calendar::Snapshot,String> {
+async fn load_business_calendar(st:State<'_,AppState>)->Result<veqsql_core::business_calendar::Snapshot,String> {
     initialized_business_calendar(&st).await
 }
 
@@ -330,79 +330,79 @@ async fn load_business_calendar(st:State<'_,AppState>)->Result<safesql_core::bus
 #[tauri::command]
 async fn set_business_country(st:State<'_,AppState>,country:String)->Result<(),String> {
     if !country.is_empty() && !holiday_fetch::supported(&country) {return Err("Unsupported holiday country".into());}
-    safesql_core::business_calendar::select_country(&business_calendar_path(&st).await?,&country,false).await
+    veqsql_core::business_calendar::select_country(&business_calendar_path(&st).await?,&country,false).await
 }
 
 #[cfg(feature = "pro-macros")]
 #[tauri::command]
 async fn save_business_rules(st:State<'_,AppState>,weekdays:[bool;7],overrides:std::collections::BTreeMap<u8,bool>)->Result<(),String> {
-    safesql_core::business_calendar::save_rules(&business_calendar_path(&st).await?,weekdays,&overrides).await
+    veqsql_core::business_calendar::save_rules(&business_calendar_path(&st).await?,weekdays,&overrides).await
 }
 
 #[cfg(feature = "pro-macros")]
 #[tauri::command]
 async fn save_business_manual(st:State<'_,AppState>,date:String,business:bool,owner:Option<String>)->Result<(),String> {
-    safesql_core::business_calendar::save_manual_iso(&business_calendar_path(&st).await?,&date,business,owner.as_deref()).await
+    veqsql_core::business_calendar::save_manual_iso(&business_calendar_path(&st).await?,&date,business,owner.as_deref()).await
 }
 
 #[cfg(feature = "pro-macros")]
 #[tauri::command]
 async fn remove_business_manual(st:State<'_,AppState>,date:String)->Result<(),String> {
-    safesql_core::business_calendar::remove_manual_iso(&business_calendar_path(&st).await?,&date).await
+    veqsql_core::business_calendar::remove_manual_iso(&business_calendar_path(&st).await?,&date).await
 }
 
 #[cfg(feature = "pro-macros")]
 #[tauri::command]
 async fn refresh_business_holidays(st:State<'_,AppState>)->Result<(),String> {
     let path=business_calendar_path(&st).await?;
-    let country=safesql_core::business_calendar::load(&path).await?.selected_country.ok_or("Holiday country is not selected")?;
+    let country=veqsql_core::business_calendar::load(&path).await?.selected_country.ok_or("Holiday country is not selected")?;
     holiday_fetch::refresh(&path,&country).await
 }
 
 #[cfg(feature = "pro-macros")]
-fn macro_task_limit() -> safesql_core::macro_schedule::TaskLimit {
-    safesql_core::macro_schedule::TaskLimit::Unlimited
+fn macro_task_limit() -> veqsql_core::macro_schedule::TaskLimit {
+    veqsql_core::macro_schedule::TaskLimit::Unlimited
 }
 
 #[cfg(feature = "pro-macros")]
 #[tauri::command]
-async fn list_macro_tasks(st: State<'_, AppState>) -> Result<Vec<safesql_core::macro_schedule::Task>, String> {
-    safesql_core::macro_schedule::list(&macro_schedule_path(&st).await?).await
+async fn list_macro_tasks(st: State<'_, AppState>) -> Result<Vec<veqsql_core::macro_schedule::Task>, String> {
+    veqsql_core::macro_schedule::list(&macro_schedule_path(&st).await?).await
 }
 
 #[cfg(feature = "pro-macros")]
 #[tauri::command]
-async fn list_macro_calendars(st: State<'_, AppState>) -> Result<std::collections::BTreeMap<String,safesql_core::macro_calendar::CalendarSchedule>, String> {
-    safesql_core::macro_schedule::calendars(&macro_schedule_path(&st).await?).await
+async fn list_macro_calendars(st: State<'_, AppState>) -> Result<std::collections::BTreeMap<String,veqsql_core::macro_calendar::CalendarSchedule>, String> {
+    veqsql_core::macro_schedule::calendars(&macro_schedule_path(&st).await?).await
 }
 
 #[cfg(feature = "pro-macros")]
 #[tauri::command]
-async fn list_macro_business_plans(st: State<'_, AppState>) -> Result<std::collections::BTreeMap<String,safesql_core::macro_schedule::BusinessPlan>, String> {
+async fn list_macro_business_plans(st: State<'_, AppState>) -> Result<std::collections::BTreeMap<String,veqsql_core::macro_schedule::BusinessPlan>, String> {
     let business=initialized_business_calendar(&st).await.ok().map(|value|value.calendar);
-    safesql_core::macro_schedule::business_plans(&macro_schedule_path(&st).await?,business.as_ref()).await
+    veqsql_core::macro_schedule::business_plans(&macro_schedule_path(&st).await?,business.as_ref()).await
 }
 
 #[cfg(feature = "pro-macros")]
 #[tauri::command]
 async fn create_macro_task(st: State<'_, AppState>, access: State<'_, file_commands::FileAccess>,
     file_id: u64, macro_name: String, task_name: String, interval_seconds: i64,
-    calendar: Option<safesql_core::macro_calendar::CalendarSchedule>, next_business_day:Option<bool>) -> Result<(), String> {
+    calendar: Option<veqsql_core::macro_calendar::CalendarSchedule>, next_business_day:Option<bool>) -> Result<(), String> {
     let path = access.path(file_id).map_err(|_| "Macro file was not selected")?;
     let (registry, queries) = macro_paths(&st).await?;
-    let key = safesql_core::macro_key::load(&registry).map_err(|_| "Macro approval key is unavailable")?;
+    let key = veqsql_core::macro_key::load(&registry).map_err(|_| "Macro approval key is unavailable")?;
     let connections = configured_connections(&st).await?;
     let workspace=st.workspace_path.lock().await.clone();
-    let zone=safesql_core::workspace::macro_timezone(&workspace).await?;
-    let verified=safesql_core::macro_execution::resolve_verified_for_zone(&registry,&queries,&macro_name,&key,&connections,&zone).await?;
+    let zone=veqsql_core::workspace::macro_timezone(&workspace).await?;
+    let verified=veqsql_core::macro_execution::resolve_verified_for_zone(&registry,&queries,&macro_name,&key,&connections,&zone).await?;
     if Path::new(&verified.registration_path) != path { return Err("The selected file is not the registered macro".into()); }
-    if !safesql_core::macro_runner::supports_connection(&verified.connection) || verified.query_connections.iter().any(|c| !safesql_core::macro_runner::supports_connection(c)) { return Err("This macro connection is not supported yet".into()); }
-    let task=safesql_core::macro_schedule::Task { id:task_name, macro_id:macro_name, interval_seconds };
+    if !veqsql_core::macro_runner::supports_connection(&verified.connection) || verified.query_connections.iter().any(|c| !veqsql_core::macro_runner::supports_connection(c)) { return Err("This macro connection is not supported yet".into()); }
+    let task=veqsql_core::macro_schedule::Task { id:task_name, macro_id:macro_name, interval_seconds };
     if calendar.as_ref().is_some_and(|value| value.zone != zone) { return Err("Schedule time zone does not match macro time zone".into()); }
     let business=if next_business_day.unwrap_or(false) {
         Some(initialized_business_calendar(&st).await?.calendar)
     } else {None};
-    safesql_core::macro_schedule::add_with_business(&macro_schedule_path(&st).await?,&task,macro_task_limit(),&verified.approval_tag,calendar.as_ref(),business.as_ref(),Some(&zone)).await
+    veqsql_core::macro_schedule::add_with_business(&macro_schedule_path(&st).await?,&task,macro_task_limit(),&verified.approval_tag,calendar.as_ref(),business.as_ref(),Some(&zone)).await
 }
 
 #[cfg(feature = "pro-macros")]
@@ -414,29 +414,29 @@ async fn remove_macro_task(st: State<'_, AppState>, id: String) -> Result<bool, 
 #[cfg(feature = "pro-macros")]
 #[tauri::command]
 async fn select_free_macro_task(st: State<'_, AppState>, id: String) -> Result<(), String> {
-    safesql_core::macro_schedule::select_free(&macro_schedule_path(&st).await?,&id).await
+    veqsql_core::macro_schedule::select_free(&macro_schedule_path(&st).await?,&id).await
 }
 
 #[cfg(feature = "pro-macros")]
 #[tauri::command]
 async fn selected_free_macro_task(st: State<'_, AppState>) -> Result<Option<String>, String> {
-    safesql_core::macro_schedule::selected_free(&macro_schedule_path(&st).await?).await
+    veqsql_core::macro_schedule::selected_free(&macro_schedule_path(&st).await?).await
 }
 
 #[cfg(feature = "pro-macros")]
 #[tauri::command]
-async fn list_macro_history(st: State<'_, AppState>) -> Result<Vec<safesql_core::macro_history::RunSummary>, String> {
+async fn list_macro_history(st: State<'_, AppState>) -> Result<Vec<veqsql_core::macro_history::RunSummary>, String> {
     let (registry, _) = macro_paths(&st).await?;
     let dir = registry.parent().ok_or("Workspace path is unavailable")?;
-    safesql_core::macro_history::recent(&dir.join("macro-history.sqlite3")).await
+    veqsql_core::macro_history::recent(&dir.join("macro-history.sqlite3")).await
 }
 
 #[cfg(feature = "pro-macros")]
 #[tauri::command]
-async fn macro_emergency_summary(st: State<'_, AppState>) -> Result<safesql_core::macro_history::EmergencySummary, String> {
+async fn macro_emergency_summary(st: State<'_, AppState>) -> Result<veqsql_core::macro_history::EmergencySummary, String> {
     let (registry, _) = macro_paths(&st).await?;
     let dir = registry.parent().ok_or("Workspace path is unavailable")?.join("macro-emergency");
-    tokio::task::spawn_blocking(move || safesql_core::macro_history::emergency_summary(&dir)).await
+    tokio::task::spawn_blocking(move || veqsql_core::macro_history::emergency_summary(&dir)).await
         .map_err(|_| "Cannot read emergency macro records")?
 }
 
@@ -448,8 +448,8 @@ async fn prepare_macro_approval(st: State<'_, AppState>, access: State<'_, file_
     let (registry, queries) = macro_paths(&st).await?;
     let connections = configured_connections(&st).await?;
     let workspace=st.workspace_path.lock().await.clone();
-    let zone=safesql_core::workspace::macro_timezone(&workspace).await?;
-    let prepared = safesql_core::macro_execution::prepare_guarded_approval_for_zone(&path, &name, &registry, &queries, &connections,&zone).await?;
+    let zone=veqsql_core::workspace::macro_timezone(&workspace).await?;
+    let prepared = veqsql_core::macro_execution::prepare_guarded_approval_for_zone(&path, &name, &registry, &queries, &connections,&zone).await?;
     if prepared.preview.name != name { return Err("Macro name changed; review it again".into()); }
     let preview = prepared.preview.clone();
     let mut pending = st.pending_macro_approvals.lock().await;
@@ -479,10 +479,10 @@ async fn confirm_macro_approval_inner(st: &AppState, token: &str) -> Result<(), 
     let pending = take_macro_approval(st, token).await?;
     let (registry, queries) = macro_paths(&st).await?;
     let connections = configured_connections(&st).await?;
-    let key = safesql_core::macro_key::load_or_initialize(&registry).await?;
+    let key = veqsql_core::macro_key::load_or_initialize(&registry).await?;
     let workspace=st.workspace_path.lock().await.clone();
-    let zone=safesql_core::workspace::macro_timezone(&workspace).await?;
-    safesql_core::macro_execution::confirm_approval_for_zone(pending.prepared, &registry, &queries, &key, &connections,&zone).await
+    let zone=veqsql_core::workspace::macro_timezone(&workspace).await?;
+    veqsql_core::macro_execution::confirm_approval_for_zone(pending.prepared, &registry, &queries, &key, &connections,&zone).await
 }
 
 #[cfg(feature = "pro-macros")]
@@ -490,7 +490,7 @@ async fn confirm_macro_approval_inner(st: &AppState, token: &str) -> Result<(), 
 struct MacroResultPreview { columns: Vec<String>, rows: Vec<Vec<Value>>, total_rows: usize, total_columns: usize }
 #[cfg(feature = "pro-macros")]
 #[derive(Serialize)]
-struct MacroRunPreview { run_id: String, results: Vec<MacroResultPreview>, total_results: usize, comparisons: Vec<safesql_core::macro_comparison::MacroComparison>, baseline_stopped: bool, exports: Vec<String>, time_zone:String }
+struct MacroRunPreview { run_id: String, results: Vec<MacroResultPreview>, total_results: usize, comparisons: Vec<veqsql_core::macro_comparison::MacroComparison>, baseline_stopped: bool, exports: Vec<String>, time_zone:String }
 
 #[cfg(feature = "pro-macros")]
 #[tauri::command]
@@ -500,7 +500,7 @@ async fn run_registered_macro(st: State<'_, AppState>, access: State<'_, file_co
     let stop = Arc::new(AtomicBool::new(false));
     let _active = register_active_macro(&st, &name, stop.clone(), None)?;
     let mut debug_endpoint = if let Some(points) = debug_breakpoints {
-        let (handle, endpoint)=safesql_core::macro_debug::channel(points).map_err(str::to_owned)?;
+        let (handle, endpoint)=veqsql_core::macro_debug::channel(points).map_err(str::to_owned)?;
         let mut active=st.active_macros.lock().map_err(|_| "Macro state is unavailable")?;
         active.get_mut(&name).ok_or("Macro is not running")?.debug=Some(handle);
         Some(endpoint)
@@ -509,51 +509,51 @@ async fn run_registered_macro(st: State<'_, AppState>, access: State<'_, file_co
     let parent = registry.parent().ok_or("Workspace path is unavailable")?;
     let history=parent.join("macro-history.sqlite3"); let emergency=parent.join("macro-emergency");
     let workspace=st.workspace_path.lock().await.clone();
-    let zone=match safesql_core::workspace::macro_timezone(&workspace).await {
+    let zone=match veqsql_core::workspace::macro_timezone(&workspace).await {
         Ok(zone)=>zone,
         Err(_)=>{
-            safesql_core::macro_runner::record_preflight_unknown_zone(&history,&emergency,&name).await?;
+            veqsql_core::macro_runner::record_preflight_unknown_zone(&history,&emergency,&name).await?;
             return Err("Macro time zone is unavailable".into());
         }
     };
     let path = match access.path(file_id) {
         Ok(path)=>path,
         Err(_)=>{
-            safesql_core::macro_runner::record_preflight_for_zone(&history,&emergency,&name,"PATH_MISMATCH",false,&zone).await?;
+            veqsql_core::macro_runner::record_preflight_for_zone(&history,&emergency,&name,"PATH_MISMATCH",false,&zone).await?;
             return Err("Macro file was not selected".into());
         }
     };
-    match safesql_core::macro_registry::load(&registry, &name).await {
+    match veqsql_core::macro_registry::load(&registry, &name).await {
         Ok(Some(_))=>{},
         Ok(None)=>{
-            safesql_core::macro_runner::record_preflight_for_zone(&history,&emergency,&name,"NOT_APPROVED",false,&zone).await?;
+            veqsql_core::macro_runner::record_preflight_for_zone(&history,&emergency,&name,"NOT_APPROVED",false,&zone).await?;
             return Err("Macro is not approved".into());
         },
         Err(_)=>{
-            safesql_core::macro_runner::record_preflight_for_zone(&history,&emergency,&name,"APPROVAL_UNAVAILABLE",false,&zone).await?;
+            veqsql_core::macro_runner::record_preflight_for_zone(&history,&emergency,&name,"APPROVAL_UNAVAILABLE",false,&zone).await?;
             return Err("Macro approval is unavailable".into());
         }
     }
     let connections = match configured_connections(&st).await {
         Ok(connections)=>connections,
         Err(_)=>{
-            safesql_core::macro_runner::record_preflight_for_zone(&history,&emergency,&name,"APPROVAL_UNAVAILABLE",false,&zone).await?;
+            veqsql_core::macro_runner::record_preflight_for_zone(&history,&emergency,&name,"APPROVAL_UNAVAILABLE",false,&zone).await?;
             return Err("Macro approval is unavailable".into());
         }
     };
-    let key = match safesql_core::macro_key::load(&registry) {
+    let key = match veqsql_core::macro_key::load(&registry) {
         Ok(key)=>key,
         Err(_)=>{
-            safesql_core::macro_runner::record_preflight_for_zone(&history,&emergency,&name,"KEY_UNAVAILABLE",false,&zone).await?;
+            veqsql_core::macro_runner::record_preflight_for_zone(&history,&emergency,&name,"KEY_UNAVAILABLE",false,&zone).await?;
             return Err("Macro approval key is unavailable".into());
         }
     };
     let saved_path = saved_results_path(&st).await?;
     let result = if let Some(endpoint)=debug_endpoint.as_mut() {
-        safesql_core::macro_runner::run_for_zone_debug(&registry,&queries,&history,&emergency,&saved_path,
+        veqsql_core::macro_runner::run_for_zone_debug(&registry,&queries,&history,&emergency,&saved_path,
             &name,&path,&key,&connections,&zone,&stop,endpoint).await
     } else {
-        safesql_core::macro_runner::run_for_zone_with_cancel(&registry, &queries, &history,
+        veqsql_core::macro_runner::run_for_zone_with_cancel(&registry, &queries, &history,
             &emergency, &saved_path, &name, &path, &key, &connections,&zone,&stop).await
     };
     let output = result?;
@@ -570,20 +570,20 @@ async fn run_registered_macro(st: State<'_, AppState>, access: State<'_, file_co
 }
 
 #[cfg(feature = "pro-macros")]
-fn active_debug(st:&AppState,name:&str)->Result<safesql_core::macro_debug::DebugHandle,String> {
+fn active_debug(st:&AppState,name:&str)->Result<veqsql_core::macro_debug::DebugHandle,String> {
     let running=st.active_macros.lock().map_err(|_| "Macro state is unavailable")?;
     running.get(name).and_then(|entry|entry.debug.clone()).ok_or_else(||"Debugger is not running".into())
 }
 
 #[cfg(feature = "pro-macros")]
 #[tauri::command]
-fn macro_debug_status(st:State<'_,AppState>,name:String)->Result<safesql_core::macro_debug::DebugStatus,String> {
+fn macro_debug_status(st:State<'_,AppState>,name:String)->Result<veqsql_core::macro_debug::DebugStatus,String> {
     active_debug(&st,&name)?.status().map_err(str::to_owned)
 }
 
 #[cfg(feature = "pro-macros")]
 #[tauri::command]
-async fn macro_debug_inspect(st:State<'_,AppState>,name:String,variable:String)->Result<safesql_core::macro_debug::DebugValue,String> {
+async fn macro_debug_inspect(st:State<'_,AppState>,name:String,variable:String)->Result<veqsql_core::macro_debug::DebugValue,String> {
     let handle=active_debug(&st,&name)?;
     handle.inspect(variable).await.map_err(str::to_owned)
 }
@@ -613,7 +613,7 @@ async fn cancel_scheduled_macro(st: State<'_, AppState>, id: String) -> Result<(
     Ok(())
 }
 
-use safesql_core::{
+use veqsql_core::{
     complete::{self, Candidate},
     config::{load_configs, save_configs},
     excel, format, ConnConfig, Node, Param, QueryResult, Schema, Session, Value,
@@ -673,7 +673,7 @@ async fn support_information(app: tauri::AppHandle, st: State<'_, AppState>) -> 
     if st.demo.is_some() { return Err("Unavailable in the isolated demo profile".into()); }
     let version=app_version(app);
     tauri::async_runtime::spawn_blocking(move || {
-        let identity=safesql_core::support_identity::load_or_create()?;
+        let identity=veqsql_core::support_identity::load_or_create()?;
         Ok(SupportInformation { id:identity.id, first_created_utc:identity.first_created_utc, os:std::env::consts::OS.into(), os_version:support_os_version(), app_version:version, edition:app_edition().into() })
     }).await.map_err(|_| "Cannot obtain support information".to_string())?
 }
@@ -721,7 +721,7 @@ struct AppState {
 }
 
 #[cfg(feature = "pro-macros")]
-struct ActiveMacro { stop: Arc<AtomicBool>, task_id: Option<String>, debug: Option<safesql_core::macro_debug::DebugHandle> }
+struct ActiveMacro { stop: Arc<AtomicBool>, task_id: Option<String>, debug: Option<veqsql_core::macro_debug::DebugHandle> }
 
 #[cfg(feature = "pro-macros")]
 struct ActiveMacroGuard<'a> { state: &'a AppState, name: String, stop: Arc<AtomicBool> }
@@ -831,7 +831,7 @@ async fn answer_write_review_inner(
 }
 
 struct PendingFederated {
-    prepared: safesql_core::federated_dml::Prepared,
+    prepared: veqsql_core::federated_dml::Prepared,
     id: String,
     source_ids: Vec<String>,
     configs: Vec<String>,
@@ -841,7 +841,7 @@ struct PendingFederated {
 enum FederatedAction {
     Execute,
     Preview,
-    Apply(safesql_core::federated_dml::Prepared, Vec<String>),
+    Apply(veqsql_core::federated_dml::Prepared, Vec<String>),
 }
 #[derive(Debug, Serialize)]
 struct FederatedPreview {
@@ -849,7 +849,7 @@ struct FederatedPreview {
     target_id: String,
     target_name: String,
     table: String,
-    operation: safesql_core::result_apply::Operation,
+    operation: veqsql_core::result_apply::Operation,
     rows: usize,
     before: Option<QueryResult>,
     after: QueryResult,
@@ -925,7 +925,7 @@ fn rejected_federated_preview(
 }
 
 struct PendingApply {
-    request: safesql_core::result_apply::Request,
+    request: veqsql_core::result_apply::Request,
     sql: String,
     config: String,
     created: Instant,
@@ -939,14 +939,14 @@ struct ActiveSql {
     driver: Option<Arc<AtomicBool>>,
     script: Arc<AtomicBool>,
     force_attempted: bool,
-    postgres_cancel: Option<Arc<safesql_core::drivers::PgCancellation>>,
-    mysql_cancel: Option<Arc<safesql_core::drivers::MysqlCancellation>>,
+    postgres_cancel: Option<Arc<veqsql_core::drivers::PgCancellation>>,
+    mysql_cancel: Option<Arc<veqsql_core::drivers::MysqlCancellation>>,
     postgres_cancel_attempted: bool,
     postgres_cancel_failed: bool,
     postgres_cancel_pending: Option<Arc<CancelRequestWait>>,
     federated_postgres: Option<FederatedPostgres>,
     #[cfg(feature = "experimental-odbc-worker")]
-    terminator: Option<safesql_core::experimental_odbc_worker::WorkerTerminator>,
+    terminator: Option<veqsql_core::experimental_odbc_worker::WorkerTerminator>,
     #[cfg(feature = "experimental-odbc-worker")]
     federated_force: Option<FederatedForce>,
 }
@@ -991,17 +991,17 @@ async fn wait_cancel_request(wait: Arc<CancelRequestWait>) -> bool {
 }
 
 struct FederatedPostgres {
-    activity: Arc<safesql_core::federated::FederatedActivity>,
-    sources: Vec<Option<Arc<safesql_core::drivers::PgCancellation>>>,
+    activity: Arc<veqsql_core::federated::FederatedActivity>,
+    sources: Vec<Option<Arc<veqsql_core::drivers::PgCancellation>>>,
     requested_index: Arc<AtomicUsize>,
 }
 
 #[cfg(feature = "experimental-odbc-worker")]
 struct FederatedForce {
-    activity: Arc<safesql_core::federated::FederatedActivity>,
+    activity: Arc<veqsql_core::federated::FederatedActivity>,
     workers: Vec<(
         String,
-        Option<safesql_core::experimental_odbc_worker::WorkerTerminator>,
+        Option<veqsql_core::experimental_odbc_worker::WorkerTerminator>,
     )>,
     forced_index: Arc<AtomicUsize>,
 }
@@ -1015,13 +1015,13 @@ struct FederatedForceTarget {
 #[tauri::command]
 async fn load_workspace(st: State<'_, AppState>) -> Result<Option<String>, String> {
     let _guard = st.workspace_lock.lock().await;
-    safesql_core::workspace::load(&st.workspace_path.lock().await).await
+    veqsql_core::workspace::load(&st.workspace_path.lock().await).await
 }
 
 #[tauri::command]
 async fn save_workspace(st: State<'_, AppState>, snapshot: String) -> Result<(), String> {
     let _guard = st.workspace_lock.lock().await;
-    safesql_core::workspace::save(&st.workspace_path.lock().await, &snapshot).await
+    veqsql_core::workspace::save(&st.workspace_path.lock().await, &snapshot).await
 }
 
 const TRANSFER_THRESHOLD: usize = 1024 * 1024;
@@ -1163,10 +1163,10 @@ impl AppState {
             Return(&'static str),
             Wait(Arc<CancelRequestWait>),
             Send(
-                Arc<safesql_core::drivers::PgCancellation>,
+                Arc<veqsql_core::drivers::PgCancellation>,
                 Arc<CancelRequestWait>,
             ),
-            SendMysql(Arc<safesql_core::drivers::MysqlCancellation>, Arc<CancelRequestWait>),
+            SendMysql(Arc<veqsql_core::drivers::MysqlCancellation>, Arc<CancelRequestWait>),
         }
         let action = {
             let mut active = self.active_sql.lock().await;
@@ -1305,7 +1305,7 @@ impl AppState {
         &self,
         id: &str,
         execution_id: &str,
-        cancel: Option<safesql_core::drivers::PgCancellation>,
+        cancel: Option<veqsql_core::drivers::PgCancellation>,
     ) {
         if let Some(run) = self.active_sql.lock().await.get_mut(id) {
             if run.execution_id == execution_id {
@@ -1315,7 +1315,7 @@ impl AppState {
     }
     async fn attach_mysql_cancellation(
         &self, id: &str, execution_id: &str,
-        cancel: Option<safesql_core::drivers::MysqlCancellation>,
+        cancel: Option<veqsql_core::drivers::MysqlCancellation>,
     ) {
         if let Some(run) = self.active_sql.lock().await.get_mut(id) {
             if run.execution_id == execution_id {
@@ -1376,7 +1376,7 @@ impl AppState {
         &self,
         id: &str,
         execution_id: &str,
-        terminator: Option<safesql_core::experimental_odbc_worker::WorkerTerminator>,
+        terminator: Option<veqsql_core::experimental_odbc_worker::WorkerTerminator>,
     ) {
         if let Some(active) = self.active_sql.lock().await.get_mut(id) {
             if active.execution_id == execution_id {
@@ -1639,13 +1639,13 @@ fn mark_cancel_outcome_unknown(outcomes: &mut Vec<StmtOutcome>) {
                 _ => String::new(),
             };
             *last = StmtOutcome::Err {
-                message: safesql_core::Error::CancellationOutcomeUnknown.to_string(),
+                message: veqsql_core::Error::CancellationOutcomeUnknown.to_string(),
                 statement,
                 cancelled: false,
             };
         }
         None => outcomes.push(StmtOutcome::Err {
-            message: safesql_core::Error::CancellationOutcomeUnknown.to_string(),
+            message: veqsql_core::Error::CancellationOutcomeUnknown.to_string(),
             statement: String::new(),
             cancelled: false,
         }),
@@ -1701,12 +1701,12 @@ struct AutomaticComparisonRef {
     before_index: usize,
     after_index: usize,
     keys: Vec<usize>,
-    comparison: safesql_core::comparison::Comparison,
+    comparison: veqsql_core::comparison::Comparison,
 }
 
 fn append_automatic_comparisons(
     outcomes: &mut Vec<StmtOutcome>,
-    comparisons: Vec<(String, safesql_core::write_review::ComparedWrite)>,
+    comparisons: Vec<(String, veqsql_core::write_review::ComparedWrite)>,
 ) -> Vec<AutomaticComparisonRef> {
     comparisons.into_iter().map(|(statement, compared)| {
         let before_index=outcomes.len();
@@ -1751,7 +1751,7 @@ async fn macro_history_config(st: &AppState) -> CmdResult<ConnConfig> {
     let path = dir.join("macro-history.sqlite3");
     let database = path.to_str().ok_or("Macro history path is unavailable")?;
     Ok(ConnConfig { id: MACRO_HISTORY_ID.into(), name: MACRO_HISTORY_NAME.into(),
-        kind: safesql_core::DbKind::Sqlite, host: String::new(), port: None,
+        kind: veqsql_core::DbKind::Sqlite, host: String::new(), port: None,
         database: database.into(), user: String::new(), odbc_conn_str: String::new(),
         read_only: true, ssl_mode: None, ssl_root_cert: None, default_schema: None, password: None })
 }
@@ -1774,7 +1774,7 @@ async fn saved_results_config(st: &AppState) -> CmdResult<ConnConfig> {
     Ok(ConnConfig {
         id: SAVED_RESULTS_ID.into(),
         name: SAVED_RESULTS_NAME.into(),
-        kind: safesql_core::DbKind::Sqlite,
+        kind: veqsql_core::DbKind::Sqlite,
         host: String::new(),
         port: None,
         database: database.into(),
@@ -1795,26 +1795,26 @@ async fn save_query_result(
     statement: Option<String>,
     indexes: Option<Vec<usize>>,
 ) -> CmdResult<()> {
-    safesql_core::saved_results::save_with_indexes(&saved_results_path(&st).await?, &name, &result, statement.as_deref(), indexes.as_deref().unwrap_or_default())
+    veqsql_core::saved_results::save_with_indexes(&saved_results_path(&st).await?, &name, &result, statement.as_deref(), indexes.as_deref().unwrap_or_default())
         .await
         .map_err(s)
 }
 
 #[tauri::command]
-async fn saved_result_info(st: State<'_, AppState>, name: String) -> CmdResult<Option<safesql_core::saved_results::SavedResultInfo>> {
-    safesql_core::saved_results::info(&saved_results_path(&st).await?, &name).await.map_err(s)
+async fn saved_result_info(st: State<'_, AppState>, name: String) -> CmdResult<Option<veqsql_core::saved_results::SavedResultInfo>> {
+    veqsql_core::saved_results::info(&saved_results_path(&st).await?, &name).await.map_err(s)
 }
 
 #[tauri::command]
 async fn delete_saved_result(st: State<'_, AppState>, name: String) -> CmdResult<()> {
-    safesql_core::saved_results::delete(&saved_results_path(&st).await?, &name)
+    veqsql_core::saved_results::delete(&saved_results_path(&st).await?, &name)
         .await
         .map_err(s)
 }
 
 #[tauri::command]
 async fn format_result_sql(name: String, result: QueryResult) -> CmdResult<String> {
-    tauri::async_runtime::spawn_blocking(move || safesql_core::saved_results::export_sql(&name, &result))
+    tauri::async_runtime::spawn_blocking(move || veqsql_core::saved_results::export_sql(&name, &result))
         .await
         .map_err(s)?
         .map_err(s)
@@ -1828,12 +1828,12 @@ async fn format_result_dml(
     columns: Vec<String>,
     rows: Vec<Vec<Value>>,
     selected: Vec<usize>,
-    operation: safesql_core::result_keys::dml::Operation,
+    operation: veqsql_core::result_keys::dml::Operation,
 ) -> CmdResult<String> {
     let slot = st.session_slot(&id).await;
     let mut guard = slot.try_lock().map_err(|_| "同じ接続で別のSQLが実行中です".to_owned())?;
     let session = guard.as_mut().ok_or("未接続です")?;
-    safesql_core::result_keys::dml::format_selection(session, &statement, &columns, &rows, &selected, operation)
+    veqsql_core::result_keys::dml::format_selection(session, &statement, &columns, &rows, &selected, operation)
         .await
         .map_err(s)
 }
@@ -1890,7 +1890,7 @@ async fn oracle_odbc_drivers() -> CmdResult<Vec<String>> {
     }
     #[cfg(all(windows, not(feature = "packaged-odbc-worker")))]
     {
-        safesql_core::drivers::oracle_odbc_drivers().map_err(s)
+        veqsql_core::drivers::oracle_odbc_drivers().map_err(s)
     }
     #[cfg(not(windows))]
     {
@@ -1940,20 +1940,20 @@ const MACOS_ODBC_UNAVAILABLE: &str = "この版のAccess・Oracle・ODBC接続�
 const MACOS_SQL_SERVER_USER_REQUIRED: &str =
     "macOSでSQL Serverに接続するにはSQL Server認証のユーザー名を入力してください";
 
-fn validate_desktop_connection(config: &ConnConfig) -> safesql_core::Result<()> {
+fn validate_desktop_connection(config: &ConnConfig) -> veqsql_core::Result<()> {
     if cfg!(target_os = "macos")
-        && config.kind == safesql_core::DbKind::Odbc
-        && safesql_core::direct_db_kind(config).is_none()
+        && config.kind == veqsql_core::DbKind::Odbc
+        && veqsql_core::direct_db_kind(config).is_none()
     {
-        return Err(safesql_core::Error::Unsupported(
+        return Err(veqsql_core::Error::Unsupported(
             MACOS_ODBC_UNAVAILABLE.into(),
         ));
     }
     if cfg!(target_os = "macos")
-        && config.kind == safesql_core::DbKind::Mssql
+        && config.kind == veqsql_core::DbKind::Mssql
         && config.user.trim().is_empty()
     {
-        return Err(safesql_core::Error::Connect(
+        return Err(veqsql_core::Error::Connect(
             MACOS_SQL_SERVER_USER_REQUIRED.into(),
         ));
     }
@@ -1965,38 +1965,38 @@ const RELEASE_ODBC_RESTRICTION: &str =
     "このリリースではAccessとOracleの接続設定に対応しています。汎用ODBC、DSN、未対応の接続属性は利用できません";
 
 #[cfg(all(windows, feature = "release-safe"))]
-fn validate_release_connection(config: &ConnConfig) -> safesql_core::Result<()> {
+fn validate_release_connection(config: &ConnConfig) -> veqsql_core::Result<()> {
     #[cfg(feature = "direct-worker")]
-    if safesql_core::direct_db_kind(config).is_some() {
+    if veqsql_core::direct_db_kind(config).is_some() {
         return Ok(());
     }
-    if config.kind == safesql_core::DbKind::Odbc
-        && !safesql_core::drivers::release_is_supported_access(config)
-        && !safesql_core::drivers::release_is_supported_oracle(config)
+    if config.kind == veqsql_core::DbKind::Odbc
+        && !veqsql_core::drivers::release_is_supported_access(config)
+        && !veqsql_core::drivers::release_is_supported_oracle(config)
     {
-        return Err(safesql_core::Error::Connect(
+        return Err(veqsql_core::Error::Connect(
             RELEASE_ODBC_RESTRICTION.into(),
         ));
     }
     Ok(())
 }
 
-async fn open_application_session(config: ConnConfig) -> safesql_core::Result<Session> {
+async fn open_application_session(config: ConnConfig) -> veqsql_core::Result<Session> {
     validate_desktop_connection(&config)?;
     #[cfg(feature = "direct-worker")]
-    if safesql_core::direct_db_kind(&config).is_some() {
+    if veqsql_core::direct_db_kind(&config).is_some() {
         return Session::open(config).await;
     }
     #[cfg(all(windows, feature = "release-safe"))]
     validate_release_connection(&config)?;
     #[cfg(all(windows, feature = "experimental-odbc-worker"))]
-    if safesql_core::drivers::experimental_is_access(&config)
-        || safesql_core::drivers::experimental_is_oracle(&config)
+    if veqsql_core::drivers::experimental_is_access(&config)
+        || veqsql_core::drivers::experimental_is_oracle(&config)
     {
         #[cfg(feature = "packaged-odbc-worker")]
         {
             let exe = std::env::current_exe().map_err(|_| {
-                safesql_core::Error::Connect("ODBCワーカーの場所を確認できません".into())
+                veqsql_core::Error::Connect("ODBCワーカーの場所を確認できません".into())
             })?;
             return open_packaged_odbc_session(config, &exe).await;
         }
@@ -2014,19 +2014,19 @@ async fn open_application_session(config: ConnConfig) -> safesql_core::Result<Se
 async fn open_packaged_odbc_session(
     config: ConnConfig,
     exe: &std::path::Path,
-) -> safesql_core::Result<Session> {
+) -> veqsql_core::Result<Session> {
     let path = packaged_worker_path(exe)?;
     open_experimental_supported_session(config, &path).await
 }
 
 #[cfg(all(windows, feature = "packaged-odbc-worker"))]
-fn packaged_worker_path(exe: &std::path::Path) -> safesql_core::Result<PathBuf> {
+fn packaged_worker_path(exe: &std::path::Path) -> veqsql_core::Result<PathBuf> {
     let path = exe
         .parent()
-        .ok_or_else(|| safesql_core::Error::Connect("ODBCワーカーの場所を確認できません".into()))?
+        .ok_or_else(|| veqsql_core::Error::Connect("ODBCワーカーの場所を確認できません".into()))?
         .join("VeqSqlOdbcWorker.exe");
     if !path.is_file() {
-        return Err(safesql_core::Error::Connect(
+        return Err(veqsql_core::Error::Connect(
             "ODBCワーカーが見つかりません。アプリを再インストールしてください".into(),
         ));
     }
@@ -2037,11 +2037,11 @@ fn packaged_worker_path(exe: &std::path::Path) -> safesql_core::Result<PathBuf> 
 async fn open_experimental_supported_session(
     config: ConnConfig,
     path: &std::path::Path,
-) -> safesql_core::Result<Session> {
-    if !safesql_core::drivers::experimental_is_access(&config)
-        && !safesql_core::drivers::experimental_is_oracle(&config)
+) -> veqsql_core::Result<Session> {
+    if !veqsql_core::drivers::experimental_is_access(&config)
+        && !veqsql_core::drivers::experimental_is_oracle(&config)
     {
-        return Err(safesql_core::Error::Config(
+        return Err(veqsql_core::Error::Config(
             "試作ワーカーはAccessまたはOracle専用です".into(),
         ));
     }
@@ -2052,9 +2052,9 @@ async fn open_experimental_supported_session(
 async fn open_experimental_access_session(
     config: ConnConfig,
     path: &std::path::Path,
-) -> safesql_core::Result<Session> {
-    if !safesql_core::drivers::experimental_is_access(&config) {
-        return Err(safesql_core::Error::Config(
+) -> veqsql_core::Result<Session> {
+    if !veqsql_core::drivers::experimental_is_access(&config) {
+        return Err(veqsql_core::Error::Config(
             "試作ワーカーはAccess専用です".into(),
         ));
     }
@@ -2068,10 +2068,10 @@ async fn probe_connection(mut config: ConnConfig, password: Option<String>) -> C
     let mut session = open_application_session(config)
         .await
         .map_err(|error| match error {
-            safesql_core::Error::Connect(message) if matches!(message.as_str(), safesql_core::config::TLS_CA_ERROR | safesql_core::config::TLS_VERIFY_ERROR) => message,
+            veqsql_core::Error::Connect(message) if matches!(message.as_str(), veqsql_core::config::TLS_CA_ERROR | veqsql_core::config::TLS_VERIFY_ERROR) => message,
             #[cfg(all(windows, feature = "release-safe"))]
-            safesql_core::Error::Connect(message) if message == RELEASE_ODBC_RESTRICTION => message,
-            safesql_core::Error::Connect(message) if message.starts_with("tnsnames.ora:") || message == "ODBCワーカーが見つかりません。アプリを再インストールしてください" || message == "ODBCワーカーの場所を確認できません" || message == "このAccessドライバーではファイルパスにセミコロン、波括弧、前後の空白を使用できません" || message == "このOracleドライバーではパスワードにセミコロン、波括弧、前後の空白を使用できません" || message == "Oracleユーザー名に使用できない文字があります" || message == "Oracle接続先に使用できない文字があります" || message == "パスワードに使用できない文字があります" => message,
+            veqsql_core::Error::Connect(message) if message == RELEASE_ODBC_RESTRICTION => message,
+            veqsql_core::Error::Connect(message) if message.starts_with("tnsnames.ora:") || message == "ODBCワーカーが見つかりません。アプリを再インストールしてください" || message == "ODBCワーカーの場所を確認できません" || message == "このAccessドライバーではファイルパスにセミコロン、波括弧、前後の空白を使用できません" || message == "このOracleドライバーではパスワードにセミコロン、波括弧、前後の空白を使用できません" || message == "Oracleユーザー名に使用できない文字があります" || message == "Oracle接続先に使用できない文字があります" || message == "パスワードに使用できない文字があります" => message,
             _ => "接続できませんでした。接続先と認証情報を確認してください".to_string(),
         })?;
     let result = session
@@ -2199,7 +2199,7 @@ async fn delete_connection(st: State<'_, AppState>, id: String) -> CmdResult<()>
 // ---------- 接続 ----------
 
 #[tauri::command]
-async fn connect(st: State<'_, AppState>, id: String) -> CmdResult<safesql_core::config::TlsState> {
+async fn connect(st: State<'_, AppState>, id: String) -> CmdResult<veqsql_core::config::TlsState> {
     let slot = st.session_slot(&id).await;
     let mut session = slot.lock().await;
     if let Some(session) = session.as_ref() {
@@ -2209,14 +2209,14 @@ async fn connect(st: State<'_, AppState>, id: String) -> CmdResult<safesql_core:
         let cfg = saved_results_config(&st).await?;
         let path = Path::new(&cfg.database);
         if !path.is_file() {
-            safesql_core::saved_results::initialize(path).await.map_err(s)?;
+            veqsql_core::saved_results::initialize(path).await.map_err(s)?;
         }
         cfg
     } else if cfg!(feature = "pro-macros") && id == "__veqsql_macro_history" {
         #[cfg(feature = "pro-macros")]
         {
             let cfg = macro_history_config(&st).await?;
-            safesql_core::macro_history::initialize(Path::new(&cfg.database)).await?;
+            veqsql_core::macro_history::initialize(Path::new(&cfg.database)).await?;
             cfg
         }
         #[cfg(not(feature = "pro-macros"))]
@@ -2268,14 +2268,14 @@ async fn resolve_federated_sources(st: State<'_, AppState>, id: String, sql: Str
     #[cfg(feature = "pro-macros")]
     configs.push(macro_history_config(&st).await?);
     let selected = configs.iter().find(|config| config.id == id).ok_or("接続設定が見つかりません")?;
-    if !safesql_core::federated_names::uses_registered_connection(&sql, selected, &configs) {
+    if !veqsql_core::federated_names::uses_registered_connection(&sql, selected, &configs) {
         return Ok(Vec::new());
     }
     resolve_federated_source_ids(&sql, &configs)
 }
 
 fn resolve_federated_source_ids(sql: &str, configs: &[ConnConfig]) -> CmdResult<Vec<String>> {
-    let sources = safesql_core::federated_dml::discover_sources(sql).map_err(s)?;
+    let sources = veqsql_core::federated_dml::discover_sources(sql).map_err(s)?;
     let mut ids = Vec::new();
     let mut identities = HashMap::new();
     for source in sources {
@@ -2320,7 +2320,7 @@ async fn run_federated_sql(
     params: Vec<Param>,
 ) -> CmdResult<FederatedOutcome> {
     ensure_federation_available()?;
-    if safesql_core::federated_dml::plan(&sql)
+    if veqsql_core::federated_dml::plan(&sql)
         .map_err(s)?
         .is_some()
     {
@@ -2428,7 +2428,7 @@ async fn run_federated_inner_mode(
     params: Vec<Param>,
     action: FederatedAction,
 ) -> CmdResult<FederatedOutcome> {
-    let sources = safesql_core::federated_dml::discover_sources(&sql).map_err(s)?;
+    let sources = veqsql_core::federated_dml::discover_sources(&sql).map_err(s)?;
     if source_ids.is_empty() || source_ids.len() > 10 || !source_ids.contains(&id) {
         return Err("結合する接続の指定が不正です".into());
     }
@@ -2480,14 +2480,14 @@ async fn run_federated_inner_mode(
     }
     #[cfg(feature = "experimental-odbc-worker")]
     let cancellable = sessions.iter().all(|session| {
-        session.config.kind == safesql_core::DbKind::Sqlite
+        session.config.kind == veqsql_core::DbKind::Sqlite
             || session.experimental_terminator().is_some()
     });
     #[cfg(not(feature = "experimental-odbc-worker"))]
     let cancellable = sessions
         .iter()
-        .all(|session| session.config.kind == safesql_core::DbKind::Sqlite);
-    let mutation = safesql_core::federated_dml::plan(&sql).map_err(s)?;
+        .all(|session| session.config.kind == veqsql_core::DbKind::Sqlite);
+    let mutation = veqsql_core::federated_dml::plan(&sql).map_err(s)?;
     let target_index = mutation
         .as_ref()
         .map(|plan| {
@@ -2520,7 +2520,7 @@ async fn run_federated_inner_mode(
     }
     let cancellation = Arc::new(AtomicBool::new(false));
     let driver_cancel = if let Some(target) = target_index {
-        if sessions[target].config.kind == safesql_core::DbKind::Mssql { None }
+        if sessions[target].config.kind == veqsql_core::DbKind::Mssql { None }
         else { sessions[target].cancellation_flag() }
     } else {
         cancellable.then(|| cancellation.clone())
@@ -2537,9 +2537,9 @@ async fn run_federated_inner_mode(
         &id,
         &execution_id,
         vec![match mutation.as_ref().map(|p| p.operation) {
-            Some(safesql_core::result_apply::Operation::Insert) => "INSERT",
-            Some(safesql_core::result_apply::Operation::Update) => "UPDATE",
-            Some(safesql_core::result_apply::Operation::Delete) => "DELETE",
+            Some(veqsql_core::result_apply::Operation::Insert) => "INSERT",
+            Some(veqsql_core::result_apply::Operation::Update) => "UPDATE",
+            Some(veqsql_core::result_apply::Operation::Delete) => "DELETE",
             None => "SELECT",
         }],
     )
@@ -2547,7 +2547,7 @@ async fn run_federated_inner_mode(
     let stage = Arc::new(AtomicUsize::new(0));
     st.attach_federated_stage(&id, &execution_id, stage.clone())
         .await;
-    let activity = Arc::new(safesql_core::federated::FederatedActivity::default());
+    let activity = Arc::new(veqsql_core::federated::FederatedActivity::default());
     let postgres_requested_index = Arc::new(AtomicUsize::new(0));
     st.attach_federated_postgres(
         &id,
@@ -2582,14 +2582,14 @@ async fn run_federated_inner_mode(
     progress.store(1, Ordering::Release);
     let mut prepared_preview = None;
     let result = match action {
-        FederatedAction::Preview if mutation.is_some() => safesql_core::federated_dml::prepare(
+        FederatedAction::Preview if mutation.is_some() => veqsql_core::federated_dml::prepare(
             &sql,
             &params,
             &mut sessions,
             cancellation.clone(),
             100_000,
             64 * 1024 * 1024,
-            safesql_core::types::DEFAULT_MAX_ROWS,
+            veqsql_core::types::DEFAULT_MAX_ROWS,
             Some(stage),
             Some(activity),
         )
@@ -2601,7 +2601,7 @@ async fn run_federated_inner_mode(
         FederatedAction::Apply(prepared, _) => {
             let index = target_index.ok_or("更新先を確認できません")?;
             stage.store(4, Ordering::Release);
-            safesql_core::federated_dml::apply_prepared_with_activity(
+            veqsql_core::federated_dml::apply_prepared_with_activity(
                 sessions[index],
                 prepared,
                 cancellation.clone(),
@@ -2611,14 +2611,14 @@ async fn run_federated_inner_mode(
             .await
         }
         _ => {
-            safesql_core::federated_dml::execute(
+            veqsql_core::federated_dml::execute(
                 &sql,
                 &params,
                 &mut sessions,
                 cancellation.clone(),
                 100_000,
                 64 * 1024 * 1024,
-                safesql_core::types::DEFAULT_MAX_ROWS,
+                veqsql_core::types::DEFAULT_MAX_ROWS,
                 Some(stage),
                 Some(activity),
             )
@@ -2729,7 +2729,7 @@ async fn run_federated_inner_mode(
             cancelled: true,
         },
         Err(error) => StmtOutcome::Err {
-            cancelled: matches!(error, safesql_core::Error::Cancelled),
+            cancelled: matches!(error, veqsql_core::Error::Cancelled),
             message: error.to_string(),
             statement: sql,
         },
@@ -2756,15 +2756,15 @@ struct ApplyPreview {
 #[tauri::command]
 async fn prepare_result_apply(
     st: State<'_, AppState>,
-    request: safesql_core::result_apply::Request,
+    request: veqsql_core::result_apply::Request,
 ) -> CmdResult<ApplyPreview> {
     prepare_result_apply_inner(st.inner(), request).await
 }
 async fn prepare_result_apply_inner(
     st: &AppState,
-    request: safesql_core::result_apply::Request,
+    request: veqsql_core::result_apply::Request,
 ) -> CmdResult<ApplyPreview> {
-    safesql_core::result_apply::validate(&request).map_err(s)?;
+    veqsql_core::result_apply::validate(&request).map_err(s)?;
     let slot = st.session_slot(&request.target_id).await;
     let mut guard = try_sql_session(&slot)?;
     let session = guard.as_mut().ok_or("接続されていません")?;
@@ -2774,7 +2774,7 @@ async fn prepare_result_apply_inner(
     if session.in_transaction() || session.transaction_state_uncertain() {
         return Err("反映先の状態が変わりました。接続とトランザクションを確認してください".into());
     }
-    let sql = safesql_core::result_apply::prepared_statement(session, &request)
+    let sql = veqsql_core::result_apply::prepared_statement(session, &request)
         .await
         .map_err(s)?;
     let config = session_fingerprint(session)?;
@@ -2871,9 +2871,9 @@ async fn apply_result_plan_inner(
     )
     .await;
     let kind = match plan.request.operation {
-        safesql_core::result_apply::Operation::Insert => "INSERT",
-        safesql_core::result_apply::Operation::Update => "UPDATE",
-        safesql_core::result_apply::Operation::Delete => "DELETE",
+        veqsql_core::result_apply::Operation::Insert => "INSERT",
+        veqsql_core::result_apply::Operation::Update => "UPDATE",
+        veqsql_core::result_apply::Operation::Delete => "DELETE",
     };
     st.attach_execution_kinds(&id, &execution_id, vec![kind])
         .await;
@@ -2883,7 +2883,7 @@ async fn apply_result_plan_inner(
     st.attach_terminator(&id, &execution_id, session.experimental_terminator())
         .await;
     let started = Instant::now();
-    let mut result = safesql_core::result_apply::apply_checked(
+    let mut result = veqsql_core::result_apply::apply_checked(
         session,
         &plan.request,
         Some(&plan.sql),
@@ -2893,10 +2893,10 @@ async fn apply_result_plan_inner(
     let (requested, forced) = st.finish_execution(&id, &driver, &cancellation).await;
     if requested && result.is_ok() {
         result = match session.rollback().await {
-            Ok(()) => Err(safesql_core::Error::Sql(
+            Ok(()) => Err(veqsql_core::Error::Sql(
                 "停止要求のためロールバックしました".into(),
             )),
-            Err(_) => Err(safesql_core::Error::Transaction(
+            Err(_) => Err(veqsql_core::Error::Transaction(
                 "停止後のロールバックを確認できません。接続とDBの内容を確認してください".into(),
             )),
         };
@@ -2917,7 +2917,7 @@ async fn apply_result_plan_inner(
         },
     };
     let mut outcomes = vec![outcome];
-    if requested && session.config.kind == safesql_core::DbKind::Postgres {
+    if requested && session.config.kind == veqsql_core::DbKind::Postgres {
         mark_postgres_cancel_outcome(session, &mut outcomes);
     }
     #[cfg(feature = "experimental-odbc-worker")]
@@ -2955,7 +2955,7 @@ async fn run_sql(
 ) -> CmdResult<ScriptOutcome> {
     check_sql_tab_kind(tab_kind.as_deref())?;
     run_sql_inner_with_review(st.inner(), id, execution_id, sql, params, None,
-        Some((review_channel, safesql_core::write_review::ReviewLimit::from_saved(review_limit.as_ref()), reject_unverified.unwrap_or(false), production_review.unwrap_or(false))), automatic_writes.unwrap_or(false)).await
+        Some((review_channel, veqsql_core::write_review::ReviewLimit::from_saved(review_limit.as_ref()), reject_unverified.unwrap_or(false), production_review.unwrap_or(false))), automatic_writes.unwrap_or(false)).await
 }
 
 fn check_sql_tab_kind(kind: Option<&str>) -> CmdResult<()> {
@@ -3026,7 +3026,7 @@ async fn run_sql_inner_with_review(
     mut sql: String,
     params: Vec<Param>,
     comparison: Option<ComparisonReplay>,
-    review_channel: Option<(tauri::ipc::Channel<serde_json::Value>, safesql_core::write_review::ReviewLimit, bool, bool)>,
+    review_channel: Option<(tauri::ipc::Channel<serde_json::Value>, veqsql_core::write_review::ReviewLimit, bool, bool)>,
     automatic_writes: bool,
 ) -> CmdResult<ScriptOutcome> {
     if automatic_writes && (review_channel.is_none() || comparison.is_some()) {
@@ -3041,7 +3041,7 @@ async fn run_sql_inner_with_review(
         match comparison {
             ComparisonReplay::LocalAccess(input) => {
                 for statement in input {
-                    validated.push(safesql_core::result_keys::dml::comparison_access_select(sess, &statement).await.map_err(s)?);
+                    validated.push(veqsql_core::result_keys::dml::comparison_access_select(sess, &statement).await.map_err(s)?);
                 }
             }
             ComparisonReplay::Legacy(input) => {
@@ -3058,7 +3058,7 @@ async fn run_sql_inner_with_review(
     let statements = sess.split_script(&sql);
     let statement_count = statements.len();
     let kinds:Vec<_>=statements.iter().map(|statement|sess.progress_statement_kind(statement)).collect();
-    let checkpoint_eligible=automatic_writes && matches!(sess.config.kind,safesql_core::DbKind::Sqlite|safesql_core::DbKind::Postgres) && !sess.config.read_only
+    let checkpoint_eligible=automatic_writes && matches!(sess.config.kind,veqsql_core::DbKind::Sqlite|veqsql_core::DbKind::Postgres) && !sess.config.read_only
         && kinds.iter().any(|kind|matches!(*kind,"INSERT"|"UPDATE"|"DELETE"))
         && kinds.iter().all(|kind|matches!(*kind,"SELECT"|"INSERT"|"UPDATE"|"DELETE"));
     if checkpoint_eligible { sess.prepare_delivery_checkpoint().await.map_err(s)?; }
@@ -3094,7 +3094,7 @@ async fn run_sql_inner_with_review(
     let review_expired = Arc::new(AtomicBool::new(false));
     let mut pending_comparisons = Vec::new();
     let results = if let Some((channel, limit, reject_unverified, production_review)) = review_channel {
-        let mut review = |preview: safesql_core::write_review::Preview| {
+        let mut review = |preview: veqsql_core::write_review::Preview| {
             let channel = channel.clone();
             let id = id.clone();
             let execution_id = execution_id.clone();
@@ -3149,7 +3149,7 @@ async fn run_sql_inner_with_review(
             Box::pin(task) as std::pin::Pin<Box<dyn std::future::Future<Output = bool> + Send>>
         };
         if automatic_writes {
-            use safesql_core::write_review::AutomaticWriteResult;
+            use veqsql_core::write_review::AutomaticWriteResult;
             sess.run_script_with_automatic_write_comparison(&sql, &params, Some(progress.clone()), limit, reject_unverified, &mut review).await
                 .into_iter().map(|outcome| match outcome.result {
                     Ok(AutomaticWriteResult::Normal(result) | AutomaticWriteResult::Uncompared(result)) => Ok(result),
@@ -3175,10 +3175,10 @@ async fn run_sql_inner_with_review(
                 statement: statements.get(i).cloned().unwrap_or_default(),
             },
             Err(e) => StmtOutcome::Err {
-                cancelled: matches!(e, safesql_core::Error::Cancelled),
-                message: if matches!(e, safesql_core::Error::Cancelled) && review_expired.load(Ordering::Acquire) {
+                cancelled: matches!(e, veqsql_core::Error::Cancelled),
+                message: if matches!(e, veqsql_core::Error::Cancelled) && review_expired.load(Ordering::Acquire) {
                     "更新前確認の待ち時間が120秒を超えたため、このSQLと後続SQLを中止しました。".into()
-                } else if cancel.is_none() && matches!(e, safesql_core::Error::Cancelled) {
+                } else if cancel.is_none() && matches!(e, veqsql_core::Error::Cancelled) {
                     "停止要求により、このSQLと後続SQLは実行されませんでした".into()
                 } else {
                     e.to_string()
@@ -3194,11 +3194,11 @@ async fn run_sql_inner_with_review(
     if requested && mysql_can_cancel {
         mark_mysql_cancel_outcome(sess, &mut outcomes);
     }
-    if requested && sess.config.kind == safesql_core::DbKind::Mssql
+    if requested && sess.config.kind == veqsql_core::DbKind::Mssql
         && matches!(outcomes.last(), Some(StmtOutcome::Ok { .. })) {
         sess.mark_inflight_cancellation_uncertain().await;
         if let Some(StmtOutcome::Ok { statement, .. }) = outcomes.pop() {
-            outcomes.push(StmtOutcome::Err { message: safesql_core::Error::CancellationOutcomeUnknown.to_string(), statement, cancelled: false });
+            outcomes.push(StmtOutcome::Err { message: veqsql_core::Error::CancellationOutcomeUnknown.to_string(), statement, cancelled: false });
         }
     }
     #[cfg(feature = "experimental-odbc-worker")]
@@ -3357,7 +3357,7 @@ async fn explain_sql(
     let mut guard = try_sql_session(&slot)?;
     let sess = guard.as_mut().ok_or("未接続です")?;
     let plan = sess.explain_statement(&sql).map_err(s)?;
-    let cancel = if sess.config.kind == safesql_core::DbKind::Mssql { None } else { sess.cancellation_flag() };
+    let cancel = if sess.config.kind == veqsql_core::DbKind::Mssql { None } else { sess.cancellation_flag() };
     let postgres_cancel = sess.postgres_cancellation();
     let postgres_can_cancel = postgres_cancel.is_some();
     let mysql_cancel = sess.mysql_cancellation();
@@ -3397,8 +3397,8 @@ async fn explain_sql(
                 statement: format!("-- 実行計画\n{sql}"),
             },
             Err(e) => StmtOutcome::Err {
-                cancelled: matches!(e, safesql_core::Error::Cancelled),
-                message: if cancel.is_none() && matches!(e, safesql_core::Error::Cancelled) {
+                cancelled: matches!(e, veqsql_core::Error::Cancelled),
+                message: if cancel.is_none() && matches!(e, veqsql_core::Error::Cancelled) {
                     "停止要求により、このSQLと後続SQLは実行されませんでした".into()
                 } else {
                     e.to_string()
@@ -3479,7 +3479,7 @@ where
     F: for<'a> FnOnce(
         &'a mut Session,
     ) -> std::pin::Pin<
-        Box<dyn std::future::Future<Output = safesql_core::Result<()>> + Send + 'a>,
+        Box<dyn std::future::Future<Output = veqsql_core::Result<()>> + Send + 'a>,
     >,
 {
     with_session(st.inner(), id, f).await
@@ -3490,7 +3490,7 @@ where
     F: for<'a> FnOnce(
         &'a mut Session,
     ) -> std::pin::Pin<
-        Box<dyn std::future::Future<Output = safesql_core::Result<()>> + Send + 'a>,
+        Box<dyn std::future::Future<Output = veqsql_core::Result<()>> + Send + 'a>,
     >,
 {
     let slot = st.session_slot(id).await;
@@ -3521,7 +3521,7 @@ async fn list_children(
         .await
         .map_err(s)?;
     if id == SAVED_RESULTS_ID {
-        nodes.retain(|node| !safesql_core::saved_results::is_internal_table(&node.label));
+        nodes.retain(|node| !veqsql_core::saved_results::is_internal_table(&node.label));
     }
     Ok(nodes)
 }
@@ -3537,11 +3537,11 @@ async fn result_key_metadata(
     id: String,
     statement: String,
     columns: Vec<String>,
-) -> CmdResult<Option<Vec<Vec<safesql_core::result_keys::KeyMark>>>> {
+) -> CmdResult<Option<Vec<Vec<veqsql_core::result_keys::KeyMark>>>> {
     let slot = st.session_slot(&id).await;
     let Ok(mut guard) = slot.try_lock() else { return Ok(None) };
     let Some(session) = guard.as_mut() else { return Ok(None) };
-    Ok(safesql_core::result_keys::lookup(session, &statement, &columns).await)
+    Ok(veqsql_core::result_keys::lookup(session, &statement, &columns).await)
 }
 
 #[tauri::command]
@@ -3550,11 +3550,11 @@ async fn comparison_order_metadata(
     id: String,
     statement: String,
     columns: Vec<String>,
-) -> CmdResult<safesql_core::result_keys::ComparisonOrder> {
+) -> CmdResult<veqsql_core::result_keys::ComparisonOrder> {
     let slot = st.session_slot(&id).await;
     let Ok(mut guard) = slot.try_lock() else { return Ok(Default::default()) };
     let Some(session) = guard.as_mut() else { return Ok(Default::default()) };
-    Ok(safesql_core::result_keys::comparison_order(session, &statement, &columns).await)
+    Ok(veqsql_core::result_keys::comparison_order(session, &statement, &columns).await)
 }
 
 #[tauri::command]
@@ -3568,7 +3568,7 @@ async fn get_schema(st: State<'_, AppState>, id: String) -> CmdResult<Schema> {
         .await
         .map_err(s)?;
     if id == SAVED_RESULTS_ID {
-        schema.tables.retain(|(name, _)| !safesql_core::saved_results::is_internal_table(name));
+        schema.tables.retain(|(name, _)| !veqsql_core::saved_results::is_internal_table(name));
     }
     Ok(schema)
 }
@@ -3624,7 +3624,7 @@ async fn export_evidence_document(
     pairs: Vec<excel::EvidencePair>,
     separate_sheets: bool,
     metadata: Vec<excel::ExportMetadata>,
-    options: Vec<safesql_core::comparison::DisplayOptions>,
+    options: Vec<veqsql_core::comparison::DisplayOptions>,
     format: String,
     path: String,
     language: Option<excel::ExportLanguage>,
@@ -3657,13 +3657,13 @@ fn compare_evidence(
     before: QueryResult,
     after: QueryResult,
     keys: Vec<usize>,
-) -> CmdResult<safesql_core::comparison::Comparison> {
-    safesql_core::comparison::compare(&before, &after, &keys).map_err(s)
+) -> CmdResult<veqsql_core::comparison::Comparison> {
+    veqsql_core::comparison::compare(&before, &after, &keys).map_err(s)
 }
 
 #[cfg(windows)]
 fn remove_install_credentials(dir: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
-    let remove_for_profile = |profile: &std::path::Path| -> safesql_core::Result<()> {
+    let remove_for_profile = |profile: &std::path::Path| -> veqsql_core::Result<()> {
         for config in load_configs(&profile.join("connections.json"))? {
             config.restore_saved_password(None)?;
         }
@@ -3809,7 +3809,7 @@ fn main() {
             *st.config_path.blocking_lock() = dir.join("connections.json");
             *st.workspace_path.blocking_lock() = dir.join("workspace.db");
             if st.demo.is_none() {
-                tauri::async_runtime::spawn_blocking(|| { let _ = safesql_core::support_identity::load_or_create(); });
+                tauri::async_runtime::spawn_blocking(|| { let _ = veqsql_core::support_identity::load_or_create(); });
             }
             app.state::<file_commands::FileAccess>()
                 .configure(dir.join("recent_files.json"))
@@ -3999,7 +3999,7 @@ mod tests {
     #[cfg(feature = "pro-macros")]
     #[test]
     fn scheduled_tasks_are_unlimited_in_every_edition() {
-        assert!(matches!(super::macro_task_limit(), safesql_core::macro_schedule::TaskLimit::Unlimited));
+        assert!(matches!(super::macro_task_limit(), veqsql_core::macro_schedule::TaskLimit::Unlimited));
     }
 
     async fn procedure_lab_app_state() -> (std::sync::Arc<super::AppState>, String) {
@@ -4011,12 +4011,12 @@ mod tests {
             "sqlserver" => ("mssql", "sa"),
             _ => panic!("dedicated lab engine required"),
         };
-        let mut config: safesql_core::ConnConfig = serde_json::from_value(serde_json::json!({
+        let mut config: veqsql_core::ConnConfig = serde_json::from_value(serde_json::json!({
             "id":"procedure-app-lab", "name":"procedure-app-lab", "kind":kind,
             "host":"127.0.0.1", "port":port, "database":"veqsql_lab", "user":user, "ssl_mode":"require"
         })).unwrap();
         config.password = Some(std::env::var("VEQSQL_PROC_PASSWORD").unwrap());
-        let session = safesql_core::Session::open(config).await.expect("isolated lab connection");
+        let session = veqsql_core::Session::open(config).await.expect("isolated lab connection");
         let state = std::sync::Arc::new(super::AppState::default());
         *state.session_slot("procedure-app-lab").await.lock().await = Some(session);
         (state, engine)
@@ -4033,7 +4033,7 @@ mod tests {
             assert_eq!(out.outcomes.len(), 3);
             for (i, expected) in [7,8,42].iter().enumerate() {
                 let super::StmtOutcome::Ok { result, statement } = &out.outcomes[i] else { panic!("missing result {i}") };
-                assert_eq!(result.rows[0][0], safesql_core::Value::Int(*expected));
+                assert_eq!(result.rows[0][0], veqsql_core::Value::Int(*expected));
                 if i < 2 { assert_eq!(statement, call); } else { assert!(statement.contains("SELECT 42")); }
             }
         });
@@ -4072,16 +4072,16 @@ mod tests {
     }
     #[test]
     fn procedure_result_sets_expand_in_order_with_the_same_statement() {
-        let result = safesql_core::QueryResult {
+        let result = veqsql_core::QueryResult {
             columns: vec!["first".into()],
-            rows: vec![vec![safesql_core::Value::Int(7)]],
+            rows: vec![vec![veqsql_core::Value::Int(7)]],
             elapsed_ms: 42,
-            additional_results: vec![safesql_core::QueryResult {
+            additional_results: vec![veqsql_core::QueryResult {
                 columns: vec!["empty".into()],
                 ..Default::default()
-            }, safesql_core::QueryResult {
+            }, veqsql_core::QueryResult {
                 columns: vec!["second".into()],
-                rows: vec![vec![safesql_core::Value::Int(8)]],
+                rows: vec![vec![veqsql_core::Value::Int(8)]],
                 ..Default::default()
             }],
             ..Default::default()
@@ -4103,9 +4103,9 @@ mod tests {
             let dir = tempfile::tempdir().unwrap();
             let workspace = dir.path().join("workspace.sqlite");
             let store = dir.path().join("macro-queries.sqlite3");
-            let definition = safesql_core::macro_language::parse("veqsql-macro 2\nmacro \"m\"\nuse connection \"local\"\nrows = query \"q\"\n").unwrap();
-            safesql_core::macro_queries::create(&store, "q", "SELECT 1").await.unwrap();
-            safesql_core::macro_queries::set_connection_if_unchanged(&store, "q", "SELECT 1", None, Some("sql-server")).await.unwrap();
+            let definition = veqsql_core::macro_language::parse("veqsql-macro 2\nmacro \"m\"\nuse connection \"local\"\nrows = query \"q\"\n").unwrap();
+            veqsql_core::macro_queries::create(&store, "q", "SELECT 1").await.unwrap();
+            veqsql_core::macro_queries::set_connection_if_unchanged(&store, "q", "SELECT 1", None, Some("sql-server")).await.unwrap();
             let local:ConnConfig=serde_json::from_value(serde_json::json!({"id":"local", "name":"local", "kind":"sqlite", "database":"local.sqlite"})).unwrap();
             let mut server:ConnConfig=serde_json::from_value(serde_json::json!({"id":"sql-server", "name":"server", "kind":"mssql", "host":"", "user":"", "read_only":true})).unwrap();
             let result=super::check_macro_references_inner(&definition,&[local.clone(),server.clone()],&workspace).await.unwrap();
@@ -4126,17 +4126,17 @@ mod tests {
             let cfg=super::macro_history_config(&state).await.unwrap();
             assert!(cfg.read_only); assert_eq!(cfg.id,super::MACRO_HISTORY_ID);
             let path=std::path::Path::new(&cfg.database);
-            safesql_core::macro_history::initialize(path).await.unwrap();
-            let record=safesql_core::macro_history::RunRecord { run_id:"r1".into(),macro_id:"m".into(),macro_hash:vec![1;32],started_at:"2026-11-28T00:00:00Z".into(),timezone:"UTC".into() };
-            safesql_core::macro_history::start(path,&record).await.unwrap();
+            veqsql_core::macro_history::initialize(path).await.unwrap();
+            let record=veqsql_core::macro_history::RunRecord { run_id:"r1".into(),macro_id:"m".into(),macro_hash:vec![1;32],started_at:"2026-11-28T00:00:00Z".into(),timezone:"UTC".into() };
+            veqsql_core::macro_history::start(path,&record).await.unwrap();
             let mut session=super::open_application_session(cfg.clone()).await.unwrap();
-            safesql_core::macro_history::append_event_guarded(path,dir.path(),"r1","hello").await.unwrap();
+            veqsql_core::macro_history::append_event_guarded(path,dir.path(),"r1","hello").await.unwrap();
             let rows=session.run_script("SELECT message FROM macro_event",&[]).await;
-            assert_eq!(rows[0].as_ref().unwrap().rows[0][0],safesql_core::Value::Text("hello".into()));
+            assert_eq!(rows[0].as_ref().unwrap().rows[0][0],veqsql_core::Value::Text("hello".into()));
             assert!(session.run_script("DELETE FROM macro_event",&[]).await[0].is_err());
-            safesql_core::macro_history::append_event_guarded(path,dir.path(),"r1","after").await.unwrap();
+            veqsql_core::macro_history::append_event_guarded(path,dir.path(),"r1","after").await.unwrap();
             let rows=session.run_script("SELECT count(*) FROM macro_event",&[]).await;
-            assert_eq!(rows[0].as_ref().unwrap().rows[0][0],safesql_core::Value::Int(2));
+            assert_eq!(rows[0].as_ref().unwrap().rows[0][0],veqsql_core::Value::Int(2));
         });
     }
     #[cfg(feature = "pro-macros")]
@@ -4171,21 +4171,21 @@ mod tests {
             let state=AppState::default(); *state.workspace_path.lock().await=dir.path().join("workspace.db");
             let queries=dir.path().join("queries.sqlite");
             std::fs::write(&file,"veqsql-macro 2\nmacro \"m\"\nuse connection \"db\"\nrows = query \"q\"\n").unwrap();
-            safesql_core::macro_queries::create(&queries,"q","SELECT 1").await.unwrap();
+            veqsql_core::macro_queries::create(&queries,"q","SELECT 1").await.unwrap();
             let config:ConnConfig=serde_json::from_value(serde_json::json!({"id":"db-id","name":"db","kind":"sqlite","database":":memory:"})).unwrap();
-            let prepared=safesql_core::macro_execution::prepare_guarded_approval_for_zone(&file,"m",&registry,&queries,&[config.clone()],"UTC").await.unwrap();
-            safesql_core::macro_execution::confirm_approval_for_zone(prepared,&registry,&queries,&[1;32],&[config.clone()],"UTC").await.unwrap();
-            let snapshot=safesql_core::macro_registry::prepare_revocation(&registry,"m",&file).await.unwrap();
+            let prepared=veqsql_core::macro_execution::prepare_guarded_approval_for_zone(&file,"m",&registry,&queries,&[config.clone()],"UTC").await.unwrap();
+            veqsql_core::macro_execution::confirm_approval_for_zone(prepared,&registry,&queries,&[1;32],&[config.clone()],"UTC").await.unwrap();
+            let snapshot=veqsql_core::macro_registry::prepare_revocation(&registry,"m",&file).await.unwrap();
             state.pending_macro_revocations.lock().await.insert("one".into(),PendingMacroRevocation{snapshot,registry:registry.clone(),created:Instant::now()});
             confirm_macro_revocation_inner(&state,"one").await.unwrap();
             assert!(confirm_macro_revocation_inner(&state,"one").await.is_err());
-            let prepared=safesql_core::macro_execution::prepare_guarded_approval_for_zone(&file,"m",&registry,&queries,&[config.clone()],"UTC").await.unwrap();
-            safesql_core::macro_execution::confirm_approval_for_zone(prepared,&registry,&queries,&[1;32],&[config],"UTC").await.unwrap();
-            let snapshot=safesql_core::macro_registry::prepare_revocation(&registry,"m",&file).await.unwrap();
+            let prepared=veqsql_core::macro_execution::prepare_guarded_approval_for_zone(&file,"m",&registry,&queries,&[config.clone()],"UTC").await.unwrap();
+            veqsql_core::macro_execution::confirm_approval_for_zone(prepared,&registry,&queries,&[1;32],&[config],"UTC").await.unwrap();
+            let snapshot=veqsql_core::macro_registry::prepare_revocation(&registry,"m",&file).await.unwrap();
             state.pending_macro_revocations.lock().await.insert("expired".into(),PendingMacroRevocation{snapshot,registry:registry.clone(),created:Instant::now()-Duration::from_secs(121)});
             assert!(confirm_macro_revocation_inner(&state,"expired").await.is_err());
             assert!(confirm_macro_revocation_inner(&state,"expired").await.is_err());
-            assert!(safesql_core::macro_registry::load(&registry,"m").await.unwrap().is_some());
+            assert!(veqsql_core::macro_registry::load(&registry,"m").await.unwrap().is_some());
         });
     }
 
@@ -4198,16 +4198,16 @@ mod tests {
             let queries = dir.path().join("queries.sqlite");
             let registry = dir.path().join("registry.sqlite");
             std::fs::write(&file, "veqsql-macro 2\nmacro \"m\"\nuse connection \"db\"\nrows = query \"q\"\n").unwrap();
-            safesql_core::macro_queries::create(&queries, "q", "SELECT 1").await.unwrap();
+            veqsql_core::macro_queries::create(&queries, "q", "SELECT 1").await.unwrap();
             let config: ConnConfig = serde_json::from_value(serde_json::json!({
                 "id":"db-id", "name":"db", "kind":"sqlite", "database":":memory:"
             })).unwrap();
             let state = AppState::default();
-            let prepared = safesql_core::macro_execution::prepare_guarded_approval_for_zone(&file, "m", &registry, &queries, &[config.clone()],"UTC").await.unwrap();
+            let prepared = veqsql_core::macro_execution::prepare_guarded_approval_for_zone(&file, "m", &registry, &queries, &[config.clone()],"UTC").await.unwrap();
             state.pending_macro_approvals.lock().await.insert("one".into(), PendingMacroApproval {prepared, created:Instant::now()});
             assert!(take_macro_approval(&state, "one").await.is_ok());
             assert!(take_macro_approval(&state, "one").await.is_err());
-            let prepared = safesql_core::macro_execution::prepare_guarded_approval_for_zone(&file, "m", &registry, &queries, &[config],"UTC").await.unwrap();
+            let prepared = veqsql_core::macro_execution::prepare_guarded_approval_for_zone(&file, "m", &registry, &queries, &[config],"UTC").await.unwrap();
             state.pending_macro_approvals.lock().await.insert("expired".into(), PendingMacroApproval {prepared, created:Instant::now() - Duration::from_secs(121)});
             assert!(take_macro_approval(&state, "expired").await.is_err());
             assert!(take_macro_approval(&state, "expired").await.is_err());
@@ -4323,7 +4323,7 @@ mod tests {
             let StmtOutcome::Ok {result:before,..}=&outcome.outcomes[pair.before_index] else {panic!("before")};
             let StmtOutcome::Ok {result:after,..}=&outcome.outcomes[pair.after_index] else {panic!("after")};
             assert!(before.rows.is_empty());assert_eq!(after.rows.len(),2);
-            assert!(after.rows.iter().all(|row|row[1]==safesql_core::Value::Text("new".into())));
+            assert!(after.rows.iter().all(|row|row[1]==veqsql_core::Value::Text("new".into())));
             let instance=outcome.comparison_session.as_ref().unwrap();let token=outcome.comparison_token.as_ref().unwrap();
             assert!(slot.lock().await.as_mut().unwrap().commit().await.is_err());
             assert!(acknowledge_comparison_delivery_inner(&state,"insert-db",instance,"0").await.is_err());
@@ -4473,8 +4473,8 @@ mod tests {
                 rows:vec![vec![Value::Int(1),Value::Text("a".repeat(600_000))]],..Default::default() };
             let after=QueryResult { columns:before.columns.clone(),
                 rows:vec![vec![Value::Int(1),Value::Text("b".repeat(600_000))]],..Default::default() };
-            let comparison=safesql_core::comparison::compare(&before,&after,&[0]).unwrap();
-            let compared=safesql_core::write_review::ComparedWrite {result:QueryResult::default(),before,after,keys:vec![0],comparison};
+            let comparison=veqsql_core::comparison::compare(&before,&after,&[0]).unwrap();
+            let compared=veqsql_core::write_review::ComparedWrite {result:QueryResult::default(),before,after,keys:vec![0],comparison};
             let mut outcomes=vec![StmtOutcome::Ok {result:QueryResult::default(),statement:"UPDATE item".into()}];
             let refs=append_automatic_comparisons(&mut outcomes,vec![("UPDATE item".into(),compared)]);
             let transfer=state.stage_transfer(&mut outcomes).await.expect("large snapshots require chunking");
@@ -4575,7 +4575,7 @@ mod tests {
                     .unwrap(),
                 [SAVED_RESULTS_ID]
             );
-            safesql_core::saved_results::initialize(Path::new(&config.database))
+            veqsql_core::saved_results::initialize(Path::new(&config.database))
                 .await
                 .unwrap();
             let mut session = open_application_session(config).await.unwrap();
@@ -4669,7 +4669,7 @@ mod tests {
                     let config = ConnConfig {
                         id: format!("concurrent-{i}"),
                         name: format!("接続{i}"),
-                        kind: safesql_core::DbKind::Sqlite,
+                        kind: veqsql_core::DbKind::Sqlite,
                         host: String::new(),
                         port: None,
                         database: ":memory:".into(),
@@ -4722,7 +4722,7 @@ mod tests {
             let mut config = ConnConfig {
                 id,
                 name: "資格情報試験".into(),
-                kind: safesql_core::DbKind::Sqlite,
+                kind: veqsql_core::DbKind::Sqlite,
                 host: String::new(),
                 port: None,
                 database: ":memory:".into(),
@@ -4757,7 +4757,7 @@ mod tests {
             let original = ConnConfig {
                 id: "settings-test".into(),
                 name: "元の接続".into(),
-                kind: safesql_core::DbKind::Sqlite,
+                kind: veqsql_core::DbKind::Sqlite,
                 host: String::new(),
                 port: None,
                 database: ":memory:".into(),
@@ -4869,7 +4869,7 @@ mod tests {
                     .remove(0)
                     .unwrap()
                     .rows[0][0],
-                safesql_core::Value::Int(2)
+                veqsql_core::Value::Int(2)
             );
             target.rollback().await.unwrap();
             assert_eq!(
@@ -4879,7 +4879,7 @@ mod tests {
                     .remove(0)
                     .unwrap()
                     .rows[0][0],
-                safesql_core::Value::Int(0)
+                veqsql_core::Value::Int(0)
             );
         });
     }
@@ -4893,17 +4893,17 @@ mod tests {
             for result in session.run_script("CREATE TABLE t(id integer primary key,label text);INSERT INTO t VALUES(1,'old')", &[]).await { result.unwrap(); }
             let slot = state.session_slot("apply-test").await;
             *slot.lock().await = Some(session);
-            let request = safesql_core::result_apply::Request {
+            let request = veqsql_core::result_apply::Request {
                 namespace: Vec::new(),
                 target_id: "apply-test".into(),
                 table: "t".into(),
-                operation: safesql_core::result_apply::Operation::Update,
+                operation: veqsql_core::result_apply::Operation::Update,
                 keys: vec![0],
                 result: QueryResult {
                     columns: vec!["id".into(), "label".into()],
                     rows: vec![vec![
-                        safesql_core::Value::Int(1),
-                        safesql_core::Value::Text("new".into()),
+                        veqsql_core::Value::Int(1),
+                        veqsql_core::Value::Text("new".into()),
                     ]],
                     ..Default::default()
                 },
@@ -4963,7 +4963,7 @@ mod tests {
                 .await
                 .remove(0)
                 .unwrap();
-            assert_eq!(check.rows[0][0], safesql_core::Value::Text("old".into()));
+            assert_eq!(check.rows[0][0], veqsql_core::Value::Text("old".into()));
             assert!(prepare_result_apply_inner(&state, request.clone())
                 .await
                 .is_err()); // busy
@@ -4980,15 +4980,15 @@ mod tests {
             let config: ConnConfig = serde_json::from_value(serde_json::json!({"id":"apply-expiry","name":"target","kind":"sqlite","database":":memory:"})).unwrap();
             let slot = state.session_slot("apply-expiry").await;
             *slot.lock().await = Some(Session::open(config).await.unwrap());
-            let request = safesql_core::result_apply::Request {
+            let request = veqsql_core::result_apply::Request {
                 namespace: Vec::new(),
                 target_id: "apply-expiry".into(),
                 table: "t".into(),
-                operation: safesql_core::result_apply::Operation::Insert,
+                operation: veqsql_core::result_apply::Operation::Insert,
                 keys: vec![],
                 result: QueryResult {
                     columns: vec!["id".into()],
-                    rows: vec![vec![safesql_core::Value::Int(1)]],
+                    rows: vec![vec![veqsql_core::Value::Int(1)]],
                     ..Default::default()
                 },
             };
@@ -5024,7 +5024,7 @@ mod tests {
         let mut config = ConnConfig {
             id: "release-test".into(),
             name: "test".into(),
-            kind: safesql_core::DbKind::Odbc,
+            kind: veqsql_core::DbKind::Odbc,
             host: String::new(),
             port: None,
             database: String::new(),
@@ -5054,7 +5054,7 @@ mod tests {
         let error =
             tauri::async_runtime::block_on(probe_connection(config.clone(), None)).unwrap_err();
         assert_eq!(error, RELEASE_ODBC_RESTRICTION);
-        config.kind = safesql_core::DbKind::Sqlite;
+        config.kind = veqsql_core::DbKind::Sqlite;
         assert!(validate_release_connection(&config).is_ok());
     }
 
@@ -5142,7 +5142,7 @@ mod tests {
             let config = ConnConfig {
                 id: "pg-delay".into(),
                 name: "pg-delay".into(),
-                kind: safesql_core::DbKind::Postgres,
+                kind: veqsql_core::DbKind::Postgres,
                 host: "127.0.0.1".into(),
                 port: Some(proxy_port),
                 database: "safesql_test".into(),
@@ -5248,7 +5248,7 @@ mod tests {
             let config = ConnConfig {
                 id: "race".into(),
                 name: "race".into(),
-                kind: safesql_core::DbKind::Sqlite,
+                kind: veqsql_core::DbKind::Sqlite,
                 host: String::new(),
                 port: None,
                 database: ":memory:".into(),
@@ -5314,7 +5314,7 @@ mod tests {
             let config = ConnConfig {
                 id: "a".into(),
                 name: "A".into(),
-                kind: safesql_core::DbKind::Postgres,
+                kind: veqsql_core::DbKind::Postgres,
                 host: "127.0.0.1".into(),
                 port: Some(port),
                 database: "safesql_test".into(),
@@ -5448,7 +5448,7 @@ mod tests {
             let config = ConnConfig {
                 id: "pg-locked".into(),
                 name: "pg-locked".into(),
-                kind: safesql_core::DbKind::Postgres,
+                kind: veqsql_core::DbKind::Postgres,
                 host: "127.0.0.1".into(),
                 port: Some(port),
                 database: "safesql_test".into(),
@@ -5539,7 +5539,7 @@ mod tests {
             let config = ConnConfig {
                 id: "pg-stop".into(),
                 name: "pg-stop".into(),
-                kind: safesql_core::DbKind::Postgres,
+                kind: veqsql_core::DbKind::Postgres,
                 host: "127.0.0.1".into(),
                 port: Some(port),
                 database: "safesql_test".into(),
@@ -5636,7 +5636,7 @@ mod tests {
             let config = ConnConfig {
                 id: "oracle-package".into(),
                 name: "oracle-package".into(),
-                kind: safesql_core::DbKind::Odbc,
+                kind: veqsql_core::DbKind::Odbc,
                 host: String::new(),
                 port: None,
                 database: String::new(),
@@ -5723,7 +5723,7 @@ mod tests {
             assert!(check
                 .warnings
                 .iter()
-                .any(|warning| warning == safesql_core::types::ORACLE_WORKER_TEXT_WARNING));
+                .any(|warning| warning == veqsql_core::types::ORACLE_WORKER_TEXT_WARNING));
             fresh
                 .run_script("DROP TABLE safesql_pack_stop PURGE", &[])
                 .await
@@ -5746,7 +5746,7 @@ mod tests {
             let config = ConnConfig {
                 id: "oracle-input".into(),
                 name: "oracle-input".into(),
-                kind: safesql_core::DbKind::Odbc,
+                kind: veqsql_core::DbKind::Odbc,
                 host: String::new(),
                 port: None,
                 database: String::new(),
@@ -5775,7 +5775,7 @@ mod tests {
                 .unwrap();
             let parameter = Param {
                 name: "text".into(),
-                ty: safesql_core::types::ParamType::Text,
+                ty: veqsql_core::types::ParamType::Text,
                 value: Some("日本語😀".into()),
             };
             session
@@ -5834,7 +5834,7 @@ mod tests {
             let config = ConnConfig {
                 id: "oracle-numeric".into(),
                 name: "oracle-numeric".into(),
-                kind: safesql_core::DbKind::Odbc,
+                kind: veqsql_core::DbKind::Odbc,
                 host: String::new(),
                 port: None,
                 database: String::new(),
@@ -5852,7 +5852,7 @@ mod tests {
             for result in session.run_script("CREATE TABLE safesql_pack_num (id NUMBER(19), amount NUMBER(38,10), missing NUMBER(38,10), label VARCHAR2(40)); INSERT INTO safesql_pack_num VALUES (9007199254740993, 1234567890123456789012345678.1234567891, NULL, '日本語'); INSERT INTO safesql_pack_num (id) VALUES (-9223372036854775808); INSERT INTO safesql_pack_num (id) VALUES (9223372036854775807); INSERT INTO safesql_pack_num (id,label) VALUES (3,UNISTR('\\65E5\\672C\\8A9E'))", &[]).await { result.unwrap(); }
             let text = Param {
                 name: "text".into(),
-                ty: safesql_core::types::ParamType::Text,
+                ty: veqsql_core::types::ParamType::Text,
                 value: Some("日本語".into()),
             };
             session
@@ -5872,7 +5872,7 @@ mod tests {
                     "SELECT id FROM safesql_pack_num WHERE id=:wanted",
                     vec![Param {
                         name: "wanted".into(),
-                        ty: safesql_core::types::ParamType::Int,
+                        ty: veqsql_core::types::ParamType::Int,
                         value: Some("9007199254740993".into()),
                     }],
                 ),
@@ -5887,7 +5887,7 @@ mod tests {
             for id in [3, 4, 9007199254740993i64] {
                 let parameter = Param {
                     name: "wanted".into(),
-                    ty: safesql_core::types::ParamType::Int,
+                    ty: veqsql_core::types::ParamType::Int,
                     value: Some(id.to_string()),
                 };
                 let diagnostic = session
@@ -5923,7 +5923,7 @@ mod tests {
             *state.session_slot("oracle-numeric").await.lock().await = Some(session);
             let parameter = Param {
                 name: "wanted".into(),
-                ty: safesql_core::types::ParamType::Int,
+                ty: veqsql_core::types::ParamType::Int,
                 value: Some("9007199254740993".into()),
             };
             let outcome = run_sql_inner(
@@ -5952,7 +5952,7 @@ mod tests {
             for expected in ["-9223372036854775808", "9223372036854775807"] {
                 let parameter = Param {
                     name: "wanted".into(),
-                    ty: safesql_core::types::ParamType::Int,
+                    ty: veqsql_core::types::ParamType::Int,
                     value: Some(expected.into()),
                 };
                 let boundary = run_sql_inner(
@@ -6011,7 +6011,7 @@ mod tests {
             let config = ConnConfig {
                 id: "access-compare".into(),
                 name: "専用Access".into(),
-                kind: safesql_core::DbKind::Odbc,
+                kind: veqsql_core::DbKind::Odbc,
                 host: String::new(),
                 port: None,
                 database: String::new(),
@@ -6132,7 +6132,7 @@ mod tests {
             let config = ConnConfig {
                 id: "package-test".into(),
                 name: "package-test".into(),
-                kind: safesql_core::DbKind::Odbc,
+                kind: veqsql_core::DbKind::Odbc,
                 host: String::new(),
                 port: None,
                 database: String::new(),
@@ -6163,7 +6163,7 @@ mod tests {
             assert!(!result
                 .warnings
                 .iter()
-                .any(|warning| warning == safesql_core::types::ORACLE_WORKER_TEXT_WARNING));
+                .any(|warning| warning == veqsql_core::types::ORACLE_WORKER_TEXT_WARNING));
             session.experimental_shutdown().await.unwrap();
         });
     }
@@ -6181,7 +6181,7 @@ mod tests {
             let config = ConnConfig {
                 id: "a".into(),
                 name: "A".into(),
-                kind: safesql_core::DbKind::Odbc,
+                kind: veqsql_core::DbKind::Odbc,
                 host: String::new(),
                 port: None,
                 database: String::new(),
@@ -6257,7 +6257,7 @@ mod tests {
             let config = ConnConfig {
                 id: "a".into(),
                 name: "A".into(),
-                kind: safesql_core::DbKind::Odbc,
+                kind: veqsql_core::DbKind::Odbc,
                 host: String::new(),
                 port: None,
                 database: String::new(),
@@ -6502,7 +6502,7 @@ mod tests {
         let config = ConnConfig {
             id: id.into(),
             name: name.into(),
-            kind: safesql_core::DbKind::Sqlite,
+            kind: veqsql_core::DbKind::Sqlite,
             host: String::new(),
             port: None,
             database: ":memory:".into(),
@@ -6530,7 +6530,7 @@ mod tests {
             let config = ConnConfig {
                 id: "a".into(),
                 name: "A".into(),
-                kind: safesql_core::DbKind::Odbc,
+                kind: veqsql_core::DbKind::Odbc,
                 host: String::new(),
                 port: None,
                 database: String::new(),
@@ -6645,7 +6645,7 @@ mod tests {
         let make = |id: &str, name: &str| ConnConfig {
             id: id.into(),
             name: name.into(),
-            kind: safesql_core::DbKind::Sqlite,
+            kind: veqsql_core::DbKind::Sqlite,
             host: String::new(),
             port: None,
             database: ":memory:".into(),
@@ -6834,7 +6834,7 @@ mod tests {
             let config = ConnConfig {
                 id: "oracle-tauri".into(),
                 name: "oracle-tauri".into(),
-                kind: safesql_core::DbKind::Odbc,
+                kind: veqsql_core::DbKind::Odbc,
                 host: String::new(),
                 port: None,
                 database: String::new(),
@@ -7016,7 +7016,7 @@ mod tests {
             let config = ConnConfig {
                 id: "discard-test".into(),
                 name: "discard-test".into(),
-                kind: safesql_core::DbKind::Odbc,
+                kind: veqsql_core::DbKind::Odbc,
                 host: String::new(),
                 port: None,
                 database: String::new(),
@@ -7071,7 +7071,7 @@ mod tests {
             let config = ConnConfig {
                 id: "lock-tauri".into(),
                 name: "lock-tauri".into(),
-                kind: safesql_core::DbKind::Odbc,
+                kind: veqsql_core::DbKind::Odbc,
                 host: String::new(),
                 port: None,
                 database: String::new(),
@@ -7177,7 +7177,7 @@ mod tests {
             let config = ConnConfig {
                 id: "race".into(),
                 name: "race".into(),
-                kind: safesql_core::DbKind::Sqlite,
+                kind: veqsql_core::DbKind::Sqlite,
                 host: String::new(),
                 port: None,
                 database: ":memory:".into(),
@@ -7211,7 +7211,7 @@ mod tests {
             let config = ConnConfig {
                 id: "force-tauri".into(),
                 name: "force-tauri".into(),
-                kind: safesql_core::DbKind::Odbc,
+                kind: veqsql_core::DbKind::Odbc,
                 host: String::new(),
                 port: None,
                 database: String::new(),
@@ -7317,7 +7317,7 @@ mod tests {
             let config = ConnConfig {
                 id: "worker-tauri".into(),
                 name: "worker-tauri".into(),
-                kind: safesql_core::DbKind::Odbc,
+                kind: veqsql_core::DbKind::Odbc,
                 host: String::new(),
                 port: None,
                 database: String::new(),
@@ -7389,7 +7389,7 @@ mod tests {
             let config = ConnConfig {
                 id: "compare".into(),
                 name: "compare".into(),
-                kind: safesql_core::DbKind::Sqlite,
+                kind: veqsql_core::DbKind::Sqlite,
                 host: String::new(),
                 port: None,
                 database: ":memory:".into(),
@@ -7535,7 +7535,7 @@ mod tests {
             let make = |database: String| ConnConfig {
                 id: "probe-test".into(),
                 name: "probe".into(),
-                kind: safesql_core::DbKind::Sqlite,
+                kind: veqsql_core::DbKind::Sqlite,
                 host: String::new(),
                 port: None,
                 database,
@@ -7564,7 +7564,7 @@ mod tests {
             let config = ConnConfig {
                 id: "existing".into(),
                 name: "existing".into(),
-                kind: safesql_core::DbKind::Sqlite,
+                kind: veqsql_core::DbKind::Sqlite,
                 host: String::new(),
                 port: None,
                 database: ":memory:".into(),
@@ -7598,7 +7598,7 @@ mod tests {
                 .await
                 .remove(0)
                 .unwrap();
-            assert_eq!(result.rows, vec![vec![safesql_core::Value::Int(1)]]);
+            assert_eq!(result.rows, vec![vec![veqsql_core::Value::Int(1)]]);
         });
     }
 
@@ -7610,7 +7610,7 @@ mod tests {
             let config = ConnConfig {
                 id: "safesql-access-probe-test".into(),
                 name: "probe".into(),
-                kind: safesql_core::DbKind::Odbc,
+                kind: veqsql_core::DbKind::Odbc,
                 host: String::new(),
                 port: None,
                 database: String::new(),
@@ -7632,9 +7632,9 @@ mod tests {
     fn connection_probe_opens_and_closes_network_database() {
         tauri::async_runtime::block_on(async {
             let kind = match std::env::var("SAFESQL_PROBE_KIND").unwrap().as_str() {
-                "mysql" => safesql_core::DbKind::Mysql,
-                "postgres" => safesql_core::DbKind::Postgres,
-                "mssql" => safesql_core::DbKind::Mssql,
+                "mysql" => veqsql_core::DbKind::Mysql,
+                "postgres" => veqsql_core::DbKind::Postgres,
+                "mssql" => veqsql_core::DbKind::Mssql,
                 _ => panic!("テスト対象が不正です"),
             };
             let config = ConnConfig {
@@ -7711,7 +7711,7 @@ mod tests {
             let config = |id: &str| ConnConfig {
                 id: id.into(),
                 name: id.into(),
-                kind: safesql_core::DbKind::Sqlite,
+                kind: veqsql_core::DbKind::Sqlite,
                 host: String::new(),
                 port: None,
                 database: ":memory:".into(),
@@ -7929,7 +7929,7 @@ mod tests {
             let config = ConnConfig {
                 id: "transfer".into(),
                 name: "transfer".into(),
-                kind: safesql_core::DbKind::Sqlite,
+                kind: veqsql_core::DbKind::Sqlite,
                 host: String::new(),
                 port: None,
                 database: ":memory:".into(),
@@ -8003,7 +8003,7 @@ mod tests {
             let config = ConnConfig {
                 id: "access-transfer".into(),
                 name: "access-transfer".into(),
-                kind: safesql_core::DbKind::Odbc,
+                kind: veqsql_core::DbKind::Odbc,
                 host: String::new(),
                 port: None,
                 database: String::new(),
@@ -8028,7 +8028,7 @@ mod tests {
                 .unwrap();
             let param = Param {
                 name: "text".into(),
-                ty: safesql_core::ParamType::Text,
+                ty: veqsql_core::ParamType::Text,
                 value: Some("日".repeat(30_000)),
             };
             for id in 1..=16 {
@@ -8099,7 +8099,7 @@ mod tests {
             let config = ConnConfig {
                 id: "busy".into(),
                 name: "busy".into(),
-                kind: safesql_core::DbKind::Sqlite,
+                kind: veqsql_core::DbKind::Sqlite,
                 host: String::new(),
                 port: None,
                 database: ":memory:".into(),
@@ -8139,7 +8139,7 @@ mod tests {
             let config = ConnConfig {
                 id: "busy-sql".into(),
                 name: "busy-sql".into(),
-                kind: safesql_core::DbKind::Sqlite,
+                kind: veqsql_core::DbKind::Sqlite,
                 host: String::new(),
                 port: None,
                 database: ":memory:".into(),
@@ -8222,7 +8222,7 @@ mod tests {
             let config = ConnConfig {
                 id: "access-busy".into(),
                 name: "access-busy".into(),
-                kind: safesql_core::DbKind::Odbc,
+                kind: veqsql_core::DbKind::Odbc,
                 host: String::new(),
                 port: None,
                 database: String::new(),

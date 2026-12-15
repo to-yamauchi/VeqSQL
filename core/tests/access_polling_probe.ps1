@@ -15,7 +15,7 @@ try {
     [void][Runtime.InteropServices.Marshal]::ReleaseComObject($connection); $connection = $null
     [void][Runtime.InteropServices.Marshal]::ReleaseComObject($catalog); $catalog = $null
     $env:SAFESQL_TEST_ACCESS_PATH = $path
-    cargo run -p safesql-core --example access_polling_probe --features odbc --offline --locked
+    cargo run -p veqsql-core --example access_polling_probe --features odbc --offline --locked
     if ($LASTEXITCODE -ne 0) { throw 'Polling diagnostic failed' }
 } finally {
     Remove-Item Env:SAFESQL_TEST_ACCESS_PATH -ErrorAction SilentlyContinue

@@ -1,5 +1,5 @@
-﻿[package]
-name = "safesql-core"
+[package]
+name = "veqsql-core"
 version = "0.1.0"
 edition = "2021"
 description = "メモリセーフなDB接続コア（骨組み。内部実装は HANDOFF.md を参照）"

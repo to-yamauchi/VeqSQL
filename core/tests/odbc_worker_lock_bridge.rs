@@ -1,6 +1,6 @@
 #![cfg(all(windows, feature = "odbc-worker-experimental"))]
 //! A caller must hold a write lock on the dedicated Access test row.
-use safesql_core::experimental_odbc_session::{
+use veqsql_core::experimental_odbc_session::{
     ControlOutcome, ExperimentalWorkerSession, TransactionOperation,
 };
 use std::{path::Path, time::Duration};

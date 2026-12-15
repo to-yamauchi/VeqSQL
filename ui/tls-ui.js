@@ -4,7 +4,7 @@ const VeqSqlTls = (() => {
   const network = (kind) => ["postgres", "mysql", "mssql"].includes(kind);
   const verifies = (mode) => mode === "verify_ca" || mode === "verify_full";
   const effectiveMode = (kind, mode) => mode || (kind === "mssql" ? "verify_full" : "prefer");
-  const locale = (key) => SafeSqlI18n.translate(key);
+  const locale = (key) => VeqSqlI18n.translate(key);
   const states = ["verified", "unverified", "unencrypted", "unknown", "not_applicable", "driver_dependent"];
   const reports = new Map();
   const safeDiagnostics = new Set([

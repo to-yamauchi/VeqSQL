@@ -184,9 +184,9 @@ try {
     $env:SAFESQL_TEST_ACCESS_PATH = $database
     if ($FailCancel) { $env:SAFESQL_WORKER_TEST_CANCEL_FAIL = '1' }
     if ($TestFilter) {
-        cargo test -p safesql-core --features odbc-worker-experimental --offline --test odbc_worker_bridge -- $TestFilter --ignored --test-threads=1
+        cargo test -p veqsql-core --features odbc-worker-experimental --offline --test odbc_worker_bridge -- $TestFilter --ignored --test-threads=1
     } else {
-        cargo test -p safesql-core --features odbc-worker-experimental --offline --test odbc_worker_bridge -- --ignored --test-threads=1
+        cargo test -p veqsql-core --features odbc-worker-experimental --offline --test odbc_worker_bridge -- --ignored --test-threads=1
     }
     if ($LASTEXITCODE -ne 0) { throw 'Rust worker integration failed' }
     if ($TauriBoundary) {

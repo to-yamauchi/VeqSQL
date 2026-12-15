@@ -1,5 +1,5 @@
 #![cfg(all(feature = "direct-worker", feature = "sqlite"))]
-use safesql_core::{ConnConfig, Param, ParamType, Session, Value};
+use veqsql_core::{ConnConfig, Param, ParamType, Session, Value};
 use std::path::PathBuf;
 fn root() -> PathBuf {
     PathBuf::from(
@@ -20,7 +20,7 @@ fn fixture(read_only: bool) -> (tempfile::TempDir, ConnConfig) {
     let cfg:ConnConfig=serde_json::from_value(serde_json::json!({"id":format!("direct-test-{}",std::process::id()),"name":"Access","kind":"odbc","read_only":read_only,"odbc_conn_str":format!("Driver={{VeqSQL Access Direct}};DBQ={{{}}};SAFESQL_MODE={{access}};",path.display())})).unwrap();
     (dir, cfg)
 }
-async fn query(s: &mut Session, sql: &str) -> safesql_core::Result<safesql_core::QueryResult> {
+async fn query(s: &mut Session, sql: &str) -> veqsql_core::Result<veqsql_core::QueryResult> {
     let mut r = s.run_script(sql, &[]).await;
     assert_eq!(r.len(), 1);
     r.remove(0)
@@ -187,7 +187,7 @@ async fn access_direct_catalog_and_composite_keys() {
 #[tokio::test]
 #[ignore = "Requires bundled direct worker Java root"]
 async fn access_direct_staging_joins_sqlite_without_losing_rows() {
-    use safesql_core::federated::Staging;
+    use veqsql_core::federated::Staging;
     let (_dir, cfg) = fixture(true);
     let mut s = Session::open_direct(cfg, &root()).await.unwrap();
     let mut stage = Staging::new(1000, 4 * 1024 * 1024).await.unwrap();
@@ -204,7 +204,7 @@ async fn access_direct_staging_joins_sqlite_without_losing_rows() {
         .push_row(
             "SQLite",
             "chosen",
-            &[safesql_core::federated::StagedValue::Int(1)],
+            &[veqsql_core::federated::StagedValue::Int(1)],
         )
         .await
         .unwrap();
@@ -268,7 +268,7 @@ async fn access_direct_federated_insert_update_delete_stay_uncommitted() {
   "UPDATE \"Access\".Customers SET City=s.city FROM \"SQLite\".input s WHERE Customers.CustomerID=s.id",
   "DELETE FROM \"Access\".Customers WHERE CustomerID IN(SELECT id+89 FROM \"SQLite\".input)",
  ]{
-  let r=safesql_core::federated_dml::execute(sql,&[],&mut[&mut target,&mut input],std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),100000,64*1024*1024,100000,None,None).await.unwrap_or_else(|e|panic!("{sql}: {e}"));assert_eq!(r.affected,1);assert!(target.in_transaction());target.rollback().await.unwrap();
+  let r=veqsql_core::federated_dml::execute(sql,&[],&mut[&mut target,&mut input],std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),100000,64*1024*1024,100000,None,None).await.unwrap_or_else(|e|panic!("{sql}: {e}"));assert_eq!(r.affected,1);assert!(target.in_transaction());target.rollback().await.unwrap();
  }
     query(&mut target, "DELETE FROM Customers WHERE CustomerID=90")
         .await
@@ -286,7 +286,7 @@ async fn access_direct_federated_insert_update_delete_stay_uncommitted() {
 #[tokio::test]
 #[ignore = "Requires bundled direct worker Java root and disposable Access copy"]
 async fn access_direct_review_rejects_committed_peer_change() {
-    use safesql_core::write_review::Preview;
+    use veqsql_core::write_review::Preview;
     use std::{future::Future, pin::Pin, sync::Arc};
     let (_dir, cfg) = fixture(false);
     let mut session = Session::open_direct(cfg.clone(), &root()).await.unwrap();
@@ -564,7 +564,7 @@ async fn access_direct_prototype_query_race_rejects_old_result() {
 #[tokio::test]
 #[ignore = "Requires instrumented direct worker and VEQSQL_ACCESS_QUERY_MARKER"]
 async fn access_direct_staging_discards_rows_if_file_changes_during_read() {
-    use safesql_core::federated::Staging;
+    use veqsql_core::federated::Staging;
     let (_dir, cfg) = fixture(false);
     let marker = PathBuf::from(std::env::var_os("VEQSQL_ACCESS_QUERY_MARKER").unwrap());
     assert!(!marker.exists(), "use a fresh marker path");

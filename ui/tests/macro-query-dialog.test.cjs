@@ -10,7 +10,7 @@ async function setup(kind, choice=async()=> 'update', override) {
     showModal(){this.open=true;},close(){this.open=false;},replaceChildren(...children){this.children=children;}});return elements.get(key);};
   let tab={kind};
   const ctx={$,T:true,editor:{value:'SELECT 1'},workspaceReady:Promise.resolve(),curTab:()=>tab,
-    SafeSqlI18n:{translate:key=>key},document:{createElement:()=>({})},newTab(){},fileChoice:choice,
+    VeqSqlI18n:{translate:key=>key},document:{createElement:()=>({})},newTab(){},fileChoice:choice,
     invoke:async(command,args)=>{calls.push([command,args]);if(override) return override(command,args);if(command==='list_macro_queries') return [{name:'q',sql:'SELECT 1'}];}};
   vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../macro-editor.js'),'utf8'),ctx);
   await $('#btnMacroQueries').onclick();

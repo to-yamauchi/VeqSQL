@@ -2,7 +2,7 @@
 
 // Macro tabs share the SQL editor and file access, but never the SQL runner.
 (() => {
-  const tr=(key,values)=>SafeSqlI18n.translate(key,values);
+  const tr=(key,values)=>VeqSqlI18n.translate(key,values);
   const api={enabled:false, render, validate, openSettings, saveSettings, isSavingSettings:()=>settingsSaving};
   globalThis.VeqSqlMacroTabs=api;
   const active=()=>curTab()?.kind === "macro";
@@ -388,7 +388,7 @@
     const path=tab.filePath, saved=tab.savedText;
     tab.macroBusy=true; tab.macroRequest=(tab.macroRequest || 0)+1; render(tab);
     try {
-      const selected=await invoke("choose_text_files",{english:SafeSqlI18n.getLanguage()==="en",labels:SafeSqlI18n.fileDialogLabels?.(),macroFile:true});
+      const selected=await invoke("choose_text_files",{english:VeqSqlI18n.getLanguage()==="en",labels:VeqSqlI18n.fileDialogLabels?.(),macroFile:true});
       if (!selected.length || curTab()!==tab || tab.file || tab.filePath!==path || tab.savedText!==saved) return;
       const loaded=await invoke("read_text_file",{id:selected[0].id,encoding:tab.encoding || "utf8"});
       if (curTab()!==tab || tab.file || tab.filePath!==path || tab.savedText!==saved) return;

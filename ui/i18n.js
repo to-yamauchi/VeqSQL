@@ -1,6 +1,6 @@
 "use strict";
 // アプリ自身の文言だけをキーで翻訳する。SQLや結果値は渡さない。
-const SafeSqlI18n = (() => {
+const VeqSqlI18n = (() => {
   const sources = typeof VeqSqlLocaleCatalogs !== "undefined" ? VeqSqlLocaleCatalogs :
     (typeof require === "function" ? require("./locales/catalogs.js") : null);
   if (!sources?.ja || !sources?.en) throw new Error("Missing base translation catalogs");
@@ -257,4 +257,4 @@ const SafeSqlI18n = (() => {
   }
   return { setLanguage, translate, translateText, hasLegacyText: text => legacyKeys.has(text), translateFileError, translateStatus, apply, registerLocale, listLanguages, direction, fileDialogLabels, getLanguage: () => language, listKeys: () => Object.keys(messages) };
 })();
-if (typeof module !== "undefined") module.exports = SafeSqlI18n;
+if (typeof module !== "undefined") module.exports = VeqSqlI18n;

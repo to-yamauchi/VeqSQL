@@ -64,7 +64,7 @@ test("numeric precision warnings use the selected language and remain escaped", 
   const wrap = {innerHTML:'',classList:{remove(){}},insertAdjacentHTML(_where,html){this.innerHTML+=html;},querySelector(){return {tBodies:[{}]};}};
   const elements={'#resTabs':{appendChild(){}},'#gridWrap':wrap,'#resInfo':{}};
   const warning='NaN・無限大などの数値を正しく取得できませんでした。SQLで文字列に変換して再実行してください。';
-  const ctx=vm.createContext({SafeSqlI18n:i18n,document:{createElement:()=>({})},$:id=>elements[id],curTab:()=>tab,
+  const ctx=vm.createContext({VeqSqlI18n:i18n,document:{createElement:()=>({})},$:id=>elements[id],curTab:()=>tab,
     evidence:{pairs:[]},resultTabLabel:()=>({}),gridWidths:()=>[80],paintGridRows(){},numericWarnings:async()=>[warning,value]});
   vm.runInContext(escSource+'\nlet gridFrame=0, gridActive=null;\n'+section('function renderResults()', 'function renderEvidence('),ctx);
   try {

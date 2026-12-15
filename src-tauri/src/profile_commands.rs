@@ -1,5 +1,5 @@
 use super::{AppState, CmdResult};
-use safesql_core::profile_backup::{self, EXTENSION};
+use veqsql_core::profile_backup::{self, EXTENSION};
 use std::{fs::OpenOptions, io::{Read, Write}, path::Path};
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};

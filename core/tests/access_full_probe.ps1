@@ -38,9 +38,9 @@ try {
     $env:SAFESQL_TEST_ACCESS_PATH = $regular
     $env:SAFESQL_TEST_ACCESS_PROTECTED_PATH = $protected
     if ($TestFilter) {
-        cargo test -p safesql-core --features odbc --test odbc --offline -- $TestFilter --ignored --test-threads=1 --nocapture
+        cargo test -p veqsql-core --features odbc --test odbc --offline -- $TestFilter --ignored --test-threads=1 --nocapture
     } else {
-        cargo test -p safesql-core --features odbc --test odbc --offline -- --ignored --test-threads=1 --skip access_empty_database_omits_indexes_folder
+        cargo test -p veqsql-core --features odbc --test odbc --offline -- --ignored --test-threads=1 --skip access_empty_database_omits_indexes_folder
     }
     if ($LASTEXITCODE -ne 0) { throw 'Access regression tests failed' }
 } finally {

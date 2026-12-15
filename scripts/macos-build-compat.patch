@@ -82,11 +82,11 @@
  
  [features]
  default = ["pro-macros"]
--pro-macros = ["safesql-core/pro-macros"]
-+pro-macros = ["safesql-core/pro-macros", "dep:chrono", "dep:reqwest"]
- experimental-odbc-worker = ["safesql-core/odbc-worker-experimental"]
+-pro-macros = ["veqsql-core/pro-macros"]
++pro-macros = ["veqsql-core/pro-macros", "dep:chrono", "dep:reqwest"]
+ experimental-odbc-worker = ["veqsql-core/odbc-worker-experimental"]
  packaged-odbc-worker = ["experimental-odbc-worker"]
- direct-worker = ["experimental-odbc-worker", "safesql-core/direct-worker"]
+ direct-worker = ["experimental-odbc-worker", "veqsql-core/direct-worker"]
 @@ -28,6 +28,8 @@
  tauri-plugin-dialog = "2"
  serde = { version = "1", features = ["derive"] }
@@ -94,7 +94,7 @@
 +chrono = { version = "0.4", optional = true }
 +reqwest = { version = "0.11", optional = true, default-features = false, features = ["rustls-tls"] }
  tokio = { version = "1", features = ["time"] }
- safesql-core = { path = "../core", default-features = false, features = ["sqlite", "mysql", "postgres", "mssql", "odbc"] }
+ veqsql-core = { path = "../core", default-features = false, features = ["sqlite", "mysql", "postgres", "mssql", "odbc"] }
  
 --- a/src-tauri/Cargo.lock
 +++ b/src-tauri/Cargo.lock

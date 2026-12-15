@@ -15,7 +15,7 @@ test('読み取り専用のDB側保護とベストエフォートを日英で区
   const {context:c}=fixture();
   for(const kind of ['mssql','odbc','access','oracle'])assert.match(c.readOnlyProtectionNotice({kind,read_only:true}),/ベストエフォート/);
   for(const kind of ['sqlite','postgres','mysql'])assert.match(c.readOnlyProtectionNotice({kind,read_only:true}),/DB側の設定/);
-  vm.runInContext('SafeSqlI18n.setLanguage("en")',c);
+  vm.runInContext('VeqSqlI18n.setLanguage("en")',c);
   assert.match(c.readOnlyProtectionNotice({kind:'mssql',read_only:true}),/best effort/);
   assert.match(c.readOnlyProtectionNotice({kind:'postgres',read_only:true}),/database settings/);
 });
@@ -30,8 +30,8 @@ test('設定OFFや接続変更後は保護案内を隠し、値をHTMLとして�
 test('read-only notice includes the SELECT function side-effect warning in every language',()=>{
   const {context:c}=fixture();
   for(const lang of ['ja','en','zh-CN','ko','es','de','fr','ar','pt-BR','hi']) {
-    vm.runInContext(`SafeSqlI18n.setLanguage(${JSON.stringify(lang)})`,c);
-    const warning=vm.runInContext('SafeSqlI18n.translate("macro_db_readonly_notice")',c);
+    vm.runInContext(`VeqSqlI18n.setLanguage(${JSON.stringify(lang)})`,c);
+    const warning=vm.runInContext('VeqSqlI18n.translate("macro_db_readonly_notice")',c);
     assert.ok(c.readOnlyProtectionNotice({kind:'postgres',read_only:true}).includes(warning),lang);
     assert.equal(c.readOnlyProtectionNotice({kind:'postgres',read_only:false}),'');
   }

@@ -2,7 +2,7 @@
 (() => {
   const section=$("#macroTaskSection"), list=$("#macroTaskList"), status=$("#macroTaskStatus");
   const dialog=$("#macroTaskDlg"), form=$("#macroTaskForm"), formStatus=$("#macroTaskFormStatus");
-  const tr=(key,values)=>SafeSqlI18n.translate(key,values);
+  const tr=(key,values)=>VeqSqlI18n.translate(key,values);
   let enabled=false, pending=null, saving=false, revision=0, formStatusKey=null;
   function setFormStatus(key) { formStatusKey=key; formStatus.textContent=key ? tr(key) : ""; }
 

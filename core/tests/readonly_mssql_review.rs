@@ -1,5 +1,5 @@
 #![cfg(feature = "mssql")]
-use safesql_core::{ConnConfig, DbKind, QueryResult, Session, Value};
+use veqsql_core::{ConnConfig, DbKind, QueryResult, Session, Value};
 
 fn config(read_only: bool) -> ConnConfig {
     let password = std::env::var("VEQSQL_READONLY_MSSQL_PASSWORD")
@@ -19,7 +19,7 @@ fn config(read_only: bool) -> ConnConfig {
         read_only,
     }
 }
-async fn query(session: &mut Session, sql: &str) -> safesql_core::Result<QueryResult> {
+async fn query(session: &mut Session, sql: &str) -> veqsql_core::Result<QueryResult> {
     let mut results = session.run_script(sql, &[]).await;
     assert_eq!(results.len(), 1);
     results.remove(0)

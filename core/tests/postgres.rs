@@ -1,7 +1,7 @@
 #![cfg(feature = "postgres")]
 //! 専用のPostgreSQLテストDBで手動実行する結合テスト。
 use percent_encoding::percent_decode_str;
-use safesql_core::{drivers, ConnConfig, DbKind, Error, Param, ParamType, Session, Value};
+use veqsql_core::{drivers, ConnConfig, DbKind, Error, Param, ParamType, Session, Value};
 use url::Url;
 
 #[path = "common/format_cases.rs"]
@@ -57,10 +57,10 @@ async fn lost_commit_response_keeps_outcome_unknown_until_checked_on_new_connect
 
     let mut direct = config(false);
     if let Some(ca) = std::env::var_os("VEQSQL_SAFETY_PG_TLS_CA") {
-        direct.ssl_mode = Some(safesql_core::config::SslMode::VerifyFull);
+        direct.ssl_mode = Some(veqsql_core::config::SslMode::VerifyFull);
         direct.ssl_root_cert = Some(ca.into());
     } else {
-        direct.ssl_mode = Some(safesql_core::config::SslMode::Disable);
+        direct.ssl_mode = Some(veqsql_core::config::SslMode::Disable);
     }
     assert_eq!((&*direct.host, direct.port, &*direct.user, &*direct.database), ("127.0.0.1", Some(25493), "veqsql_test", "postgres"));
     let server = (direct.host.clone(), direct.port.unwrap_or(5432));
@@ -96,7 +96,7 @@ async fn lost_commit_response_keeps_outcome_unknown_until_checked_on_new_connect
     proxy.host = proxy_address.ip().to_string();
     proxy.port = Some(proxy_address.port());
     let mut client = Session::open(proxy).await.unwrap();
-    if direct.ssl_root_cert.is_some() { assert_eq!(client.tls_state(), safesql_core::config::TlsState::Verified); }
+    if direct.ssl_root_cert.is_some() { assert_eq!(client.tls_state(), veqsql_core::config::TlsState::Verified); }
     let (client_socket, server_socket) = peer_rx.recv_timeout(Duration::from_secs(2)).unwrap();
     client.begin().await.unwrap();
     client
@@ -303,19 +303,19 @@ async fn comparison_with_select_preserves_transaction_and_refuses_write_cte() {
     assert_eq!(before.rows[0][1], Value::Int(10));
     assert_eq!(after.rows[0][1], Value::Int(11));
     assert_eq!(
-        safesql_core::comparison::compare(&before, &after, &[0])
+        veqsql_core::comparison::compare(&before, &after, &[0])
             .unwrap()
             .before[0]
             .changed,
         [false, true]
     );
-    let pair = safesql_core::excel::EvidencePair {
+    let pair = veqsql_core::excel::EvidencePair {
         title: "cte".into(),
         before,
         after,
         keys: vec![0],
     };
-    let bytes = safesql_core::excel::evidence_to_xlsx_bytes(&[pair], true).unwrap();
+    let bytes = veqsql_core::excel::evidence_to_xlsx_bytes(&[pair], true).unwrap();
     let mut workbook: Xlsx<_> = Xlsx::new(Cursor::new(bytes)).unwrap();
     let sheet = workbook.worksheet_range("cte").unwrap();
     assert_eq!(sheet.get_value((2, 2)), Some(&Data::Float(10.0)));
@@ -380,7 +380,7 @@ async fn federation_postgres_sqlite_preserves_transaction_and_rejects_loss() {
         .remove(0)
         .unwrap();
     let cancel = Arc::new(AtomicBool::new(false));
-    let result = safesql_core::federated::execute(
+    let result = veqsql_core::federated::execute(
         "SELECT a.name,b.label,hex(a.payload),a.happened,a.flag FROM \"営業DB\".\"p\"\"g\" a JOIN \"人事DB\".staff b ON a.id=b.id",
         &[], &mut [&mut pg, &mut sqlite], cancel.clone(), 100, 1_000_000, 100,
     ).await.unwrap();
@@ -396,7 +396,7 @@ async fn federation_postgres_sqlite_preserves_transaction_and_rejects_loss() {
     );
     assert!(pg.in_transaction());
     assert!(!pg.transaction_state_uncertain());
-    let nulls = safesql_core::federated::execute(
+    let nulls = veqsql_core::federated::execute(
         "SELECT name,payload,happened,flag FROM \"営業DB\".\"p\"\"g\" WHERE id=2",
         &[],
         &mut [&mut pg],
@@ -411,7 +411,7 @@ async fn federation_postgres_sqlite_preserves_transaction_and_rejects_loss() {
         nulls.rows,
         vec![vec![Value::Null, Value::Null, Value::Null, Value::Int(0)]]
     );
-    let numeric = safesql_core::federated::execute(
+    let numeric = veqsql_core::federated::execute(
         "SELECT value FROM \"営業DB\".precise ORDER BY id",
         &[],
         &mut [&mut pg],
@@ -432,7 +432,7 @@ async fn federation_postgres_sqlite_preserves_transaction_and_rejects_loss() {
         .iter()
         .any(|warning| warning.contains("高精度数値")));
     use calamine::{Data, Reader, Xlsx};
-    let bytes = safesql_core::excel::to_xlsx_bytes(&[("numeric".into(), numeric)]).unwrap();
+    let bytes = veqsql_core::excel::to_xlsx_bytes(&[("numeric".into(), numeric)]).unwrap();
     let mut book: Xlsx<_> = Xlsx::new(std::io::Cursor::new(bytes)).unwrap();
     let sheet = book.worksheet_range("numeric").unwrap();
     assert!(sheet
@@ -443,7 +443,7 @@ async fn federation_postgres_sqlite_preserves_transaction_and_rejects_loss() {
         .rows()
         .flatten()
         .any(|cell| matches!(cell, Data::String(text) if text.contains("高精度数値"))));
-    let unsupported = safesql_core::federated::execute(
+    let unsupported = veqsql_core::federated::execute(
         "SELECT * FROM \"営業DB\".unsupported",
         &[],
         &mut [&mut pg],
@@ -461,7 +461,7 @@ async fn federation_postgres_sqlite_preserves_transaction_and_rejects_loss() {
         .await
         .remove(0)
         .unwrap();
-    let nonfinite = safesql_core::federated::execute(
+    let nonfinite = veqsql_core::federated::execute(
         "SELECT * FROM \"営業DB\".precise",
         &[],
         &mut [&mut pg],
@@ -476,7 +476,7 @@ async fn federation_postgres_sqlite_preserves_transaction_and_rejects_loss() {
     assert!(pg.transaction_state_uncertain());
     pg.rollback().await.unwrap();
     pg.begin().await.unwrap();
-    let limited = safesql_core::federated::execute(
+    let limited = veqsql_core::federated::execute(
         "SELECT * FROM \"営業DB\".\"p\"\"g\"",
         &[],
         &mut [&mut pg],
@@ -552,7 +552,7 @@ async fn federation_lock_wait_stop_discards_result_and_keeps_transaction() {
     let cancellation = Arc::new(AtomicBool::new(false));
     let task_cancel = cancellation.clone();
     let mut task = tokio::spawn(async move {
-        let result = safesql_core::federated::execute(
+        let result = veqsql_core::federated::execute(
             "SELECT * FROM source.safesql_federation_lock",
             &[],
             &mut [&mut source],
@@ -1055,7 +1055,7 @@ async fn large_result_limit_preserves_warning_and_recovers_after_rollback() {
 #[tokio::test]
 #[ignore = "専用のPostgreSQLテストDBが必要"]
 async fn temporal_types_work_with_and_without_parameters() {
-    use safesql_core::BindValue;
+    use veqsql_core::BindValue;
     let mut driver = drivers::connect(&config(false)).await.unwrap();
     let sql = "SELECT DATE '2024-02-29', TIMESTAMP '2024-02-29 12:34:56.123456', TIMESTAMPTZ '2024-02-29 12:34:56+09', TIME '12:34:56', TIMETZ '12:34:56+09'";
     let plain = driver.execute(sql, &[], 10).await.unwrap();
@@ -1077,7 +1077,7 @@ async fn temporal_types_work_with_and_without_parameters() {
 #[tokio::test]
 #[ignore = "専用のPostgreSQL 14以降のテストDBが必要"]
 async fn numeric_special_values_work_with_and_without_parameters() {
-    use safesql_core::BindValue;
+    use veqsql_core::BindValue;
     let mut driver = drivers::connect(&config(false)).await.unwrap();
     let sql = "SELECT 'NaN'::numeric, 'Infinity'::numeric, '-Infinity'::numeric";
     let plain = driver.execute(sql, &[], 10).await.unwrap();
@@ -1218,7 +1218,7 @@ async fn catalog_handles_other_schema_comments_and_materialized_views() {
 #[tokio::test]
 #[ignore = "isolated local PostgreSQL cluster required"]
 async fn isolated_write_review_upsert_merge_and_rollback() {
-    use safesql_core::write_review::Preview;
+    use veqsql_core::write_review::Preview;
     use std::{future::Future, pin::Pin};
     let cfg = config(false);
     assert_eq!(cfg.host, "127.0.0.1");
@@ -1266,12 +1266,12 @@ async fn isolated_cancelled_session_refuses_reuse_until_reconnected() {
     use std::time::Duration;
     let mut cfg = config(false);
     if let Some(ca) = std::env::var_os("VEQSQL_SAFETY_PG_TLS_CA") {
-        cfg.ssl_mode = Some(safesql_core::config::SslMode::VerifyFull);
+        cfg.ssl_mode = Some(veqsql_core::config::SslMode::VerifyFull);
         cfg.ssl_root_cert = Some(ca.into());
     }
     assert_eq!((&*cfg.host, cfg.port, &*cfg.user, &*cfg.database), ("127.0.0.1", Some(25493), "veqsql_test", "postgres"));
     let mut session = Session::open(cfg.clone()).await.unwrap();
-    if cfg.ssl_root_cert.is_some() { assert_eq!(session.tls_state(), safesql_core::config::TlsState::Verified); }
+    if cfg.ssl_root_cert.is_some() { assert_eq!(session.tls_state(), veqsql_core::config::TlsState::Verified); }
     verify_dedicated_datadir(&mut session).await;
     let syntax_error = session.run_script("SELECT FROM no_such_table_for_cancel_test", &[]).await;
     assert!(syntax_error[0].is_err());
@@ -1306,14 +1306,14 @@ async fn isolated_cancel_with_pending_update_preserves_other_session_data() {
     use std::time::Duration;
     let mut cfg = config(false);
     if let Some(ca) = std::env::var_os("VEQSQL_SAFETY_PG_TLS_CA") {
-        cfg.ssl_mode = Some(safesql_core::config::SslMode::VerifyFull);
+        cfg.ssl_mode = Some(veqsql_core::config::SslMode::VerifyFull);
         cfg.ssl_root_cert = Some(ca.into());
     } else {
-        cfg.ssl_mode = Some(safesql_core::config::SslMode::Disable);
+        cfg.ssl_mode = Some(veqsql_core::config::SslMode::Disable);
     }
     assert_eq!((&*cfg.host, cfg.port, &*cfg.user, &*cfg.database), ("127.0.0.1", Some(25493), "veqsql_test", "postgres"));
     let mut session = Session::open(cfg.clone()).await.unwrap();
-    if cfg.ssl_root_cert.is_some() { assert_eq!(session.tls_state(), safesql_core::config::TlsState::Verified); }
+    if cfg.ssl_root_cert.is_some() { assert_eq!(session.tls_state(), veqsql_core::config::TlsState::Verified); }
     verify_dedicated_datadir(&mut session).await;
     let mut monitor = Session::open(cfg.clone()).await.unwrap();
     let table = format!("vqs_cancel_pending_{}", std::process::id());
@@ -1360,7 +1360,7 @@ async fn isolated_cancel_with_pending_update_preserves_other_session_data() {
 #[tokio::test]
 #[ignore = "isolated local PostgreSQL cluster required"]
 async fn isolated_review_rejects_changed_or_new_rows_before_approval() {
-    use safesql_core::write_review::Preview;
+    use veqsql_core::write_review::Preview;
     use std::{future::Future, pin::Pin, sync::Arc};
     let cfg = config(false);
     assert_eq!((&*cfg.host, cfg.port, &*cfg.user, &*cfg.database), ("127.0.0.1", Some(25493), "veqsql_test", "postgres"));
@@ -1405,7 +1405,7 @@ async fn sample_postgres_init_can_run_twice_through_write_review() {
     let expected = session.split_script(script).len();
     assert!(expected > 100);
     for attempt in 0..2 {
-        let mut approve = |_: safesql_core::write_review::Preview| -> Pin<Box<dyn Future<Output=bool> + Send>> {
+        let mut approve = |_: veqsql_core::write_review::Preview| -> Pin<Box<dyn Future<Output=bool> + Send>> {
             Box::pin(std::future::ready(true))
         };
         let outcomes = session.run_script_with_write_review(script, &[], None, &mut approve).await;

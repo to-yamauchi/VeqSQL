@@ -1,4 +1,4 @@
-use safesql_core::{config::SslMode, ConnConfig, DbKind};
+use veqsql_core::{config::SslMode, ConnConfig, DbKind};
 use serde::Deserialize;
 use std::{
     collections::{HashMap, HashSet},

@@ -1,4 +1,4 @@
-use safesql_core::fileio::{
+use veqsql_core::fileio::{
     read_text_file, write_text_file, FileError, LineEnding, TextEncoding, MAX_FILE_BYTES,
 };
 use std::fs;
@@ -327,7 +327,7 @@ fn readonly_file_refuses_overwrite() {
 
 #[test]
 fn detects_external_edit_even_if_size_and_timestamp_are_restored() {
-    use safesql_core::fileio::{write_text_file_checked, FileVersion};
+    use veqsql_core::fileio::{write_text_file_checked, FileVersion};
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("外部変更.sql");
     fs::write(&path, b"before").unwrap();
@@ -371,7 +371,7 @@ fn detects_external_edit_even_if_size_and_timestamp_are_restored() {
 
 #[test]
 fn saved_version_can_be_used_for_a_subsequent_save() {
-    use safesql_core::fileio::{write_text_file_checked, FileVersion};
+    use veqsql_core::fileio::{write_text_file_checked, FileVersion};
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("連続保存.sql");
     fs::write(&path, b"before").unwrap();
@@ -409,7 +409,7 @@ fn saved_version_can_be_used_for_a_subsequent_save() {
 #[test]
 #[ignore = "検証用の共有ドライブ上ディレクトリが必要"]
 fn network_japanese_path_preserves_and_detects_external_changes() {
-    use safesql_core::fileio::{write_text_file_checked, FileVersion};
+    use veqsql_core::fileio::{write_text_file_checked, FileVersion};
     let root = std::env::var_os("SAFESQL_TEST_NETWORK_DIR").expect("専用の検証先が必要");
     let dir = tempfile::Builder::new()
         .prefix("safesql-network-")

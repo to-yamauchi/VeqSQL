@@ -33,9 +33,9 @@ try {
     $env:SAFESQL_TEST_ODBC_WORKER = $exe
     $env:SAFESQL_TEST_ACCESS_PATH = $database
     if ($VerifyExcel) { $env:SAFESQL_TEST_EVIDENCE_XLSX = $evidence }
-    cargo test -p safesql-core --features odbc-worker-experimental --locked --offline --test odbc_worker_bridge experimental_driver_streams_large_results_without_clipping -- --ignored --test-threads=1
+    cargo test -p veqsql-core --features odbc-worker-experimental --locked --offline --test odbc_worker_bridge experimental_driver_streams_large_results_without_clipping -- --ignored --test-threads=1
     if ($LASTEXITCODE -ne 0) { throw 'Release worker Access test failed' }
-    cargo test -p safesql-core --features odbc-worker-experimental --locked --offline --test odbc_worker_bridge access_worker_formatting_preserves_query_results -- --ignored --test-threads=1
+    cargo test -p veqsql-core --features odbc-worker-experimental --locked --offline --test odbc_worker_bridge access_worker_formatting_preserves_query_results -- --ignored --test-threads=1
     if ($LASTEXITCODE -ne 0) { throw 'Release worker Access formatting test failed' }
     cargo test --manifest-path src-tauri/Cargo.toml --features packaged-odbc-worker --locked --offline packaged_access_ -- --ignored --test-threads=1
     if ($LASTEXITCODE -ne 0) { throw 'Packaged worker Access test failed' }

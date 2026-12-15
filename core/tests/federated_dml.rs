@@ -1,5 +1,5 @@
 #![cfg(feature = "sqlite")]
-use safesql_core::{ConnConfig, DbKind, QueryResult, Session, Value};
+use veqsql_core::{ConnConfig, DbKind, QueryResult, Session, Value};
 use std::sync::{atomic::AtomicBool, Arc};
 fn config(id: &str) -> ConnConfig {
     ConnConfig {
@@ -40,8 +40,8 @@ async fn setup() -> (Session, Session) {
     .await;
     (a, b)
 }
-async fn run(a: &mut Session, b: &mut Session, sql: &str) -> safesql_core::Result<QueryResult> {
-    safesql_core::federated_dml::execute(
+async fn run(a: &mut Session, b: &mut Session, sql: &str) -> veqsql_core::Result<QueryResult> {
+    veqsql_core::federated_dml::execute(
         sql,
         &[],
         &mut [a, b],
@@ -59,8 +59,8 @@ async fn preview(
     a: &mut Session,
     b: &mut Session,
     sql: &str,
-) -> safesql_core::Result<safesql_core::federated_dml::Prepared> {
-    safesql_core::federated_dml::prepare(
+) -> veqsql_core::Result<veqsql_core::federated_dml::Prepared> {
+    veqsql_core::federated_dml::prepare(
         sql,
         &[],
         &mut [a, b],
@@ -96,7 +96,7 @@ async fn approved_rows_are_frozen_and_preview_does_not_write() {
     )
     .await;
     assert_eq!(
-        safesql_core::federated_dml::apply_prepared(
+        veqsql_core::federated_dml::apply_prepared(
             &mut a,
             prepared,
             Arc::new(AtomicBool::new(false))
@@ -129,7 +129,7 @@ async fn changes_after_preview_abort_and_roll_back_preceding_rows() {
     .await
     .unwrap();
     native(&mut a, "UPDATE t SET label='別の更新' WHERE id=2").await;
-    assert!(safesql_core::federated_dml::apply_prepared(
+    assert!(veqsql_core::federated_dml::apply_prepared(
         &mut a,
         prepared,
         Arc::new(AtomicBool::new(false))
@@ -161,7 +161,7 @@ async fn case_insensitive_collation_cannot_hide_changes_after_preview() {
     .await
     .unwrap();
     native(&mut a, "UPDATE cases SET label='original' WHERE id=1").await;
-    assert!(safesql_core::federated_dml::apply_prepared(
+    assert!(veqsql_core::federated_dml::apply_prepared(
         &mut a,
         prepared,
         Arc::new(AtomicBool::new(false))
@@ -191,7 +191,7 @@ async fn reconnecting_to_the_same_configuration_invalidates_preview() {
         "CREATE TABLE t(id integer PRIMARY KEY,label text,n integer)",
     )
     .await;
-    assert!(safesql_core::federated_dml::apply_prepared(
+    assert!(veqsql_core::federated_dml::apply_prepared(
         &mut replacement,
         prepared,
         Arc::new(AtomicBool::new(false))
@@ -217,7 +217,7 @@ async fn primary_key_changes_after_preview_prevent_updates() {
     .await
     .unwrap();
     native(&mut a,"DROP TABLE t; CREATE TABLE t(id integer,label text,n integer PRIMARY KEY); INSERT INTO t VALUES(1,'別の表',1)").await;
-    assert!(safesql_core::federated_dml::apply_prepared(
+    assert!(veqsql_core::federated_dml::apply_prepared(
         &mut a,
         prepared,
         Arc::new(AtomicBool::new(false))
@@ -239,7 +239,7 @@ async fn zero_rows_and_cancelled_previews_never_open_write_transactions() {
         .unwrap();
     assert_eq!(prepared.request.result.rows.len(), 0);
     assert_eq!(
-        safesql_core::federated_dml::apply_prepared(
+        veqsql_core::federated_dml::apply_prepared(
             &mut a,
             prepared,
             Arc::new(AtomicBool::new(false))
@@ -250,7 +250,7 @@ async fn zero_rows_and_cancelled_previews_never_open_write_transactions() {
         0
     );
     assert!(!a.in_transaction());
-    assert!(safesql_core::federated_dml::prepare(
+    assert!(veqsql_core::federated_dml::prepare(
         "INSERT INTO Target.t(id,label,n) SELECT id,label,n FROM Source.input",
         &[],
         &mut [&mut a, &mut b],
@@ -265,7 +265,7 @@ async fn zero_rows_and_cancelled_previews_never_open_write_transactions() {
     .is_err());
     assert!(!a.in_transaction());
     for sql in ["UPDATE Target.t SET n=1", "DELETE FROM Target.t"] {
-        assert!(safesql_core::federated_dml::plan(sql).is_err());
+        assert!(veqsql_core::federated_dml::plan(sql).is_err());
     }
 }
 #[tokio::test]
@@ -394,12 +394,12 @@ async fn insert_failure_rolls_back_all_rows_and_no_primary_key_is_rejected() {
 #[tokio::test]
 async fn named_parameters_and_optimistic_snapshot_protect_existing_rows() {
     let (mut a, mut b) = setup().await;
-    let params = vec![safesql_core::Param {
+    let params = vec![veqsql_core::Param {
         name: "label".into(),
-        ty: safesql_core::ParamType::Text,
+        ty: veqsql_core::ParamType::Text,
         value: Some("x'); DELETE FROM t;--".into()),
     }];
-    safesql_core::federated_dml::execute(
+    veqsql_core::federated_dml::execute(
         "INSERT INTO \"Target\".t(id,label,n) SELECT id,:label,n FROM \"Source\".input WHERE id=1",
         &params,
         &mut [&mut a, &mut b],
@@ -419,11 +419,11 @@ async fn named_parameters_and_optimistic_snapshot_protect_existing_rows() {
     );
     let before = native(&mut a, "SELECT id,label,n FROM t").await;
     native(&mut a, "UPDATE t SET n=999 WHERE id=1").await;
-    let request = safesql_core::result_apply::Request {
+    let request = veqsql_core::result_apply::Request {
         target_id: a.config.id.clone(),
         table: "t".into(),
         namespace: vec![],
-        operation: safesql_core::result_apply::Operation::Update,
+        operation: veqsql_core::result_apply::Operation::Update,
         keys: vec![0],
         result: QueryResult {
             columns: vec!["id".into(), "n".into()],
@@ -431,7 +431,7 @@ async fn named_parameters_and_optimistic_snapshot_protect_existing_rows() {
             ..Default::default()
         },
     };
-    assert!(safesql_core::result_apply::apply_with_snapshot(
+    assert!(veqsql_core::result_apply::apply_with_snapshot(
         &mut a,
         &request,
         &before,
@@ -450,7 +450,7 @@ async fn named_parameters_and_optimistic_snapshot_protect_existing_rows() {
 #[tokio::test]
 #[ignore = "Requires dedicated DB in VEQSQL_TEST_TARGET_JSON"]
 async fn real_database_direct_dml_and_qualified_names() {
-    use safesql_core::federated_names::quoted;
+    use veqsql_core::federated_names::quoted;
     let mut c: ConnConfig =
         serde_json::from_str(&std::env::var("VEQSQL_TEST_TARGET_JSON").unwrap()).unwrap();
     c.name = "Target".into();
@@ -577,11 +577,11 @@ async fn real_database_direct_dml_and_qualified_names() {
             &format!("UPDATE {table} SET amount=123456789012345678901234.123457 WHERE id=1"),
         )
         .await;
-        let request = safesql_core::result_apply::Request {
+        let request = veqsql_core::result_apply::Request {
             target_id: a.config.id.clone(),
             namespace: parts[..parts.len() - 1].to_vec(),
             table: parts.last().unwrap().clone(),
-            operation: safesql_core::result_apply::Operation::Update,
+            operation: veqsql_core::result_apply::Operation::Update,
             keys: vec![0],
             result: QueryResult {
                 columns: vec!["id".into(), "n".into()],
@@ -589,7 +589,7 @@ async fn real_database_direct_dml_and_qualified_names() {
                 ..Default::default()
             },
         };
-        assert!(safesql_core::result_apply::apply_with_snapshot(
+        assert!(veqsql_core::result_apply::apply_with_snapshot(
             &mut a,
             &request,
             &before,
@@ -749,7 +749,7 @@ async fn run_direct_matrix(configs: Vec<ConnConfig>) {
         config.name = format!("DB{i}");
         config.password = Some(if config.kind == DbKind::Mssql {
             std::env::var("VEQSQL_TEST_MSSQL_PASSWORD").unwrap()
-        } else if safesql_core::drivers::experimental_is_oracle(&config) {
+        } else if veqsql_core::drivers::experimental_is_oracle(&config) {
             std::env::var("VEQSQL_TEST_ORACLE_PASSWORD").unwrap()
         } else {
             String::new()
@@ -766,7 +766,7 @@ async fn run_direct_matrix(configs: Vec<ConnConfig>) {
                 ""
             }
         );
-        let oracle = safesql_core::drivers::experimental_is_oracle(&config);
+        let oracle = veqsql_core::drivers::experimental_is_oracle(&config);
         let native_table = if oracle {
             format!("\"{table}\"")
         } else {
@@ -791,9 +791,9 @@ async fn run_direct_matrix(configs: Vec<ConnConfig>) {
             _=>format!("CREATE TABLE {table}(id integer PRIMARY KEY,label text COLLATE NOCASE)"),
         };
         native(&mut session, &create).await;
-        let args = [safesql_core::Param {
+        let args = [veqsql_core::Param {
             name: "label".into(),
-            ty: safesql_core::ParamType::Text,
+            ty: veqsql_core::ParamType::Text,
             value: Some(format!("日本語{i}")),
         }];
         for r in session
@@ -809,7 +809,7 @@ async fn run_direct_matrix(configs: Vec<ConnConfig>) {
         tables.push(table);
     }
     for (index, session) in sessions.iter_mut().enumerate() {
-        let oracle = safesql_core::drivers::experimental_is_oracle(&session.config);
+        let oracle = veqsql_core::drivers::experimental_is_oracle(&session.config);
         let native_table = if oracle {
             format!("\"{}\"", tables[index])
         } else {
@@ -825,7 +825,7 @@ async fn run_direct_matrix(configs: Vec<ConnConfig>) {
             &format!("UPDATE {native_table} SET {label}='ORIGINAL'"),
         )
         .await;
-        let prepared = safesql_core::federated_dml::prepare(
+        let prepared = veqsql_core::federated_dml::prepare(
             &format!(
                 "UPDATE \"DB{index}\".\"{}\" SET label='APPROVED' WHERE id=1",
                 tables[index]
@@ -848,7 +848,7 @@ async fn run_direct_matrix(configs: Vec<ConnConfig>) {
         )
         .await;
         assert!(
-            safesql_core::federated_dml::apply_prepared(
+            veqsql_core::federated_dml::apply_prepared(
                 session,
                 prepared,
                 Arc::new(AtomicBool::new(false))
@@ -864,9 +864,9 @@ async fn run_direct_matrix(configs: Vec<ConnConfig>) {
                 .rows[0][0],
             Value::Text("original".into())
         );
-        let args = [safesql_core::Param {
+        let args = [veqsql_core::Param {
             name: "label".into(),
-            ty: safesql_core::ParamType::Text,
+            ty: veqsql_core::ParamType::Text,
             value: Some(format!("日本語{index}")),
         }];
         for result in session
@@ -889,7 +889,7 @@ async fn run_direct_matrix(configs: Vec<ConnConfig>) {
             tables[0]
         );
         let mut refs = sessions.iter_mut().collect::<Vec<_>>();
-        let result = safesql_core::federated::execute(
+        let result = veqsql_core::federated::execute(
             &sql,
             &[],
             &mut refs,
@@ -907,7 +907,7 @@ async fn run_direct_matrix(configs: Vec<ConnConfig>) {
                 Value::Text("日本語0".into())
             ]]
         );
-        let result = safesql_core::federated_dml::execute(
+        let result = veqsql_core::federated_dml::execute(
             &format!(
                 "UPDATE {qualified} AS o SET label=s.label FROM \"DB0\".\"{}\" s WHERE o.id=s.id",
                 tables[0]
@@ -946,7 +946,7 @@ async fn run_direct_matrix(configs: Vec<ConnConfig>) {
         .join(",");
     {
         let mut refs = sessions.iter_mut().collect::<Vec<_>>();
-        let result = safesql_core::federated_dml::execute(
+        let result = veqsql_core::federated_dml::execute(
             &format!("SELECT {columns} FROM {from}"),
             &[],
             &mut refs,
@@ -975,7 +975,7 @@ async fn run_direct_matrix(configs: Vec<ConnConfig>) {
             format!("DELETE FROM {target} AS dst WHERE EXISTS(SELECT 1 FROM {from} WHERE t0.id=dst.id)"),
         ] {
             let mut refs=sessions.iter_mut().collect::<Vec<_>>();
-            let result=safesql_core::federated_dml::execute(&sql,&[],&mut refs,Arc::new(AtomicBool::new(false)),100000,64*1024*1024,100000,None,None).await.unwrap();
+            let result=veqsql_core::federated_dml::execute(&sql,&[],&mut refs,Arc::new(AtomicBool::new(false)),100000,64*1024*1024,100000,None,None).await.unwrap();
             assert_eq!(result.affected,1,"{sql}");
             sessions[target_index].rollback().await.unwrap();
         }
@@ -992,7 +992,7 @@ async fn run_direct_matrix(configs: Vec<ConnConfig>) {
                 };
                 let t = format!("\"DB{x}\".\"{}\"", tables[x]);
                 let s = format!("\"DB{y}\".\"{}\"", tables[y]);
-                let capture = if safesql_core::drivers::experimental_is_oracle(&first.config) {
+                let capture = if veqsql_core::drivers::experimental_is_oracle(&first.config) {
                     format!("SELECT \"id\",\"label\" FROM \"{}\"", tables[x])
                 } else {
                     format!("SELECT id,label FROM {}", tables[x])
@@ -1012,7 +1012,7 @@ async fn run_direct_matrix(configs: Vec<ConnConfig>) {
                 assert_eq!(
                     native(
                         first,
-                        &if safesql_core::drivers::experimental_is_oracle(&first.config) {
+                        &if veqsql_core::drivers::experimental_is_oracle(&first.config) {
                             format!("SELECT \"label\" FROM \"{}\"", tables[x])
                         } else {
                             format!("SELECT label FROM {}", tables[x])
@@ -1023,7 +1023,7 @@ async fn run_direct_matrix(configs: Vec<ConnConfig>) {
                     Value::Text(format!("日本語{y}"))
                 );
                 let after = native(first, &capture).await;
-                let comparison = safesql_core::comparison::compare(&before, &after, &[0]).unwrap();
+                let comparison = veqsql_core::comparison::compare(&before, &after, &[0]).unwrap();
                 assert_eq!(comparison.before[0].changed, vec![false, true]);
                 assert_eq!(comparison.after[0].changed, vec![false, true]);
                 first.rollback().await.unwrap();
@@ -1054,7 +1054,7 @@ async fn run_direct_matrix(configs: Vec<ConnConfig>) {
                 assert_eq!(
                     native(
                         first,
-                        &if safesql_core::drivers::experimental_is_oracle(&first.config) {
+                        &if veqsql_core::drivers::experimental_is_oracle(&first.config) {
                             format!("SELECT \"label\" FROM \"{}\"", tables[x])
                         } else {
                             format!("SELECT label FROM {}", tables[x])
@@ -1070,7 +1070,7 @@ async fn run_direct_matrix(configs: Vec<ConnConfig>) {
     }
     for (i, session) in sessions.iter_mut().enumerate() {
         if session.config.kind == DbKind::Odbc {
-            let table = if safesql_core::drivers::experimental_is_oracle(&session.config) {
+            let table = if veqsql_core::drivers::experimental_is_oracle(&session.config) {
                 format!("\"{}\"", tables[i])
             } else {
                 tables[i].clone()

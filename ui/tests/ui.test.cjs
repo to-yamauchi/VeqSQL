@@ -165,7 +165,7 @@ test('cached WHERE supports result sets without a re-query or connection', () =>
 test('cached WHERE reuses original rows without database calls', () => {
   const rows=[[{t:'Int',v:1}],[{t:'Int',v:2}]], outcome={status:'ok',result:{columns:['id'],rows},whereDraft:'"id" = 2'};
   const tab={outcomes:[outcome],rtab:0,logActive:false,evidenceIndex:null};
-  const context=vm.createContext({curTab:()=>tab,VeqSqlResultFilter:require('../result-filter.js'),SafeSqlI18n:{translate:key=>key},setMsg(){},renderResults(){}});
+  const context=vm.createContext({curTab:()=>tab,VeqSqlResultFilter:require('../result-filter.js'),VeqSqlI18n:{translate:key=>key},setMsg(){},renderResults(){}});
   vm.runInContext(section('function canFilterResult(', 'async function refreshResult('),context);
   context.applyResultWhere(); assert.equal(outcome.result.rows[0][0].v,2);
   outcome.whereDraft='"id" = 1'; context.applyResultWhere(); assert.equal(outcome.result.rows[0][0].v,1);
@@ -331,7 +331,7 @@ test('安全整数範囲外の整数文字列は表示・コピーでも桁を�
 test('copy localizes unavailable float marker but preserves identical user text', async () => {
   const i18n = require('../i18n.js'), copies = [];
   const result = {columns:['value','text'],rows:[[{t:'Float',v:null},{t:'Text',v:'取得不可'}]]};
-  const context = vm.createContext({SafeSqlI18n:i18n,$:()=>({}),curTab:()=>({rtab:0,outcomes:[{status:'ok',result}]}),
+  const context = vm.createContext({VeqSqlI18n:i18n,$:()=>({}),curTab:()=>({rtab:0,outcomes:[{status:'ok',result}]}),
     clip:async text=>copies.push(text),setMsg(){},numericWarnings:async()=>[]});
   vm.runInContext(section('async function copyResult(', '\n// ---------------- エディタ'),context);
   try {
@@ -423,7 +423,7 @@ function closeFixture({ tx = false, unknown = false, running = false, flush = as
   const elements = { '#closeDlg': { open: false, querySelector(s) { return s === 'h2' ? title : help; }, showModal() { this.open = true; }, close() { this.open = false; } }, '#closeCancel': {}, '#closeConfirm': {} };
   let callback, destroyed = 0, message = '', messageArgs = [];
   const appWindow = { onCloseRequested(fn) { callback = fn; return Promise.resolve(); }, destroy() { destroyed++; return Promise.resolve(); } };
-  const context = vm.createContext({ T: { window: { getCurrentWindow: () => appWindow } }, S: { tx: new Set(tx ? ['db'] : []), txUncertain: new Set(unknown ? ['db'] : []), tabs: [tab] }, SafeSqlI18n: require('../i18n.js'), runningTabs, savingTabs: new WeakSet(), editor: {}, curTab: () => tab, syncEditorReadOnly() {}, flushWorkspace: flush, $: id => elements[id], setMsg: (...args) => { messageArgs = args; message = args[0]; } });
+  const context = vm.createContext({ T: { window: { getCurrentWindow: () => appWindow } }, S: { tx: new Set(tx ? ['db'] : []), txUncertain: new Set(unknown ? ['db'] : []), tabs: [tab] }, VeqSqlI18n: require('../i18n.js'), runningTabs, savingTabs: new WeakSet(), editor: {}, curTab: () => tab, syncEditorReadOnly() {}, flushWorkspace: flush, $: id => elements[id], setMsg: (...args) => { messageArgs = args; message = args[0]; } });
   vm.runInContext(section('if (T?.window?.getCurrentWindow)', '\nS.tabs.push('), context);
   return { tab, runningTabs, elements, title, help, close: () => callback({ preventDefault() {} }), destroyed: () => destroyed, message: () => message, messageArgs: () => messageArgs };
 }
@@ -435,7 +435,7 @@ test('tray close hides the window and a running scheduled task prevents exit', a
   const appWindow={onCloseRequested(fn){close=fn;return Promise.resolve();},destroy(){destroyed++;return Promise.resolve();}};
   const context=vm.createContext({
     T:{window:{getCurrentWindow:()=>appWindow},event:{listen(name,fn){callbacks[name]=fn;return Promise.resolve();}}},
-    S:{tx:new Set(),txUncertain:new Set(),tabs:[tab]},SafeSqlI18n:require('../i18n.js'),
+    S:{tx:new Set(),txUncertain:new Set(),tabs:[tab]},VeqSqlI18n:require('../i18n.js'),
     runningTabs:new WeakSet(),savingTabs:new WeakSet(),editor:{},curTab:()=>tab,syncEditorReadOnly(){},flushWorkspace:async()=>{},
     $:id=>elements[id],setMsg:text=>{message=text;},invoke:async name=>{calls.push(name);if(name==='tray_available')return true;if(name==='prepare_scheduler_exit')return false;return null;},
   });
@@ -450,7 +450,7 @@ test('when the tray is unavailable an existing task requires exit confirmation',
   let close, destroyed=0, choice=null, prompts=0;
   const appWindow={onCloseRequested(fn){close=fn;return Promise.resolve();},destroy(){destroyed++;return Promise.resolve();}};
   const context=vm.createContext({T:{window:{getCurrentWindow:()=>appWindow},event:{listen(){return Promise.resolve();}}},
-    S:{tx:new Set(),txUncertain:new Set(),tabs:[tab]},SafeSqlI18n:require('../i18n.js'),
+    S:{tx:new Set(),txUncertain:new Set(),tabs:[tab]},VeqSqlI18n:require('../i18n.js'),
     runningTabs:new WeakSet(),savingTabs:new WeakSet(),editor:{},curTab:()=>tab,syncEditorReadOnly(){},flushWorkspace:async()=>{},
     $:id=>elements[id],setMsg(){},fileChoice:async()=>{prompts++;return choice;},
     invoke:async name=>name==='tray_available'?false:name==='macro_feature_enabled'?true:name==='list_macro_tasks'?[{id:'daily'}]:true});
@@ -465,7 +465,7 @@ test('explicit tray exit waits for a manual macro operation', async () => {
   let destroyed=0,message='',close;const calls=[];
   const appWindow={onCloseRequested(fn){close=fn;return Promise.resolve();},destroy(){destroyed++;return Promise.resolve();}};
   const context=vm.createContext({T:{window:{getCurrentWindow:()=>appWindow},event:{listen(name,fn){events[name]=fn;return Promise.resolve();}}},
-    S:{tx:new Set(),txUncertain:new Set(),tabs:[tab]},SafeSqlI18n:require('../i18n.js'),runningTabs:new WeakSet(),savingTabs:new WeakSet(),
+    S:{tx:new Set(),txUncertain:new Set(),tabs:[tab]},VeqSqlI18n:require('../i18n.js'),runningTabs:new WeakSet(),savingTabs:new WeakSet(),
     editor:{},curTab:()=>tab,syncEditorReadOnly(){},flushWorkspace:async()=>{},$:id=>elements[id],setMsg:text=>{message=text;},invoke:async name=>{calls.push(name);return name==='tray_available';}});
   vm.runInContext(section('if (T?.window?.getCurrentWindow)', '\nS.tabs.push('),context);
   await nextTurn();close({preventDefault(){}});await nextTurn();
@@ -504,7 +504,7 @@ test('コミット処理中は重複操作と終了を防ぐ', async () => {
   let current = first, release, callback, calls = 0, prevented = 0;
   const appWindow = { onCloseRequested(fn) { callback = fn; return Promise.resolve(); }, destroy() { throw Error('終了してはいけません'); } };
   const context = vm.createContext({
-    T: { window: { getCurrentWindow: () => appWindow } }, S: { tabs, tx: new Set(['db']), txUncertain: new Set(), open: new Set(['db']) }, SafeSqlI18n: require('../i18n.js'),
+    T: { window: { getCurrentWindow: () => appWindow } }, S: { tabs, tx: new Set(['db']), txUncertain: new Set(), open: new Set(['db']) }, VeqSqlI18n: require('../i18n.js'),
     curTab: () => current, runningTabs, runningTransactions: new Set(), savingTabs: new WeakSet(), editor: {}, syncEditorReadOnly() {}, flushWorkspace: async () => {},
     guard: (fn) => fn(), invoke: () => { calls++; return new Promise((resolve) => { release = resolve; }); },
     renderChrome() {}, setMsg() {}, invalidateSchema() {}, $: (id) => elements[id],
@@ -652,7 +652,7 @@ test('tree search filters connections, fetches collapsed branches and avoids dis
   const ctx = vm.createContext({
     S, pk, ICON:{}, KIND_LABEL:{}, $:selector => selector==='#tree' ? root : filter,
     conn:id => connections.find(c=>c.id===id), esc:String, SAVED_RESULTS_ID:'saved',
-    runningTransactions:new Set(), SafeSqlI18n:require('../i18n.js'),
+    runningTransactions:new Set(), VeqSqlI18n:require('../i18n.js'),
     async loadKids(id,path) {
       invocations.push(pk(id,path));
       const found = [db,folder,customers].slice(path.length,path.length+1);
@@ -720,7 +720,7 @@ test('Accessインデックスの取得不能案内は検索中も残り、更�
 test('folder warnings translate while database object comments remain unchanged', () => {
   const i18n = require('../i18n.js');
   const warning = 'ACE OLE DBを利用できないか、ファイルがロックされている可能性があります';
-  const context = vm.createContext({SafeSqlI18n:i18n, warning});
+  const context = vm.createContext({VeqSqlI18n:i18n, warning});
   const tree = section('function leafMatch(', 'function renderTree()');
   vm.runInContext(`const esc = (s) => String(s); const pk = (cid, path) => cid + '/' + path.join('/');
     const S = {kids:new Map(),treeLimits:new Map(),exp:new Set(),sel:''}, ICON = {};
@@ -863,7 +863,7 @@ test('additional UI locales use a supported export language and retain result da
   const result = {columns:['value'], rows:[[{t:'Text',v:'原文 SQL'}]], warnings:[]};
   const context = vm.createContext({
     $:() => button, S:{tabs:[{outcomes:[{status:'ok', result}]}]},
-    SafeSqlI18n:{getLanguage:()=>'es', translateText:text=>text, translate:key=>key},
+    VeqSqlI18n:{getLanguage:()=>'es', translateText:text=>text, translate:key=>key},
     guard:fn=>fn(), pickSavePath:async()=>'test.xlsx', connectionMetadata:()=>({}),
     invoke:async(command,args)=>calls.push({command,args}), setMsg() {},
   });
@@ -2185,7 +2185,7 @@ test('encoding save failure uses each UI language without changing the file stat
   const i18n=require('../i18n.js');
   const tab={title:'input.sql',sql:'SELECT 😀',savedText:'old',encoding:'shift_jis',bom:false,eol:'lf',file:{id:1,path:'input.sql',mtime_ms:10}};
   const messages=[];
-  const context=vm.createContext({SafeSqlI18n:i18n,curTab:()=>tab,editor:{value:tab.sql},T:{},S:{tabs:[tab]},savingTabs:new WeakSet(),savingPaths:new Set(),
+  const context=vm.createContext({VeqSqlI18n:i18n,curTab:()=>tab,editor:{value:tab.sql},T:{},S:{tabs:[tab]},savingTabs:new WeakSet(),savingPaths:new Set(),
     invoke:async()=>{throw {code:'unmappable',message:'1行8列の文字を指定の文字コードで保存できません'};},
     renderChrome(){},saveEditor(){},setMsg:message=>messages.push(message)});
   vm.runInContext(section('function isTabDirty(', '\nfunction newTab('),context);

@@ -184,7 +184,7 @@ async function main({ eval: evaluate, call }) {
       await call('Input.dispatchMouseEvent',{type:'mousePressed',button:'right',buttons:2,clickCount:1,...folderPoint});
       await call('Input.dispatchMouseEvent',{type:'mouseReleased',button:'right',buttons:0,clickCount:1,...folderPoint});
       const shown=await evaluate(`!$('#ctx').classList.contains('hidden')`); assert.equal(shown,true,'folder context menu');
-      await evaluate(`(()=>{const b=[...document.querySelectorAll('#ctx button')].find(b=>b.textContent.includes(SafeSqlI18n.translate('connection_folder_rename')));if(!b)throw Error('rename missing');b.click();})()`);
+      await evaluate(`(()=>{const b=[...document.querySelectorAll('#ctx button')].find(b=>b.textContent.includes(VeqSqlI18n.translate('connection_folder_rename')));if(!b)throw Error('rename missing');b.click();})()`);
       await evaluate(`$('#connectionFolderName').value='QA Folder';$('#connectionFolderAdd').click()`);
       assert.equal(await evaluate(`connectionFolders[0]?.name`),'QA Folder');
       const source=await evaluate(`(()=>{const c=S.conns.find(c=>c.name==='LabSQLite');const e=[...document.querySelectorAll('.node.conn')].find(e=>e.dataset.c===c.id);const r=e.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};})()`);
@@ -221,7 +221,7 @@ async function main({ eval: evaluate, call }) {
     assert.ok(summary.warnings.includes('ワーカーの取得上限で結果が切り詰められました'),JSON.stringify(summary));
     assert.equal(summary.sql,sql);
     for(const language of ['ja','en','zh-CN','ko','es','de','fr','ar','pt-BR','hi']) await runCase('Oracle worker result limit warning: '+language,async()=>{
-      const view=await evaluate('$("#languageSelect").value='+JSON.stringify(language)+'; $("#languageSelect").dispatchEvent(new Event("change")); ({text:$("#gridWrap").textContent,expected:SafeSqlI18n.translate("legacy_800000000174"),truncated:curTab().outcomes[0].result.truncated})');
+      const view=await evaluate('$("#languageSelect").value='+JSON.stringify(language)+'; $("#languageSelect").dispatchEvent(new Event("change")); ({text:$("#gridWrap").textContent,expected:VeqSqlI18n.translate("legacy_800000000174"),truncated:curTab().outcomes[0].result.truncated})');
       assert.ok(view.text.includes(view.expected),language+': warning missing');
       assert.equal(view.truncated,true,language);
     });
@@ -238,7 +238,7 @@ async function main({ eval: evaluate, call }) {
     assert.ok(summary.warnings.includes('結果の容量上限に達したため取得を中止しました'),JSON.stringify(summary));
     assert.equal(summary.sql,sql);
     for(const language of ['ja','en','zh-CN','ko','es','de','fr','ar','pt-BR','hi']) await runCase('SQLite result budget warning: '+language,async()=>{
-      const view=await evaluate('$("#languageSelect").value='+JSON.stringify(language)+'; $("#languageSelect").dispatchEvent(new Event("change")); ({text:$("#gridWrap").textContent,expected:SafeSqlI18n.translate("legacy_800000000173"),truncated:curTab().outcomes[0].result.truncated})');
+      const view=await evaluate('$("#languageSelect").value='+JSON.stringify(language)+'; $("#languageSelect").dispatchEvent(new Event("change")); ({text:$("#gridWrap").textContent,expected:VeqSqlI18n.translate("legacy_800000000173"),truncated:curTab().outcomes[0].result.truncated})');
       assert.ok(view.text.includes(view.expected),language+': warning missing');
       assert.equal(view.truncated,true,language);
     });
@@ -257,7 +257,7 @@ async function main({ eval: evaluate, call }) {
     await runCase('Restored query tabs retain numbers, SQL and explicit user names',async()=>{
       const saved=JSON.parse(await readFile(join(reportDir,'i18n-workspace-seed.json'),'utf8'));
       for(const language of ['ja','en','zh-CN','ko','es','de','fr','ar','pt-BR','hi']) {
-        const tabs=await evaluate(`(()=>{$('#languageSelect').value=${JSON.stringify(language)};$('#languageSelect').dispatchEvent(new Event('change'));return ${JSON.stringify(saved)}.map(item=>{const tab=S.tabs.find(t=>t.id===item.id);return tab&&{id:tab.id,number:tab.queryNumber,title:tab.title,sql:tab.sql,text:document.querySelector('[data-query-tab="'+tab.id+'"]')?.textContent,expected:tab.queryNumber?SafeSqlI18n.translate('query_tab',{number:tab.queryNumber}):tab.title};});})()`);
+        const tabs=await evaluate(`(()=>{$('#languageSelect').value=${JSON.stringify(language)};$('#languageSelect').dispatchEvent(new Event('change'));return ${JSON.stringify(saved)}.map(item=>{const tab=S.tabs.find(t=>t.id===item.id);return tab&&{id:tab.id,number:tab.queryNumber,title:tab.title,sql:tab.sql,text:document.querySelector('[data-query-tab="'+tab.id+'"]')?.textContent,expected:tab.queryNumber?VeqSqlI18n.translate('query_tab',{number:tab.queryNumber}):tab.title};});})()`);
         assert.equal(tabs.length,saved.length,language);
         for(let i=0;i<saved.length;i++){assert.ok(tabs[i],language+': missing tab');assert.equal(tabs[i].number,saved[i].number,language);assert.equal(tabs[i].sql,saved[i].sql,language);assert.ok(tabs[i].text.includes(tabs[i].expected),language);}
         assert.equal(tabs[2].title,'Query 999',language);
@@ -283,16 +283,16 @@ async function main({ eval: evaluate, call }) {
     await runCase('Default query tabs keep distinct numbers and preserve user names across languages',async()=>{
       await evaluate(`(()=>{$('#languageSelect').value='ar';$('#languageSelect').dispatchEvent(new Event('change'));newTab('','',S.activeConn);const first=curTab();newTab('','',S.activeConn);const second=curTab();newTab('Query 999','SELECT 1',S.activeConn);globalThis.qaLocalizedTabs=[first,second,curTab()];return true;})()`);
       for(const language of ['ja','en','zh-CN','ko','es','de','fr','ar','pt-BR','hi']) {
-        const state=await evaluate(`(()=>{$('#languageSelect').value=${JSON.stringify(language)};$('#languageSelect').dispatchEvent(new Event('change'));return qaLocalizedTabs.map(tab=>({number:tab.queryNumber,title:tab.title,text:document.querySelector('[data-query-tab="'+tab.id+'"]')?.textContent,expected:tab.queryNumber?SafeSqlI18n.translate('query_tab',{number:tab.queryNumber}):tab.title,saved:workspaceTab(tab).queryNumber}));})()`);
+        const state=await evaluate(`(()=>{$('#languageSelect').value=${JSON.stringify(language)};$('#languageSelect').dispatchEvent(new Event('change'));return qaLocalizedTabs.map(tab=>({number:tab.queryNumber,title:tab.title,text:document.querySelector('[data-query-tab="'+tab.id+'"]')?.textContent,expected:tab.queryNumber?VeqSqlI18n.translate('query_tab',{number:tab.queryNumber}):tab.title,saved:workspaceTab(tab).queryNumber}));})()`);
         assert.notEqual(state[0].number,state[1].number,language);for(const tab of state) {assert.ok(tab.text.includes(tab.expected),language+': '+JSON.stringify(tab));assert.equal(tab.saved,tab.number,language);}
         assert.equal(state[2].title,'Query 999',language);assert.equal(state[2].number,null,language);
       }
     });
     await runCase('Language changes immediately show translated sidebar loading states',async()=>{
       for(const language of ['ja','en','zh-CN','ko','es','de','fr','ar','pt-BR','hi']) {
-        const view=await evaluate(`(()=>{$('#languageSelect').value=${JSON.stringify(language)};$('#languageSelect').dispatchEvent(new Event('change'));return {query:$('#macroQuerySidebarStatus').textContent,file:$('#macroFileSidebarStatus').textContent,task:$('#macroTaskStatus').textContent,expected:SafeSqlI18n.translate('legacy_6dc96d99ab72')};})()`);
+        const view=await evaluate(`(()=>{$('#languageSelect').value=${JSON.stringify(language)};$('#languageSelect').dispatchEvent(new Event('change'));return {query:$('#macroQuerySidebarStatus').textContent,file:$('#macroFileSidebarStatus').textContent,task:$('#macroTaskStatus').textContent,expected:VeqSqlI18n.translate('legacy_6dc96d99ab72')};})()`);
         assert.equal(view.query,view.expected,language);assert.equal(view.file,view.expected,language);assert.equal(view.task,view.expected,language);
-        await until(()=>evaluate('$("#macroQuerySidebarStatus").textContent===SafeSqlI18n.translate("macro_query_empty") && $("#macroFileSidebarStatus").textContent===SafeSqlI18n.translate("macro_file_empty") && $("#macroTaskStatus").textContent.includes(SafeSqlI18n.translate("macro_task_empty"))'),'Sidebar did not settle: '+language);
+        await until(()=>evaluate('$("#macroQuerySidebarStatus").textContent===VeqSqlI18n.translate("macro_query_empty") && $("#macroFileSidebarStatus").textContent===VeqSqlI18n.translate("macro_file_empty") && $("#macroTaskStatus").textContent.includes(VeqSqlI18n.translate("macro_task_empty"))'),'Sidebar did not settle: '+language);
       }
     });
     await runCase('Result tabs hide vertical scrollbar and retain horizontal navigation',async()=>{
@@ -396,7 +396,7 @@ async function main({ eval: evaluate, call }) {
       const name='QA-task <raw> مرحبا';
       await evaluate('$("#languageSelect").value="ar"; $("#languageSelect").dispatchEvent(new Event("change")); true');
       await evaluate('T.event.emit("macro-task-finished",{id:'+JSON.stringify(name)+',ok:false})');
-      const expected=await evaluate('SafeSqlI18n.translate("macro_task_failed",{name:'+JSON.stringify(name)+'})');
+      const expected=await evaluate('VeqSqlI18n.translate("macro_task_failed",{name:'+JSON.stringify(name)+'})');
       await until(()=>evaluate('$("#macroTaskStatus").textContent==='+JSON.stringify(expected)),'Arabic task notification did not appear');
       assert.ok((await evaluate('$("#macroTaskStatus").textContent')).includes(name));
       const isolated=await evaluate('({text:$("#macroTaskStatus bdi")?.textContent,direction:getComputedStyle($("#macroTaskStatus bdi")).direction,images:$("#macroTaskStatus").querySelectorAll("img").length})');
@@ -413,7 +413,7 @@ async function main({ eval: evaluate, call }) {
       const shot=await call('Page.captureScreenshot',{format:'png',fromSurface:true,captureBeyondViewport:false});
       await writeFile(join(reportDir,'i18n-arabic-sql-history.png'),Buffer.from(shot.data,'base64'));
       for(const language of ['ja','en','zh-CN','ko','es','de','fr','ar','pt-BR','hi']) {
-        const updated=await evaluate(`(()=>{$('#languageSelect').value=${JSON.stringify(language)};$('#languageSelect').dispatchEvent(new Event('change'));const item=[...$('#sqlHistoryList').children].find(b=>b.historyEntry?.sql===${JSON.stringify(sql)});return {sql:$('#sqlHistorySql').textContent,meta:item?.querySelector('.sql-history-meta')?.textContent,expected:SafeSqlI18n.translate('sql_history_statement'),selected:item?.getAttribute('aria-pressed')};})()`);
+        const updated=await evaluate(`(()=>{$('#languageSelect').value=${JSON.stringify(language)};$('#languageSelect').dispatchEvent(new Event('change'));const item=[...$('#sqlHistoryList').children].find(b=>b.historyEntry?.sql===${JSON.stringify(sql)});return {sql:$('#sqlHistorySql').textContent,meta:item?.querySelector('.sql-history-meta')?.textContent,expected:VeqSqlI18n.translate('sql_history_statement'),selected:item?.getAttribute('aria-pressed')};})()`);
         assert.equal(updated.sql,sql,language);assert.ok(updated.meta.includes(updated.expected),language);assert.equal(updated.selected,'true',language);
       }
       await evaluate('$("#sqlHistoryDlg").close(); true');
@@ -476,7 +476,7 @@ async function main({ eval: evaluate, call }) {
     });
     await runCase('Binary size labels follow all languages without changing the value',async()=>{
       for(const language of ['ja','en','zh-CN','ko','es','de','fr','ar','pt-BR','hi']) {
-        const view=await evaluate(`(()=>{$('#languageSelect').value=${JSON.stringify(language)};$('#languageSelect').dispatchEvent(new Event('change'));const value={t:'Bytes',v:42},table=document.createElement('table');table.innerHTML='<tbody><tr>'+cell(value,0)+'</tr></tbody>';const item=table.querySelector('td');return {text:item.textContent,dir:item.dir,expected:SafeSqlI18n.translate('binary_size',{count:42}),value:value.v,images:table.querySelectorAll('img').length};})()`);
+        const view=await evaluate(`(()=>{$('#languageSelect').value=${JSON.stringify(language)};$('#languageSelect').dispatchEvent(new Event('change'));const value={t:'Bytes',v:42},table=document.createElement('table');table.innerHTML='<tbody><tr>'+cell(value,0)+'</tr></tbody>';const item=table.querySelector('td');return {text:item.textContent,dir:item.dir,expected:VeqSqlI18n.translate('binary_size',{count:42}),value:value.v,images:table.querySelectorAll('img').length};})()`);
         assert.equal(view.text,view.expected,language);assert.equal(view.dir,'auto',language);assert.equal(view.value,42,language);assert.equal(view.images,0,language);
       }
     });
@@ -486,7 +486,7 @@ async function main({ eval: evaluate, call }) {
       assert.equal(raw.t,'Bytes');assert.equal(Number(raw.v),3);
       for(const language of ['ja','en','zh-CN','ko','es','de','fr','ar','pt-BR','hi']) {
         const htmlPath=join(reportDir,'sqlite-binary-'+language+'.html'),xlsxPath=join(reportDir,'sqlite-binary-'+language+'.xlsx');
-        const view=await evaluate(`(async()=>{$('#languageSelect').value=${JSON.stringify(language)};$('#languageSelect').dispatchEvent(new Event('change'));const result=curTab().outcomes[0].result,metadata=[{connection:'QA',database:'QA',kind:'sqlite',sql:"SELECT X'000102' AS payload"}];for(const [format,path] of [['html',${JSON.stringify(htmlPath)}],['xlsx',${JSON.stringify(xlsxPath)}]]) await invoke('export_xlsx',{sheets:[['QA',result]],metadata,path,format,language:${JSON.stringify(language)},executionLog:[]});return {cell:$('#gridWrap td.bin').textContent,expected:SafeSqlI18n.translate('binary_size',{count:3}),raw:result.rows[0][0]};})()`);
+        const view=await evaluate(`(async()=>{$('#languageSelect').value=${JSON.stringify(language)};$('#languageSelect').dispatchEvent(new Event('change'));const result=curTab().outcomes[0].result,metadata=[{connection:'QA',database:'QA',kind:'sqlite',sql:"SELECT X'000102' AS payload"}];for(const [format,path] of [['html',${JSON.stringify(htmlPath)}],['xlsx',${JSON.stringify(xlsxPath)}]]) await invoke('export_xlsx',{sheets:[['QA',result]],metadata,path,format,language:${JSON.stringify(language)},executionLog:[]});return {cell:$('#gridWrap td.bin').textContent,expected:VeqSqlI18n.translate('binary_size',{count:3}),raw:result.rows[0][0]};})()`);
         assert.equal(view.cell,view.expected,language);assert.deepEqual(view.raw,raw,language);
         const html=await readFile(htmlPath,'utf8');assert.ok(html.includes(view.expected.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')),language);
         await writeFile(join(reportDir,'sqlite-binary-'+language+'.json'),JSON.stringify({expected:view.expected}));
@@ -497,9 +497,9 @@ async function main({ eval: evaluate, call }) {
       await evaluate('$("#languageSelect").value="ja";$("#languageSelect").dispatchEvent(new Event("change"));VeqSqlOpenSavedResult(curTab(),0);true');
       await until(()=>evaluate('$("#saveResultDlg").open'),'Save result dialog did not open');
       await evaluate('$("#saveResultName").value="qa_language_status";$("#saveResultForm").requestSubmit();true');
-      await until(()=>evaluate('$("#stMsg").textContent===SafeSqlI18n.translate("saved_result_saved",{name:"qa_language_status"})'),'Saved result status did not appear');
+      await until(()=>evaluate('$("#stMsg").textContent===VeqSqlI18n.translate("saved_result_saved",{name:"qa_language_status"})'),'Saved result status did not appear');
       for(const language of ['ja','en','zh-CN','ko','es','de','fr','ar','pt-BR','hi']) {
-        const view=await evaluate(`(()=>{$('#languageSelect').value=${JSON.stringify(language)};$('#languageSelect').dispatchEvent(new Event('change'));return {text:$('#stMsg').textContent,expected:SafeSqlI18n.translate('saved_result_saved',{name:'qa_language_status'})};})()`);
+        const view=await evaluate(`(()=>{$('#languageSelect').value=${JSON.stringify(language)};$('#languageSelect').dispatchEvent(new Event('change'));return {text:$('#stMsg').textContent,expected:VeqSqlI18n.translate('saved_result_saved',{name:'qa_language_status'})};})()`);
         assert.equal(view.text,view.expected,language);assert.ok(view.text.includes('qa_language_status'),language);
       }
       const raw='vendor raw 日本語 <raw> مرحبا';
@@ -510,12 +510,12 @@ async function main({ eval: evaluate, call }) {
       const name='qa_macro_顧客_<raw>_مرحبا', sql="SELECT '日本語 <raw> مرحبا' AS value";
       await evaluate(`(async()=>{newTab(${JSON.stringify(name)},${JSON.stringify(sql)},null,'sql');VeqSqlMacroQuerySidebar.setEnabled(true);await VeqSqlMacroQuerySidebar.register(curTab());return true;})()`);
       for (const language of ['ja','en','zh-CN','ko','es','de','fr','ar','pt-BR','hi']) {
-        const view=await evaluate(`(async()=>{$('#languageSelect').value=${JSON.stringify(language)};$('#languageSelect').dispatchEvent(new Event('change'));const queries=await invoke('list_macro_queries');return {status:$('#stMsg').textContent,expected:SafeSqlI18n.translate('macro_query_registered',{name:${JSON.stringify(name)}}),query:queries.find(q=>q.name===${JSON.stringify(name)})};})()`);
+        const view=await evaluate(`(async()=>{$('#languageSelect').value=${JSON.stringify(language)};$('#languageSelect').dispatchEvent(new Event('change'));const queries=await invoke('list_macro_queries');return {status:$('#stMsg').textContent,expected:VeqSqlI18n.translate('macro_query_registered',{name:${JSON.stringify(name)}}),query:queries.find(q=>q.name===${JSON.stringify(name)})};})()`);
         assert.equal(view.status,view.expected,language);assert.equal(view.query?.name,name,language);assert.equal(view.query?.sql,sql,language);
       }
       await evaluate(`(async()=>{editor.value='SELECT 2';saveEditor();await VeqSqlMacroQuerySidebar.register(curTab());return true;})()`);
       for (const language of ['ja','en','zh-CN','ko','es','de','fr','ar','pt-BR','hi']) {
-        const view=await evaluate(`(async()=>{$('#languageSelect').value=${JSON.stringify(language)};$('#languageSelect').dispatchEvent(new Event('change'));const queries=await invoke('list_macro_queries');return {status:$('#stMsg').textContent,expected:SafeSqlI18n.translate('macro_query_duplicate'),query:queries.find(q=>q.name===${JSON.stringify(name)})};})()`);
+        const view=await evaluate(`(async()=>{$('#languageSelect').value=${JSON.stringify(language)};$('#languageSelect').dispatchEvent(new Event('change'));const queries=await invoke('list_macro_queries');return {status:$('#stMsg').textContent,expected:VeqSqlI18n.translate('macro_query_duplicate'),query:queries.find(q=>q.name===${JSON.stringify(name)})};})()`);
         assert.equal(view.status,view.expected,language);assert.equal(view.query?.sql,sql,language);
       }
     });
@@ -525,7 +525,7 @@ async function main({ eval: evaluate, call }) {
       assert.equal(result.count,1001);assert.equal(result.copies,0,'oversized result must not reach the clipboard');
       const message='コピー範囲が大きすぎます。行・列の選択を絞ってください';
       for(const language of ['ja','en','zh-CN','ko','es','de','fr','ar','pt-BR','hi']) {
-        const view=await evaluate(`(()=>{$('#languageSelect').value=${JSON.stringify(language)};$('#languageSelect').dispatchEvent(new Event('change'));return {text:$('#stMsg').textContent,expected:SafeSqlI18n.translateStatus(${JSON.stringify(message)})};})()`);
+        const view=await evaluate(`(()=>{$('#languageSelect').value=${JSON.stringify(language)};$('#languageSelect').dispatchEvent(new Event('change'));return {text:$('#stMsg').textContent,expected:VeqSqlI18n.translateStatus(${JSON.stringify(message)})};})()`);
         assert.equal(view.text,view.expected,language);
       }
     });
@@ -557,7 +557,7 @@ async function main({ eval: evaluate, call }) {
       const detail='vendor raw 日本語 <raw> مرحبا';
       await evaluate(`(async()=>{const original=flushWorkspace;try{flushWorkspace=async()=>{throw new Error(${JSON.stringify(detail)});};await manageProfileBackup(false);}finally{flushWorkspace=original;}return true;})()`);
       for(const language of ['ja','en','zh-CN','ko','es','de','fr','ar','pt-BR','hi']) {
-        const view=await evaluate(`(()=>{$('#languageSelect').value=${JSON.stringify(language)};$('#languageSelect').dispatchEvent(new Event('change'));return {text:$('#stMsg').textContent,expected:SafeSqlI18n.translate('profile_backup_error')+' '+${JSON.stringify(detail)}};})()`);
+        const view=await evaluate(`(()=>{$('#languageSelect').value=${JSON.stringify(language)};$('#languageSelect').dispatchEvent(new Event('change'));return {text:$('#stMsg').textContent,expected:VeqSqlI18n.translate('profile_backup_error')+' '+${JSON.stringify(detail)}};})()`);
         assert.equal(view.text,view.expected,language);
       }
     });
@@ -565,12 +565,12 @@ async function main({ eval: evaluate, call }) {
       const source='veqsql-macro 2\nmacro "QA"\nuse connection "LabSQLite"\nrows = query "qa_missing_query"\n';
       await evaluate(`(async()=>{newTab('QA macro',${JSON.stringify(source)},null,'macro');await VeqSqlMacroTabs.validate();return true;})()`);
       for(const language of ['ja','en','zh-CN','ko','es','de','fr','ar','pt-BR','hi']) {
-        const view=await evaluate(`(()=>{$('#languageSelect').value=${JSON.stringify(language)};$('#languageSelect').dispatchEvent(new Event('change'));return {output:$('#macroTabOutput').textContent,expected:SafeSqlI18n.translate('macro_refs_missing'),source:editor.value};})()`);
+        const view=await evaluate(`(()=>{$('#languageSelect').value=${JSON.stringify(language)};$('#languageSelect').dispatchEvent(new Event('change'));return {output:$('#macroTabOutput').textContent,expected:VeqSqlI18n.translate('macro_refs_missing'),source:editor.value};})()`);
         assert.ok(view.output.includes(view.expected),language+': '+view.output);assert.ok(view.output.includes('qa_missing_query'),language);assert.equal(view.source,source,language);
       }
       await evaluate('$("#macroTabHelp").click();true');
       for(const language of ['ja','en','zh-CN','ko','es','de','fr','ar','pt-BR','hi']) {
-        const view=await evaluate(`(()=>{$('#languageSelect').value=${JSON.stringify(language)};$('#languageSelect').dispatchEvent(new Event('change'));return {output:$('#macroTabOutput').textContent,expected:SafeSqlI18n.translate('macro_help_text'),source:editor.value};})()`);
+        const view=await evaluate(`(()=>{$('#languageSelect').value=${JSON.stringify(language)};$('#languageSelect').dispatchEvent(new Event('change'));return {output:$('#macroTabOutput').textContent,expected:VeqSqlI18n.translate('macro_help_text'),source:editor.value};})()`);
         assert.ok(view.output.includes(view.expected),language);assert.equal(view.source,source,language);
       }
     });
@@ -579,7 +579,7 @@ async function main({ eval: evaluate, call }) {
       for (const descriptor of [{key:'disconnect_unknown_error',raw:details},{key:'export_text_clipped_with_warnings',values:{path:'C:/qa-result.xlsx'}},{key:'copy_result_warning'},{key:'paste_shortcut',values:{shortcut:'Ctrl+V'}}]) {
         await evaluate(`setMsg('',true,false,${JSON.stringify(descriptor)});true`);
         for(const language of ['ja','en','zh-CN','ko','es','de','fr','ar','pt-BR','hi']) {
-          const view=await evaluate(`(()=>{$('#languageSelect').value=${JSON.stringify(language)};$('#languageSelect').dispatchEvent(new Event('change'));const d=${JSON.stringify(descriptor)};return {text:$('#stMsg').textContent,expected:SafeSqlI18n.translate(d.key,d.values)+(d.raw===undefined?'':': '+d.raw)};})()`);
+          const view=await evaluate(`(()=>{$('#languageSelect').value=${JSON.stringify(language)};$('#languageSelect').dispatchEvent(new Event('change'));const d=${JSON.stringify(descriptor)};return {text:$('#stMsg').textContent,expected:VeqSqlI18n.translate(d.key,d.values)+(d.raw===undefined?'':': '+d.raw)};})()`);
           assert.equal(view.text,view.expected,`${language}: ${descriptor.key}`);
         }
       }
@@ -588,7 +588,7 @@ async function main({ eval: evaluate, call }) {
       const macro='LET value = 1';
       await evaluate(`newTab('QA macro',${JSON.stringify(macro)},null,'macro');true`);
       for (const language of ['ja','en','zh-CN','ko','es','de','fr','ar','pt-BR','hi']) {
-        const view=await evaluate(`(async()=>{$('#languageSelect').value=${JSON.stringify(language)};$('#languageSelect').dispatchEvent(new Event('change'));await formatAction();return {text:$('#stMsg').textContent,expected:SafeSqlI18n.translate('macro_format_blocked'),value:editor.value,kind:curTab().kind};})()`);
+        const view=await evaluate(`(async()=>{$('#languageSelect').value=${JSON.stringify(language)};$('#languageSelect').dispatchEvent(new Event('change'));await formatAction();return {text:$('#stMsg').textContent,expected:VeqSqlI18n.translate('macro_format_blocked'),value:editor.value,kind:curTab().kind};})()`);
         assert.equal(view.text,view.expected,language);assert.equal(view.value,macro,language);assert.equal(view.kind,'macro',language);
       }
       const sql=await evaluate(`(async()=>{newTab('QA SQL','select 1 from example',null,'sql');await formatAction();return {value:editor.value,kind:curTab().kind};})()`);
@@ -607,7 +607,7 @@ async function main({ eval: evaluate, call }) {
       try {
         await evaluate(`(()=>{const box=document.createElement('div'),tab=document.createElement('button');tab.textContent='QA';box.id='qa-column-dialog-host';box.append(tab);document.body.append(box);const result={columns:['顧客 <raw>','مرحبا'],rows:[]};VeqSqlResultColumns.attachMenu(box,tab,{result,onSelect(){},onChange(){}});box.querySelector('.rtab-menu').click();const check=document.querySelectorAll('.column-settings-list input')[0];check.checked=false;check.dispatchEvent(new Event('change'));})()`);
         for(const language of ['ja','en','zh-CN','ko','es','de','fr','ar','pt-BR','hi']) {
-          const view=await evaluate(`(()=>{$('#languageSelect').value=${JSON.stringify(language)};$('#languageSelect').dispatchEvent(new Event('change'));const d=document.querySelector('.column-settings');return {heading:d.querySelector('h2').textContent,expected:SafeSqlI18n.translate('result_column_visibility'),note:d.querySelector('p').textContent,expectedNote:SafeSqlI18n.translate('result_column_visibility_help'),names:[...d.querySelectorAll('.column-settings-row span')].map(e=>e.textContent),checked:[...d.querySelectorAll('input')].map(e=>e.checked),buttons:[...d.querySelectorAll('.actions button')].map(e=>e.textContent),expectedButtons:['result_column_show_all','cancel','result_column_apply'].map(k=>SafeSqlI18n.translate(k))};})()`);
+          const view=await evaluate(`(()=>{$('#languageSelect').value=${JSON.stringify(language)};$('#languageSelect').dispatchEvent(new Event('change'));const d=document.querySelector('.column-settings');return {heading:d.querySelector('h2').textContent,expected:VeqSqlI18n.translate('result_column_visibility'),note:d.querySelector('p').textContent,expectedNote:VeqSqlI18n.translate('result_column_visibility_help'),names:[...d.querySelectorAll('.column-settings-row span')].map(e=>e.textContent),checked:[...d.querySelectorAll('input')].map(e=>e.checked),buttons:[...d.querySelectorAll('.actions button')].map(e=>e.textContent),expectedButtons:['result_column_show_all','cancel','result_column_apply'].map(k=>VeqSqlI18n.translate(k))};})()`);
           assert.equal(view.heading,view.expected,language);assert.equal(view.note,view.expectedNote,language);assert.deepEqual(view.names,['1. 顧客 <raw>','2. مرحبا']);assert.deepEqual(view.checked,[false,true]);assert.deepEqual(view.buttons,view.expectedButtons);
         }
       } finally { await evaluate(`(()=>{const d=document.querySelector('.column-settings');if(d){d.close();d.remove()}document.querySelector('#qa-column-dialog-host')?.remove()})()`); }
@@ -619,7 +619,7 @@ async function main({ eval: evaluate, call }) {
       try {
         await evaluate(`(()=>{const checks=$('#businessWeekdays').querySelectorAll('input');checks[0].checked=!checks[0].checked;$('#businessWeekDay').value='3';$('#businessManualDate').value='2030-06-25';globalThis.qaCalendarChecked=[...checks].map(e=>e.checked);})()`);
         for(const language of ['ja','en','zh-CN','ko','es','de','fr','ar','pt-BR','hi']) {
-          const view=await evaluate(`(()=>{$('#languageSelect').value=${JSON.stringify(language)};$('#languageSelect').dispatchEvent(new Event('change'));return {checks:[...$('#businessWeekdays').querySelectorAll('input')].map(e=>e.checked),original:qaCalendarChecked,day:$('#businessWeekDay').value,date:$('#businessManualDate').value,labels:[...$('#businessWeekDay').querySelectorAll('option')].map(e=>e.textContent),expected:VeqSqlLocaleFormat.weekdays(document.documentElement.lang),manual:$('#businessManualList').textContent,closed:SafeSqlI18n.translate('business_closed')};})()`);
+          const view=await evaluate(`(()=>{$('#languageSelect').value=${JSON.stringify(language)};$('#languageSelect').dispatchEvent(new Event('change'));return {checks:[...$('#businessWeekdays').querySelectorAll('input')].map(e=>e.checked),original:qaCalendarChecked,day:$('#businessWeekDay').value,date:$('#businessManualDate').value,labels:[...$('#businessWeekDay').querySelectorAll('option')].map(e=>e.textContent),expected:VeqSqlLocaleFormat.weekdays(document.documentElement.lang),manual:$('#businessManualList').textContent,closed:VeqSqlI18n.translate('business_closed')};})()`);
           assert.deepEqual(view.checks,view.original,language);assert.equal(view.day,'3',language);assert.equal(view.date,'2030-06-25',language);assert.deepEqual(view.labels,view.expected,language);assert.ok(view.manual.includes('2030-06-26') && view.manual.includes(view.closed),language);
         }
       } finally {await evaluate('$("#businessCalendarClose").click()');}
@@ -631,7 +631,7 @@ async function main({ eval: evaluate, call }) {
         const original=await evaluate(`({text:$('#licenseText').textContent,name:$('#licenseName').textContent,doc:$('#licenseDocuments').value,selection:[...$('#licenseCategories').querySelectorAll('button')].find(e=>e.getAttribute('aria-pressed')==='true')?.dataset.i18n})`);
         assert.ok(original.name && original.text.length>0);
         for(const language of ['ja','en','zh-CN','ko','es','de','fr','ar','pt-BR','hi']) {
-          const view=await evaluate(`(()=>{$('#languageSelect').value=${JSON.stringify(language)};$('#languageSelect').dispatchEvent(new Event('change'));return {text:$('#licenseText').textContent,name:$('#licenseName').textContent,doc:$('#licenseDocuments').value,selection:[...$('#licenseCategories').querySelectorAll('button')].find(e=>e.getAttribute('aria-pressed')==='true')?.dataset.i18n,labels:[...$('#licenseCategories').querySelectorAll('button[data-i18n]')].map(e=>({text:e.textContent,expected:SafeSqlI18n.translate(e.dataset.i18n)}))};})()`);
+          const view=await evaluate(`(()=>{$('#languageSelect').value=${JSON.stringify(language)};$('#languageSelect').dispatchEvent(new Event('change'));return {text:$('#licenseText').textContent,name:$('#licenseName').textContent,doc:$('#licenseDocuments').value,selection:[...$('#licenseCategories').querySelectorAll('button')].find(e=>e.getAttribute('aria-pressed')==='true')?.dataset.i18n,labels:[...$('#licenseCategories').querySelectorAll('button[data-i18n]')].map(e=>({text:e.textContent,expected:VeqSqlI18n.translate(e.dataset.i18n)}))};})()`);
           assert.equal(view.name,original.name,language);assert.equal(view.text,original.text,language);assert.equal(view.doc,original.doc,language);assert.equal(view.selection,original.selection,language);assert.ok(view.labels.length>0 && view.labels.every(item=>item.text===item.expected),language);
         }
       } finally {await evaluate('$("#licensesDlg").close()');}
@@ -642,28 +642,28 @@ async function main({ eval: evaluate, call }) {
       try {
         const original=await evaluate('[...$("#ddlHelpRows").querySelectorAll("code")].map(e=>e.textContent)');
         for(const language of ['ja','en','zh-CN','ko','es','de','fr','ar','pt-BR','hi']) {
-          const view=await evaluate(`(()=>{$('#languageSelect').value=${JSON.stringify(language)};$('#languageSelect').dispatchEvent(new Event('change'));return {sql:[...$('#ddlHelpRows').querySelectorAll('code')].map(e=>e.textContent),labels:[...$('#ddlHelpRows').querySelectorAll('td[data-i18n]')].map(e=>({text:e.textContent,expected:SafeSqlI18n.translate(e.dataset.i18n)}))};})()`);
+          const view=await evaluate(`(()=>{$('#languageSelect').value=${JSON.stringify(language)};$('#languageSelect').dispatchEvent(new Event('change'));return {sql:[...$('#ddlHelpRows').querySelectorAll('code')].map(e=>e.textContent),labels:[...$('#ddlHelpRows').querySelectorAll('td[data-i18n]')].map(e=>({text:e.textContent,expected:VeqSqlI18n.translate(e.dataset.i18n)}))};})()`);
           assert.deepEqual(view.sql,original,language);assert.ok(view.labels.length>0,language);assert.ok(view.labels.every(item=>item.text===item.expected),language);
         }
       } finally {await evaluate('$("#ddlHelpDlg").close()');}
     });
     await runCase('Execution plan heading is localized while the DB plan remains unchanged',async()=>{
       for(const language of ['ja','en','zh-CN','ko','es','de','fr','ar','pt-BR','hi']) {
-        const view=await evaluate(`(()=>{$('#languageSelect').value=${JSON.stringify(language)};$('#languageSelect').dispatchEvent(new Event('change'));const host=document.createElement('div'),info=document.createElement('div');document.body.append(host,info);try{const raw='SCAN 顧客 <raw> مرحبا';const result={columns:['id','parent','detail'],rows:[[{t:'Int',v:1},{t:'Int',v:0},{t:'Text',v:raw}]],elapsed_ms:1};VeqSqlExecutionPlan.render({result},host,info,'sqlite','');return {heading:host.querySelector('h3')?.textContent,expected:SafeSqlI18n.translate('plan_view_title'),body:host.textContent,raw,images:host.querySelectorAll('img').length};}finally{host.remove();info.remove();}})()`);
+        const view=await evaluate(`(()=>{$('#languageSelect').value=${JSON.stringify(language)};$('#languageSelect').dispatchEvent(new Event('change'));const host=document.createElement('div'),info=document.createElement('div');document.body.append(host,info);try{const raw='SCAN 顧客 <raw> مرحبا';const result={columns:['id','parent','detail'],rows:[[{t:'Int',v:1},{t:'Int',v:0},{t:'Text',v:raw}]],elapsed_ms:1};VeqSqlExecutionPlan.render({result},host,info,'sqlite','');return {heading:host.querySelector('h3')?.textContent,expected:VeqSqlI18n.translate('plan_view_title'),body:host.textContent,raw,images:host.querySelectorAll('img').length};}finally{host.remove();info.remove();}})()`);
         assert.ok(view.heading.includes(view.expected),language);assert.ok(view.body.includes(view.raw),language);assert.equal(view.images,0,language);
       }
     });
     await runCase('SQLite connection test progress and success are localized in all languages',async()=>{
       for(const language of ['ja','en','zh-CN','ko','es','de','fr','ar','pt-BR','hi']) {
-        const initial=await evaluate(`(()=>{$('#languageSelect').value=${JSON.stringify(language)};$('#languageSelect').dispatchEvent(new Event('change'));$('#btnNewConn').click();const db=S.conns.find(c=>c.kind==='sqlite');if(!db)throw Error('Isolated SQLite connection missing');form.name.value='QA connection';form.kind.value='sqlite';form.kind.dispatchEvent(new Event('change'));form.database_file.value=db.database;$('#connTest').click();return {text:$('#connTestResult').textContent,expected:SafeSqlI18n.translate('legacy_c1822046d14a')};})()`);
+        const initial=await evaluate(`(()=>{$('#languageSelect').value=${JSON.stringify(language)};$('#languageSelect').dispatchEvent(new Event('change'));$('#btnNewConn').click();const db=S.conns.find(c=>c.kind==='sqlite');if(!db)throw Error('Isolated SQLite connection missing');form.name.value='QA connection';form.kind.value='sqlite';form.kind.dispatchEvent(new Event('change'));form.database_file.value=db.database;$('#connTest').click();return {text:$('#connTestResult').textContent,expected:VeqSqlI18n.translate('legacy_c1822046d14a')};})()`);
         assert.equal(initial.text,initial.expected,language);
-        const expected=await evaluate(`SafeSqlI18n.translate('legacy_d9c8f568aa47')`);
+        const expected=await evaluate(`VeqSqlI18n.translate('legacy_d9c8f568aa47')`);
         try {
           await until(()=>evaluate(`!$('#connTest').disabled && $('#connTestResult').textContent===${JSON.stringify(expected)}`),'Connection success message missing: '+language,30);
           if(language==='ja') {
             const dbPath=await evaluate('form.database_file.value');
             for(const target of ['ja','en','zh-CN','ko','es','de','fr','ar','pt-BR','hi']) {
-              const view=await evaluate(`(()=>{$('#languageSelect').value=${JSON.stringify(target)};$('#languageSelect').dispatchEvent(new Event('change'));return {text:$('#connTestResult').textContent,expected:SafeSqlI18n.translate('legacy_d9c8f568aa47'),path:form.database_file.value};})()`);
+              const view=await evaluate(`(()=>{$('#languageSelect').value=${JSON.stringify(target)};$('#languageSelect').dispatchEvent(new Event('change'));return {text:$('#connTestResult').textContent,expected:VeqSqlI18n.translate('legacy_d9c8f568aa47'),path:form.database_file.value};})()`);
               assert.equal(view.text,view.expected,target);assert.equal(view.path,dbPath,target);
             }
             await evaluate(`form.name.value='QA edited';form.name.dispatchEvent(new Event('input',{bubbles:true}));$('#languageSelect').value='ja';$('#languageSelect').dispatchEvent(new Event('change'))`);
@@ -679,7 +679,7 @@ async function main({ eval: evaluate, call }) {
       try {
         await until(()=>evaluate(`$('#connTestResult').textContent===${JSON.stringify(raw)}`),'Access validation did not appear');
         for(const language of ['ja','en','zh-CN','ko','es','de','fr','ar','pt-BR','hi']) {
-          const view=await evaluate(`(()=>{$('#languageSelect').value=${JSON.stringify(language)};$('#languageSelect').dispatchEvent(new Event('change'));return {text:$('#connTestResult').textContent,expected:SafeSqlI18n.translateText(${JSON.stringify(raw)}),file:form.access_file.value,direction:getComputedStyle($('#connTestResult')).direction};})()`);
+          const view=await evaluate(`(()=>{$('#languageSelect').value=${JSON.stringify(language)};$('#languageSelect').dispatchEvent(new Event('change'));return {text:$('#connTestResult').textContent,expected:VeqSqlI18n.translateText(${JSON.stringify(raw)}),file:form.access_file.value,direction:getComputedStyle($('#connTestResult')).direction};})()`);
           assert.equal(view.text,view.expected,language);assert.equal(view.file,'not-an-access-file.txt',language);
         }
         const unknown='tnsnames.ora: vendor 日本語 <raw> مرحبا';
@@ -692,7 +692,7 @@ async function main({ eval: evaluate, call }) {
     await runCase('Comparison key validation is localized in all languages',async()=>{
       const result={columns:['顧客 <raw>'],rows:[[{t:'Int',v:1}]]};
       for(const language of ['ja','en','zh-CN','ko','es','de','fr','ar','pt-BR','hi']) {
-        const view=await evaluate(`(()=>{$('#languageSelect').value=${JSON.stringify(language)};$('#languageSelect').dispatchEvent(new Event('change'));globalThis.qaChooseKeys=chooseAutomaticComparisonKeys(${JSON.stringify(result)},${JSON.stringify(result)},false,null);$('#evidenceForm').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));return {open:$('#evidenceDlg').open,message:$('#evidenceErr').textContent,expected:SafeSqlI18n.translate('legacy_9f4d62feeb46'),label:$('#evidenceKeys').textContent};})()`);
+        const view=await evaluate(`(()=>{$('#languageSelect').value=${JSON.stringify(language)};$('#languageSelect').dispatchEvent(new Event('change'));globalThis.qaChooseKeys=chooseAutomaticComparisonKeys(${JSON.stringify(result)},${JSON.stringify(result)},false,null);$('#evidenceForm').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));return {open:$('#evidenceDlg').open,message:$('#evidenceErr').textContent,expected:VeqSqlI18n.translate('legacy_9f4d62feeb46'),label:$('#evidenceKeys').textContent};})()`);
         assert.equal(view.open,true,language);assert.equal(view.message,view.expected,language);assert.ok(view.label.includes('顧客 <raw>'),language);
         await evaluate('$("#evidenceCancel").click();qaChooseKeys');
       }
@@ -700,14 +700,14 @@ async function main({ eval: evaluate, call }) {
     await runCase('Unavailable numeric values use localized text in all languages',async()=>{
       const result={t:'Float',v:null};
       for(const language of ['ja','en','zh-CN','ko','es','de','fr','ar','pt-BR','hi']) {
-        const view=await evaluate(`(()=>{$('#languageSelect').value=${JSON.stringify(language)};$('#languageSelect').dispatchEvent(new Event('change'));const table=document.createElement('table');table.innerHTML='<tbody><tr>'+cell(${JSON.stringify(result)},0)+'</tr></tbody>';return {text:table.querySelector('td').textContent,expected:SafeSqlI18n.translate('legacy_bd9f3fddb71b')};})()`);
+        const view=await evaluate(`(()=>{$('#languageSelect').value=${JSON.stringify(language)};$('#languageSelect').dispatchEvent(new Event('change'));const table=document.createElement('table');table.innerHTML='<tbody><tr>'+cell(${JSON.stringify(result)},0)+'</tr></tbody>';return {text:table.querySelector('td').textContent,expected:VeqSqlI18n.translate('legacy_bd9f3fddb71b')};})()`);
         assert.equal(view.text,view.expected,language);
       }
     });
     await runCase('Native file dialog exposes the SQL filter label to Windows automation in ten languages',async()=>{
       const helper=fileURLToPath(new URL('./test-native-filter.ps1',import.meta.url));
       for(const language of ['ja','en','zh-CN','ko','es','de','fr','ar','pt-BR','hi']) {
-        const label=await evaluate(`(()=>{$('#languageSelect').value=${JSON.stringify(language)};$('#languageSelect').dispatchEvent(new Event('change'));const name=SafeSqlI18n.fileDialogLabels().sqlText;setTimeout(()=>$('#btnOpenFile').click(),50);return name;})()`);
+        const label=await evaluate(`(()=>{$('#languageSelect').value=${JSON.stringify(language)};$('#languageSelect').dispatchEvent(new Event('change'));const name=VeqSqlI18n.fileDialogLabels().sqlText;setTimeout(()=>$('#btnOpenFile').click(),50);return name;})()`);
         const output=execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-File',helper,'-TargetProcessId',String(childPid),'-ExpectedLabel',label],{encoding:'utf8',timeout:20000,windowsHide:true});
         assert.equal(JSON.parse(output.replace(/^\uFEFF/, '')).matched,true,language+': file filter label missing from automation tree');
         await delay(200);
@@ -743,10 +743,10 @@ async function main({ eval: evaluate, call }) {
       const baseline=await evaluate('({status:curTab().outcomes[0].status,rows:curTab().outcomes[0].result?.rows})');
       assert.equal(baseline.status,'ok');
       for(const language of ['ja','en','zh-CN','ko','es','de','fr','ar','pt-BR','hi']) {
-        const view=await evaluate(`(()=>{$('#languageSelect').value=${JSON.stringify(language)};$('#languageSelect').dispatchEvent(new Event('change'));const raw=$('.plan-original pre');return {sql:editor.value,rows:curTab().outcomes[0].result.rows,raw:raw?.textContent,direction:raw&&getComputedStyle(raw).direction,heading:$('.plan-flow h4')?.textContent,expected:SafeSqlI18n.translate('legacy_80000000001e')};})()`);
+        const view=await evaluate(`(()=>{$('#languageSelect').value=${JSON.stringify(language)};$('#languageSelect').dispatchEvent(new Event('change'));const raw=$('.plan-original pre');return {sql:editor.value,rows:curTab().outcomes[0].result.rows,raw:raw?.textContent,direction:raw&&getComputedStyle(raw).direction,heading:$('.plan-flow h4')?.textContent,expected:VeqSqlI18n.translate('legacy_80000000001e')};})()`);
         assert.equal(view.sql,statement,language);assert.deepEqual(view.rows,baseline.rows,language);
         assert.ok(view.raw?.toLowerCase().includes('vqs_order'),language+': '+view.raw);assert.equal(view.direction,'ltr',language);assert.equal(view.heading,view.expected,language);
-        if(['ja','ar'].includes(language)) {await until(()=>evaluate('$("#macroQuerySidebarStatus").textContent===SafeSqlI18n.translate("macro_query_empty") && $("#macroFileSidebarStatus").textContent===SafeSqlI18n.translate("macro_file_empty") && $("#macroTaskStatus").textContent.includes(SafeSqlI18n.translate("macro_task_empty"))'),'Sidebar did not settle: '+language);const shot=await call('Page.captureScreenshot',{format:'png',fromSurface:true,captureBeyondViewport:false});await writeFile(join(reportDir,'plan-'+singleEngine+'-'+language+'.png'),Buffer.from(shot.data,'base64'));}
+        if(['ja','ar'].includes(language)) {await until(()=>evaluate('$("#macroQuerySidebarStatus").textContent===VeqSqlI18n.translate("macro_query_empty") && $("#macroFileSidebarStatus").textContent===VeqSqlI18n.translate("macro_file_empty") && $("#macroTaskStatus").textContent.includes(VeqSqlI18n.translate("macro_task_empty"))'),'Sidebar did not settle: '+language);const shot=await call('Page.captureScreenshot',{format:'png',fromSurface:true,captureBeyondViewport:false});await writeFile(join(reportDir,'plan-'+singleEngine+'-'+language+'.png'),Buffer.from(shot.data,'base64'));}
       }
     });
     if(['LabSQLServer','LabOracle'].includes(singleEngine)) await runCase(singleEngine+' estimated plan retains database output across all languages',async()=>{
@@ -755,10 +755,10 @@ async function main({ eval: evaluate, call }) {
       const baseline=await evaluate('({status:curTab().outcomes[0]?.status,message:curTab().outcomes[0]?.message,rows:curTab().outcomes[0]?.result?.rows})');
       assert.equal(baseline.status,'ok',baseline.message);assert.ok(baseline.rows.length>0);
       for(const language of ['ja','en','zh-CN','ko','es','de','fr','ar','pt-BR','hi']) {
-        const view=await evaluate(`(()=>{$('#languageSelect').value=${JSON.stringify(language)};$('#languageSelect').dispatchEvent(new Event('change'));const raw=$('.plan-original pre');return {sql:editor.value,rows:curTab().outcomes[0].result.rows,raw:raw?.textContent,direction:raw&&getComputedStyle(raw).direction,heading:$('.plan-flow h4')?.textContent,expected:SafeSqlI18n.translate('legacy_80000000001e')};})()`);
+        const view=await evaluate(`(()=>{$('#languageSelect').value=${JSON.stringify(language)};$('#languageSelect').dispatchEvent(new Event('change'));const raw=$('.plan-original pre');return {sql:editor.value,rows:curTab().outcomes[0].result.rows,raw:raw?.textContent,direction:raw&&getComputedStyle(raw).direction,heading:$('.plan-flow h4')?.textContent,expected:VeqSqlI18n.translate('legacy_80000000001e')};})()`);
         assert.equal(view.sql,statement,language);assert.deepEqual(view.rows,baseline.rows,language);
         assert.ok(view.raw?.toLowerCase().includes('vqs_order'),language+': '+view.raw);assert.equal(view.direction,'ltr',language);assert.equal(view.heading,view.expected,language);
-        if(['ja','ar'].includes(language)) {await until(()=>evaluate('$("#macroQuerySidebarStatus").textContent===SafeSqlI18n.translate("macro_query_empty") && $("#macroFileSidebarStatus").textContent===SafeSqlI18n.translate("macro_file_empty") && $("#macroTaskStatus").textContent.includes(SafeSqlI18n.translate("macro_task_empty"))'),'Sidebar did not settle: '+language);const shot=await call('Page.captureScreenshot',{format:'png',fromSurface:true,captureBeyondViewport:false});await writeFile(join(reportDir,'plan-'+singleEngine+'-'+language+'.png'),Buffer.from(shot.data,'base64'));}
+        if(['ja','ar'].includes(language)) {await until(()=>evaluate('$("#macroQuerySidebarStatus").textContent===VeqSqlI18n.translate("macro_query_empty") && $("#macroFileSidebarStatus").textContent===VeqSqlI18n.translate("macro_file_empty") && $("#macroTaskStatus").textContent.includes(VeqSqlI18n.translate("macro_task_empty"))'),'Sidebar did not settle: '+language);const shot=await call('Page.captureScreenshot',{format:'png',fromSurface:true,captureBeyondViewport:false});await writeFile(join(reportDir,'plan-'+singleEngine+'-'+language+'.png'),Buffer.from(shot.data,'base64'));}
       }
     });
     const sql=singleEngine==='LabSQLServer'?'SELECT * FROM [veqsql_missing_i18n_table];':singleEngine==='LabOracle'?'SELECT * FROM VEQSQL_MISSING_I18N_TABLE':singleEngine==='LabPostgreSQL'?'SELECT * FROM "veqsql_missing_i18n_table";':'SELECT * FROM `veqsql_missing_i18n_table`;';
@@ -768,7 +768,7 @@ async function main({ eval: evaluate, call }) {
     if (singleEngine==='LabOracle') assert.ok(result.message.includes('VEQSQL_MISSING_I18N_TABLE') || result.message.includes('処理の結果を確認できません') || result.message.includes('ODBCのSQL実行または結果取得に失敗しました'),result.message);
     else assert.ok(result.message.toLowerCase().includes('veqsql_missing_i18n_table'),singleEngine+': missing DB diagnostic');
     for(const language of ['ja','en','zh-CN','ko','es','de','fr','ar','pt-BR','hi']) await runCase(singleEngine+' real DB error: '+language,async()=>{
-      const view=await evaluate('$("#languageSelect").value='+JSON.stringify(language)+'; $("#languageSelect").dispatchEvent(new Event("change")); ({raw:curTab().outcomes[0].message,display:$("#gridWrap .banner.err").textContent,expected:SafeSqlI18n.translateText(curTab().outcomes[0].message),sql:editor.value})');
+      const view=await evaluate('$("#languageSelect").value='+JSON.stringify(language)+'; $("#languageSelect").dispatchEvent(new Event("change")); ({raw:curTab().outcomes[0].message,display:$("#gridWrap .banner.err").textContent,expected:VeqSqlI18n.translateText(curTab().outcomes[0].message),sql:editor.value})');
       assert.equal(view.raw,result.message,language);
       assert.ok(view.display.includes(view.expected),language+': '+view.display);
       assert.equal(view.sql,sql,language);
@@ -789,7 +789,7 @@ async function main({ eval: evaluate, call }) {
       for(const language of ['ja','en','zh-CN','ko','es','de','fr','ar','pt-BR','hi']) {
         await evaluate(`$('#languageSelect').value=${JSON.stringify(language)};$('#languageSelect').dispatchEvent(new Event('change'));globalThis.qaDisconnect=disconnectConn(curTab().conn);true`);
         await until(()=>evaluate('$("#connectionConfirmDlg").open'),'Disconnect confirmation did not appear: '+language);
-        const warning=await evaluate('({text:$("#connectionConfirmMessage").textContent,expected:SafeSqlI18n.translate("confirm_disconnect_unknown")})');
+        const warning=await evaluate('({text:$("#connectionConfirmMessage").textContent,expected:VeqSqlI18n.translate("confirm_disconnect_unknown")})');
         assert.equal(warning.text,warning.expected,language);
         if(language!=='hi') {
           await evaluate('$("#connectionConfirmCancel").click();globalThis.qaDisconnect');
@@ -816,7 +816,7 @@ async function main({ eval: evaluate, call }) {
     assert.equal(await evaluate('S.tx.has(curTab().conn)'),true);
     for(const language of ['ja','en','zh-CN','ko','es','de','fr','ar','pt-BR','hi']) {
       await runCase('Comparison UI with SQLite update: '+language,async()=>{
-        const view=await evaluate('$("#languageSelect").value='+JSON.stringify(language)+'; $("#languageSelect").dispatchEvent(new Event("change")); (()=>{const pair=evidence.pairs[curTab().evidenceIndex];return {text:$("#gridWrap").textContent,before:SafeSqlI18n.translate("before"),after:SafeSqlI18n.translate("after"),values:[pair.before.rows[0][2].v,pair.after.rows[0][2].v],negative:[...$("#gridWrap").querySelectorAll("td.num:nth-child(4)")].map(e=>({text:e.textContent,direction:getComputedStyle(e).direction})),labels:[...$("#gridWrap").querySelectorAll(".evidence-side")].map(e=>({text:e.textContent,scroll:e.scrollWidth,client:e.clientWidth}))};})()');
+        const view=await evaluate('$("#languageSelect").value='+JSON.stringify(language)+'; $("#languageSelect").dispatchEvent(new Event("change")); (()=>{const pair=evidence.pairs[curTab().evidenceIndex];return {text:$("#gridWrap").textContent,before:VeqSqlI18n.translate("before"),after:VeqSqlI18n.translate("after"),values:[pair.before.rows[0][2].v,pair.after.rows[0][2].v],negative:[...$("#gridWrap").querySelectorAll("td.num:nth-child(4)")].map(e=>({text:e.textContent,direction:getComputedStyle(e).direction})),labels:[...$("#gridWrap").querySelectorAll(".evidence-side")].map(e=>({text:e.textContent,scroll:e.scrollWidth,client:e.clientWidth}))};})()');
         assert.ok(view.text.includes(view.before),language+': '+view.text);
         assert.ok(view.text.includes(view.after),language+': '+view.text);
         assert.ok(view.text.includes('before')&&view.text.includes('after'),language+': values');
@@ -838,7 +838,7 @@ async function main({ eval: evaluate, call }) {
     await submit(all);
     for(const language of ['ja','en','zh-CN','ko','es','de','fr','ar','pt-BR','hi']) {
       await runCase('Comparison UI with SQLite add/delete: '+language,async()=>{
-        const view=await evaluate('$("#languageSelect").value='+JSON.stringify(language)+'; $("#languageSelect").dispatchEvent(new Event("change")); (()=>({text:$("#gridWrap").textContent,added:SafeSqlI18n.translate("diff_added"),deleted:SafeSqlI18n.translate("diff_deleted"),rows:[...$("#gridWrap").querySelectorAll("tbody tr")].map(x=>({className:x.className,text:x.textContent})),labels:[...$("#gridWrap").querySelectorAll(".evidence-side")].map(e=>({text:e.textContent,scroll:e.scrollWidth,client:e.clientWidth}))}))()');
+        const view=await evaluate('$("#languageSelect").value='+JSON.stringify(language)+'; $("#languageSelect").dispatchEvent(new Event("change")); (()=>({text:$("#gridWrap").textContent,added:VeqSqlI18n.translate("diff_added"),deleted:VeqSqlI18n.translate("diff_deleted"),rows:[...$("#gridWrap").querySelectorAll("tbody tr")].map(x=>({className:x.className,text:x.textContent})),labels:[...$("#gridWrap").querySelectorAll(".evidence-side")].map(e=>({text:e.textContent,scroll:e.scrollWidth,client:e.clientWidth}))}))()');
         assert.ok(view.rows.some(row=>row.className.includes('evidence-added')&&row.text.includes(view.added)&&row.text.includes('added')),language+': added');
         assert.ok(view.rows.some(row=>row.className.includes('evidence-deleted')&&row.text.includes(view.deleted)&&row.text.includes('second')),language+': deleted');
         assert.ok(view.labels.every(label=>label.scroll<=label.client+1),language+': clipped '+JSON.stringify(view.labels));
@@ -861,7 +861,7 @@ async function main({ eval: evaluate, call }) {
         assert.equal(info.outcome.status,'err',JSON.stringify(info.outcome));
         assert.equal(info.sql,sql);
         assert.equal(info.outcome.message,'SQLエラー: :qa_value は'+description+'として正しくありません');
-        const expected=await evaluate('SafeSqlI18n.translateText('+JSON.stringify(info.outcome.message)+')');
+        const expected=await evaluate('VeqSqlI18n.translateText('+JSON.stringify(info.outcome.message)+')');
         assert.ok(info.text.includes(expected),language+': '+info.text);
         assert.ok(info.text.includes('qa_value'),language);
         if (type==='date'||type==='datetime') assert.ok(info.text.includes('YYYY-MM-DD'),language);
@@ -882,7 +882,7 @@ async function main({ eval: evaluate, call }) {
           await guard(()=>connectConn(${JSON.stringify(id)}));
           return {raw,display:$('#stMsg').textContent}; })()`);
         assert.ok(info.raw.startsWith('接続エラー: SQLiteに接続できません: '),info.raw);
-        const expected=await evaluate('SafeSqlI18n.translateText('+JSON.stringify(info.raw)+')');
+        const expected=await evaluate('VeqSqlI18n.translateText('+JSON.stringify(info.raw)+')');
         assert.equal(info.display,expected,language);
         assert.ok(info.display.includes(info.raw.slice('接続エラー: SQLiteに接続できません: '.length)),language);
       });
@@ -895,7 +895,7 @@ async function main({ eval: evaluate, call }) {
       await runCase('PostgreSQL unsupported type: '+language,async()=>{
         await evaluate('$("#languageSelect").value='+JSON.stringify(language)+'; $("#languageSelect").dispatchEvent(new Event("change")); true');
         await submit('SELECT * FROM "LabPostgreSQL".pg_catalog.pg_type;');
-        const info=await evaluate('({outcome:curTab().outcomes[0],text:$("#gridWrap").textContent,expected:SafeSqlI18n.translate("federated_postgres_type",{type:"OID"})})');
+        const info=await evaluate('({outcome:curTab().outcomes[0],text:$("#gridWrap").textContent,expected:VeqSqlI18n.translate("federated_postgres_type",{type:"OID"})})');
         assert.equal(info.outcome.status,'err',JSON.stringify(info.outcome));
         assert.ok(info.text.includes(info.expected),language+': '+info.text);
       });
@@ -908,7 +908,7 @@ async function main({ eval: evaluate, call }) {
       await runCase('Review limit error: '+language, async()=>{
         await evaluate('$("#languageSelect").value='+JSON.stringify(language)+'; $("#languageSelect").dispatchEvent(new Event("change")); true');
         await submit('UPDATE qa_limit SET value=1 WHERE id<=5001;');
-        const info=await evaluate('({outcome:curTab().outcomes[0],text:$("#gridWrap").textContent,expected:SafeSqlI18n.translate("review_count_exact_limit",{count:"5,001",limit:"5,000"})})');
+        const info=await evaluate('({outcome:curTab().outcomes[0],text:$("#gridWrap").textContent,expected:VeqSqlI18n.translate("review_count_exact_limit",{count:"5,001",limit:"5,000"})})');
         assert.equal(info.outcome.status,'err',JSON.stringify(info.outcome));
         assert.ok(info.text.includes(info.expected),language+': '+info.text);
       });
@@ -919,7 +919,7 @@ async function main({ eval: evaluate, call }) {
         await evaluate('$("#languageSelect").value='+JSON.stringify(language)+'; $("#languageSelect").dispatchEvent(new Event("change")); true');
         await submit('UPDATE qa_rollback SET value=1 WHERE id<=2;','review');
         await endReview('2');
-        const info=await evaluate('({outcome:curTab().outcomes[0],text:$("#gridWrap").textContent,expected:SafeSqlI18n.translate("review_result_rolled_back")})');
+        const info=await evaluate('({outcome:curTab().outcomes[0],text:$("#gridWrap").textContent,expected:VeqSqlI18n.translate("review_result_rolled_back")})');
         assert.equal(info.outcome.status,'err',JSON.stringify(info.outcome));
         assert.ok(info.text.includes(info.expected),language+': '+info.text);
         assert.ok(info.text.includes('QA rollback'),language+': database diagnostic');
@@ -931,7 +931,7 @@ async function main({ eval: evaluate, call }) {
         await evaluate('$("#languageSelect").value='+JSON.stringify(language)+'; $("#languageSelect").dispatchEvent(new Event("change")); true');
         await submit('UPDATE qa_mismatch SET value=1 WHERE id<=2;','review');
         await endReview('2');
-        const info=await evaluate('({outcome:curTab().outcomes[0],text:$("#gridWrap").textContent,expected:SafeSqlI18n.translate("review_mismatch_rolled_back",{expected:"2",actual:"1"})})');
+        const info=await evaluate('({outcome:curTab().outcomes[0],text:$("#gridWrap").textContent,expected:VeqSqlI18n.translate("review_mismatch_rolled_back",{expected:"2",actual:"1"})})');
         assert.equal(info.outcome.status,'err',JSON.stringify(info.outcome));
         assert.ok(info.text.includes(info.expected),language+': '+info.text);
         assert.equal(Number(await scalar('SELECT COUNT(*) FROM qa_mismatch WHERE value<>0;')),0,language);
@@ -976,7 +976,7 @@ async function main({ eval: evaluate, call }) {
       await runCase('SQLite '+table+' join error: '+language, async()=>{
         await evaluate('$("#languageSelect").value='+JSON.stringify(language)+'; $("#languageSelect").dispatchEvent(new Event("change")); true');
         await submit('SELECT * FROM "LabSQLite".'+table+';');
-        const info=await evaluate('({outcome:curTab().outcomes[0],text:$("#gridWrap").textContent,expected:SafeSqlI18n.translate('+JSON.stringify(key)+')})');
+        const info=await evaluate('({outcome:curTab().outcomes[0],text:$("#gridWrap").textContent,expected:VeqSqlI18n.translate('+JSON.stringify(key)+')})');
         assert.equal(info.outcome.status,'err',JSON.stringify(info.outcome));
         assert.ok(info.text.includes(info.expected),language+': '+info.text);
         assert.ok(!info.text.includes('Database type is unavailable') && !info.text.includes('この種類のDBは未対応'),language+': '+info.text);
@@ -987,7 +987,7 @@ async function main({ eval: evaluate, call }) {
       await runCase('Missing connection qualifier: '+language, async()=>{
         await evaluate('$("#languageSelect").value='+JSON.stringify(language)+'; $("#languageSelect").dispatchEvent(new Event("change")); true');
         await submit('SELECT * FROM "LabSQLite".smoke_items JOIN smoke_items ON 1=1;');
-        const info=await evaluate('({outcome:curTab().outcomes[0],text:$("#gridWrap").textContent,expected:SafeSqlI18n.translate("legacy_800000000151")})');
+        const info=await evaluate('({outcome:curTab().outcomes[0],text:$("#gridWrap").textContent,expected:VeqSqlI18n.translate("legacy_800000000151")})');
         assert.equal(info.outcome.status,'err',JSON.stringify(info.outcome));
         assert.ok(info.text.includes(info.expected),language+': '+info.text);
       });
@@ -1002,7 +1002,7 @@ async function main({ eval: evaluate, call }) {
         assert.ok(info.outcome.message.startsWith(prefix),info.outcome.message);
         const detail=info.outcome.message.slice(prefix.length);
         assert.ok(detail.length>0);
-        const expected=await evaluate('SafeSqlI18n.translateText('+JSON.stringify(info.outcome.message)+')');
+        const expected=await evaluate('VeqSqlI18n.translateText('+JSON.stringify(info.outcome.message)+')');
         assert.ok(info.text.includes(expected),language+': '+info.text);
         assert.ok(info.text.includes(detail),language+': parser detail');
       });
@@ -1011,7 +1011,7 @@ async function main({ eval: evaluate, call }) {
       await runCase('Unsupported federated update syntax: '+language, async()=>{
         await evaluate('$("#languageSelect").value='+JSON.stringify(language)+'; $("#languageSelect").dispatchEvent(new Event("change")); true');
         await submit('UPDATE "LabSQLite".smoke_items SET label=\'unsafe\' WHERE id=1 RETURNING id;');
-        const info=await evaluate('({outcome:curTab().outcomes[0],text:$("#gridWrap").textContent,expected:SafeSqlI18n.translate("legacy_800000000155")})');
+        const info=await evaluate('({outcome:curTab().outcomes[0],text:$("#gridWrap").textContent,expected:VeqSqlI18n.translate("legacy_800000000155")})');
         assert.equal(info.outcome.status,'err',JSON.stringify(info.outcome));
         assert.ok(info.text.includes(info.expected),language+': '+info.text);
       });
@@ -1030,7 +1030,7 @@ async function main({ eval: evaluate, call }) {
       await runCase('SQLite read-only setting remains protected: '+language, async()=>{
         await evaluate('$("#languageSelect").value='+JSON.stringify(language)+'; $("#languageSelect").dispatchEvent(new Event("change")); true');
         await submit('PRAGMA query_only(OFF);');
-        const info=await evaluate('({outcome:curTab().outcomes[0],text:$("#gridWrap").textContent,expected:SafeSqlI18n.translate("legacy_3c4794b7154d")})');
+        const info=await evaluate('({outcome:curTab().outcomes[0],text:$("#gridWrap").textContent,expected:VeqSqlI18n.translate("legacy_3c4794b7154d")})');
         assert.equal(info.outcome.status,'err',JSON.stringify(info.outcome));
         assert.ok(info.text.includes(info.expected),language+': '+info.text);
         await submit('UPDATE smoke_items SET label=\'unsafe\' WHERE id=1;');
@@ -1043,7 +1043,7 @@ async function main({ eval: evaluate, call }) {
         await evaluate('$("#languageSelect").value='+JSON.stringify(language)+'; $("#languageSelect").dispatchEvent(new Event("change")); true');
         const sql='UPDATE "QA Read Only".smoke_items SET label=\'unsafe\' WHERE id IN (SELECT id FROM "LabSQLite".smoke_items);';
         await evaluate('setMsg(""); editor.value='+JSON.stringify(sql)+'; saveEditor(); $("#btnRun").click(); true');
-        const expected=await evaluate('SafeSqlI18n.translate("federated_choose_target",{name:"QA Read Only"})');
+        const expected=await evaluate('VeqSqlI18n.translate("federated_choose_target",{name:"QA Read Only"})');
         await until(()=>evaluate('!runActivity.has(curTab()) && $("#stMsg").textContent==='+JSON.stringify(expected)), 'Target selection message did not appear: '+language);
       });
     }
@@ -1057,7 +1057,7 @@ async function main({ eval: evaluate, call }) {
         await evaluate('invoke("discard_federated_plan",{token:qaPlanToken})');
         await evaluate('$("#federatedExpectedRows").value="1"; $("#federatedExpectedRows").dispatchEvent(new Event("input")); $("#federatedConfirmForm").requestSubmit(); true');
         await until(()=>evaluate('!$("#federatedConfirmDlg").open && !runActivity.has(curTab())'),'Expired preview did not finish');
-        const info=await evaluate(`({actual:$("#stMsg").textContent,expected:SafeSqlI18n.translateText("反映前に中止: プレビューが無効です。再確認してください")})`);
+        const info=await evaluate(`({actual:$("#stMsg").textContent,expected:VeqSqlI18n.translateText("反映前に中止: プレビューが無効です。再確認してください")})`);
         assert.equal(info.actual,info.expected,language);
       });
     }
@@ -1069,7 +1069,7 @@ async function main({ eval: evaluate, call }) {
         try {
           await submit('UPDATE "LabSQLite".smoke_items SET label=\'after\' WHERE id IN (SELECT id FROM "QA Read Only".smoke_items) AND id=1;', 'review');
           await endReview('1');
-          const info=await evaluate(`({outcome:curTab().outcomes[0],text:$("#gridWrap").textContent,expected:SafeSqlI18n.translate("federated_target_warning",{name:"LabSQLite"})})`);
+          const info=await evaluate(`({outcome:curTab().outcomes[0],text:$("#gridWrap").textContent,expected:VeqSqlI18n.translate("federated_target_warning",{name:"LabSQLite"})})`);
           assert.equal(info.outcome.status,'ok',JSON.stringify(info.outcome));
           assert.ok(info.text.includes(info.expected),language+': '+info.text);
           assert.equal(await evaluate('S.tx.has(curTab().conn)'),true,language);
@@ -1096,7 +1096,7 @@ async function main({ eval: evaluate, call }) {
           const outcome=await evaluate('curTab().outcomes[0]');
           assert.equal(outcome.status,'ok',outcome.message);
           assert.ok(outcome.result.warnings.includes(warning),language);
-          const view=await evaluate('({text:$("#gridWrap").textContent,expected:SafeSqlI18n.translate("legacy_80000000011d")})');
+          const view=await evaluate('({text:$("#gridWrap").textContent,expected:VeqSqlI18n.translate("legacy_80000000011d")})');
           assert.ok(view.text.includes(view.expected),language+': '+view.text);
           assert.equal(await evaluate('S.tx.has(curTab().conn)'),true,language);
         } finally {
@@ -1125,7 +1125,7 @@ async function main({ eval: evaluate, call }) {
           const valid=form.reportValidity(); if(valid) $('#connTest').click(); return valid;
         })()`);
         assert.equal(ready,true,'Oracle connection form was invalid');
-        const expected=await evaluate('SafeSqlI18n.translate('+JSON.stringify(key)+')');
+        const expected=await evaluate('VeqSqlI18n.translate('+JSON.stringify(key)+')');
         try { await until(()=>evaluate('!$("#connTest").disabled && $("#connTestResult").textContent === '+JSON.stringify(expected)),'TNS error was not localized',20); }
         catch(error) { throw new Error(error.message+': '+await evaluate('$("#connTestResult").textContent')); }
         await evaluate('$("#connDlg").close(); true');
@@ -1151,7 +1151,7 @@ async function main({ eval: evaluate, call }) {
           const sample={columns:['顧客ID','顧客名','所在地'],rows:[[{t:'Int',v:1},{t:'Text',v:'山田商事'},{t:'Text',v:'東京都港区'}],[{t:'Int',v:2},{t:'Text',v:'佐藤産業'},{t:'Text',v:'愛知県名古屋市'}]],affected:2,truncated:false,elapsed_ms:0,warnings:[]};
           const sampleMetadata=[{connection:'サンプル接続',database:'sample.sqlite',kind:'sqlite',sql:"SELECT 1 AS 顧客ID, '山田商事' AS 顧客名, '東京都港区' AS 所在地 UNION ALL SELECT 2, '佐藤産業', '愛知県名古屋市'"}];
           await invoke('export_xlsx',{sheets:[['顧客一覧',sample]],metadata:sampleMetadata,path:${JSON.stringify(join(reportDir,'normal-sample-'+language+'.html'))},format:'html',language:${JSON.stringify(language)},executionLog:[]});
-          return {executionLog,expected:SafeSqlI18n.translateText(known),clippedWarning:SafeSqlI18n.translate('export_excel_clipped'),binary:SafeSqlI18n.translate('binary_size',{count:42})};
+          return {executionLog,expected:VeqSqlI18n.translateText(known),clippedWarning:VeqSqlI18n.translate('export_excel_clipped'),binary:VeqSqlI18n.translate('binary_size',{count:42})};
         })()`);
         const evidencePaths=['xlsx','html'].map(ext=>join(reportDir,'comparison-'+language+'.'+ext));
         const comparison=await evaluate(`(async()=>{
@@ -1159,7 +1159,7 @@ async function main({ eval: evaluate, call }) {
           const after={columns:['id','名前'],rows:[[{t:'Int',v:1},{t:'Text',v:'変更後 <raw>'}],[{t:'Int',v:3},{t:'Text',v:'追加 <raw>'}],[{t:'Int',v:4},{t:'Text',v:'إضافة <raw> (123)'}]],affected:3,truncated:false,elapsed_ms:0,warnings:[]};
           const pairs=[{title:'比較 <raw>',before,after,keys:[0]}], metadata=[{connection:'QA',database:'QA',kind:'sqlite',sql:${JSON.stringify(sql)}}];
           for(const [format,path] of ${JSON.stringify(evidencePaths)}.map((path,i)=>[i?'html':'xlsx',path])) await invoke('export_evidence_document',{pairs,separateSheets:false,metadata,options:[{order:null,differences_only:false}],format,path,language:${JSON.stringify(language)},executionLog:[]});
-          return {before:SafeSqlI18n.translate('export_before'),after:SafeSqlI18n.translate('export_after'),deleted:SafeSqlI18n.translate('export_deleted'),added:SafeSqlI18n.translate('export_added')};
+          return {before:VeqSqlI18n.translate('export_before'),after:VeqSqlI18n.translate('export_after'),deleted:VeqSqlI18n.translate('export_deleted'),added:VeqSqlI18n.translate('export_added')};
         })()`);
         await writeFile(join(reportDir,'comparison-'+language+'.json'),JSON.stringify(comparison));
         for(const path of evidencePaths) assert.ok((await stat(path)).size>0,path);
@@ -1184,7 +1184,7 @@ async function main({ eval: evaluate, call }) {
           const sheets=[['result',result]],metadata=[{connection:'QA',database:'QA',kind:'sqlite',sql}],executionLog=[{title:'result',message:'ok',sql}];
           let error='';try{await invoke('export_xlsx',{sheets,metadata,path:${JSON.stringify(protectedPath)},format:'xlsx',language:${JSON.stringify(language)},executionLog});}catch(e){error=String(e);}
           await invoke('export_xlsx',{sheets,metadata,path:${JSON.stringify(htmlPath)},format:'html',language:${JSON.stringify(language)},executionLog});
-          return {error,translated:SafeSqlI18n.translateText(error),expected:SafeSqlI18n.translate('known_error_export',{detail:SafeSqlI18n.translate('legacy_80000000011a')})};
+          return {error,translated:VeqSqlI18n.translateText(error),expected:VeqSqlI18n.translate('known_error_export',{detail:VeqSqlI18n.translate('legacy_80000000011a')})};
         })()`);
         assert.equal(rejected.translated,rejected.expected,language);
         assert.equal(await readFile(protectedPath,'utf8'),'existing file must remain unchanged',language);
@@ -1210,7 +1210,7 @@ async function main({ eval: evaluate, call }) {
           const view = await evaluate('$("#languageSelect").value=' + JSON.stringify(language) +
             '; $("#languageSelect").dispatchEvent(new Event("change"));' +
             '({raw:curTab().outcomes[0].message,display:$("#gridWrap .banner.err").textContent,' +
-            'expected:SafeSqlI18n.translateText(curTab().outcomes[0].message)})');
+            'expected:VeqSqlI18n.translateText(curTab().outcomes[0].message)})');
           assert.equal(view.raw,result.message,language);
           assert.ok(view.display.includes(view.expected),language + ': ' + view.display);
           assert.ok(view.display.includes('veqsql_missing_i18n_table'),language);
@@ -1228,7 +1228,7 @@ async function main({ eval: evaluate, call }) {
         const view = await evaluate('$("#languageSelect").value=' + JSON.stringify(language) +
           '; $("#languageSelect").dispatchEvent(new Event("change"));' +
           '({raw:curTab().outcomes[0].message,display:$("#gridWrap .banner.err").textContent,' +
-          'expected:SafeSqlI18n.translateText(curTab().outcomes[0].message)})');
+          'expected:VeqSqlI18n.translateText(curTab().outcomes[0].message)})');
         assert.equal(view.raw, result.message, language);
         assert.ok(view.display.includes(view.expected), language + ': ' + view.display);
         if (result.message.includes('VEQSQL_MISSING_I18N_TABLE')) assert.ok(view.display.includes('VEQSQL_MISSING_I18N_TABLE'), language);
@@ -1390,15 +1390,15 @@ async function main({ eval: evaluate, call }) {
         const view = await evaluate('$("#languageSelect").value=' + JSON.stringify(language) +
           '; $("#languageSelect").dispatchEvent(new Event("change"));' +
           '({raw:curTab().outcomes[0].message,display:$("#gridWrap .banner.err").textContent,' +
-          'expected:SafeSqlI18n.translateText(curTab().outcomes[0].message)})');
+          'expected:VeqSqlI18n.translateText(curTab().outcomes[0].message)})');
         assert.equal(view.raw,result.message,language);
         assert.ok(view.display.includes(view.expected),language + ': ' + view.display);
         if (result.message.startsWith(prefix) || view.expected===result.message) assert.ok(view.display.includes(detail),language + ': ' + view.display);
       }
-      const state=await evaluate('({uncertain:S.txUncertain.has(curTab().conn),badge:$("#txBadge .lbl").textContent,expected:SafeSqlI18n.translate("transaction_unknown")})');
+      const state=await evaluate('({uncertain:S.txUncertain.has(curTab().conn),badge:$("#txBadge .lbl").textContent,expected:VeqSqlI18n.translate("transaction_unknown")})');
       assert.equal(state.uncertain,true,'Access worker error must mark connection state uncertain');
       assert.equal(state.badge,state.expected,'Unknown connection state must be displayed');
-      const blocked=await evaluate('(async()=>{const prior=curTab().outcomes; await run("all"); return {same:curTab().outcomes===prior,status:$("#stMsg").textContent,expected:SafeSqlI18n.translateText("接続状態が不明です。SQLの結果を確認し、ロールバックまたは手動で切断してください")};})()');
+      const blocked=await evaluate('(async()=>{const prior=curTab().outcomes; await run("all"); return {same:curTab().outcomes===prior,status:$("#stMsg").textContent,expected:VeqSqlI18n.translateText("接続状態が不明です。SQLの結果を確認し、ロールバックまたは手動で切断してください")};})()');
       assert.equal(blocked.same,true,'SQL must not run when the Access connection state is unknown');
       assert.equal(blocked.status,blocked.expected,'Unknown-state guidance must follow the selected language');
     });
@@ -1418,10 +1418,10 @@ async function main({ eval: evaluate, call }) {
           'value:curTab().outcomes[0].result.rows[0][0].v,' +
           'preview:document.querySelector(".grid .cell-preview")?.textContent,' +
           'previewDir:getComputedStyle(document.querySelector(".grid .cell-preview")).direction,' +
-          'excelAria:$("#btnExcel").getAttribute("aria-label"),excelExpected:SafeSqlI18n.translate("excel_scope_title"),' +
-          'menuAria:document.querySelector("nav.menu-bar").getAttribute("aria-label"),menuExpected:SafeSqlI18n.translate("main_menu"),' +
+          'excelAria:$("#btnExcel").getAttribute("aria-label"),excelExpected:VeqSqlI18n.translate("excel_scope_title"),' +
+          'menuAria:document.querySelector("nav.menu-bar").getAttribute("aria-label"),menuExpected:VeqSqlI18n.translate("main_menu"),' +
           'settings:document.querySelector("[data-i18n=settings]").textContent,' +
-          'expected:SafeSqlI18n.translate("settings"),options:[...$("#languageSelect").options].map(x=>x.value)})');
+          'expected:VeqSqlI18n.translate("settings"),options:[...$("#languageSelect").options].map(x=>x.value)})');
         assert.equal(state.lang, language);
         assert.equal(state.dir, language === 'ar' ? 'rtl' : 'ltr');
         assert.equal(state.editorDir, 'ltr');
@@ -1449,7 +1449,7 @@ async function main({ eval: evaluate, call }) {
           setMsg(fileErrorMessage(fileError), true);
           const fileFailure = $('#stMsg').textContent;
           setMsg('準備完了');
-          return {known, expected: SafeSqlI18n.translate('legacy_800000000008'), unknown, drivers, odbcDisplay, odbcExpected:SafeSqlI18n.translateText(odbc), detail, appFailure, appFailureExpected:SafeSqlI18n.translate('status_exit_failed',{detail}),fileFailure,fileExpected:SafeSqlI18n.translate('file_unmappable_position',{line:'1',column:'8'})};
+          return {known, expected: VeqSqlI18n.translate('legacy_800000000008'), unknown, drivers, odbcDisplay, odbcExpected:VeqSqlI18n.translateText(odbc), detail, appFailure, appFailureExpected:VeqSqlI18n.translate('status_exit_failed',{detail}),fileFailure,fileExpected:VeqSqlI18n.translate('file_unmappable_position',{line:'1',column:'8'})};
         })()`);
         assert.equal(errorDisplay.known, errorDisplay.expected);
         assert.equal(errorDisplay.unknown, 'vendor: 未知のDB診断 <raw>');
@@ -1459,7 +1459,7 @@ async function main({ eval: evaluate, call }) {
         assert.ok(errorDisplay.appFailure.includes(errorDisplay.detail));
         assert.equal(errorDisplay.fileFailure,errorDisplay.fileExpected);
         if (language !== 'ja') {
-          await until(() => evaluate('$("#macroQuerySidebarStatus").textContent===SafeSqlI18n.translate("macro_query_empty") && $("#macroFileSidebarStatus").textContent===SafeSqlI18n.translate("macro_file_empty") && $("#macroTaskStatus").textContent.includes(SafeSqlI18n.translate("macro_task_empty"))'), 'Macro sidebar translations did not refresh');
+          await until(() => evaluate('$("#macroQuerySidebarStatus").textContent===VeqSqlI18n.translate("macro_query_empty") && $("#macroFileSidebarStatus").textContent===VeqSqlI18n.translate("macro_file_empty") && $("#macroTaskStatus").textContent.includes(VeqSqlI18n.translate("macro_task_empty"))'), 'Macro sidebar translations did not refresh');
           const visibleJapanese = await evaluate(`(() => {
             const nodes = [], walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
             while (walker.nextNode()) {
@@ -1522,7 +1522,7 @@ async function main({ eval: evaluate, call }) {
         for (const language of languages) {
           const view = await evaluate('$("#languageSelect").value=' + JSON.stringify(language) +
             '; $("#languageSelect").dispatchEvent(new Event("change"));' +
-            '({actual:$("#resElapsed").textContent,expected:SafeSqlI18n.translate("elapsed_time")+": "+(1234).toLocaleString(' + JSON.stringify(language) + ')+" ms"})');
+            '({actual:$("#resElapsed").textContent,expected:VeqSqlI18n.translate("elapsed_time")+": "+(1234).toLocaleString(' + JSON.stringify(language) + ')+" ms"})');
           assert.equal(view.actual, view.expected, language);
         }
       } finally {
@@ -1543,7 +1543,7 @@ async function main({ eval: evaluate, call }) {
         const view = await evaluate('$("#languageSelect").value=' + JSON.stringify(language) +
           '; $("#languageSelect").dispatchEvent(new Event("change"));' +
           'showSavedResultInfo(["table:qa_i18n_time"]).then(()=>({open:$("#cellTextDlg").open, sql:$("#cellTextValue").textContent,sqlDir:getComputedStyle($("#cellTextValue")).direction, notice:$("#cellTextNotice").textContent,' +
-          'expected:SafeSqlI18n.translate("saved_result_saved_time",{date:new Date(' + JSON.stringify(stored.saved_at) + ').toLocaleString(' + JSON.stringify(language) + ')})}))');
+          'expected:VeqSqlI18n.translate("saved_result_saved_time",{date:new Date(' + JSON.stringify(stored.saved_at) + ').toLocaleString(' + JSON.stringify(language) + ')})}))');
         assert.equal(view.open, true, language);
         assert.equal(view.sql, stored.sql, language);
         assert.equal(view.sqlDir, 'ltr', language);
@@ -1558,7 +1558,7 @@ async function main({ eval: evaluate, call }) {
           $("#languageSelect").value=${JSON.stringify(language)}; $("#languageSelect").dispatchEvent(new Event("change"));
           const base=S.conns.find(c=>c.name==='LabSQLite');
           await guard(()=>invoke('save_connection',{config:{...base,id:crypto.randomUUID(),name:'VEQSQL'},password:null}));
-          return {actual:$("#stMsg").textContent,expected:SafeSqlI18n.translate('saved_result_reserved')};
+          return {actual:$("#stMsg").textContent,expected:VeqSqlI18n.translate('saved_result_reserved')};
         })()`);
         assert.equal(view.actual,view.expected,language);
       }
@@ -1568,7 +1568,7 @@ async function main({ eval: evaluate, call }) {
       for(const language of languages) {
         await evaluate('$("#languageSelect").value='+JSON.stringify(language)+'; $("#languageSelect").dispatchEvent(new Event("change")); VeqSqlOpenSavedResult(curTab(),0); true');
         await until(()=>evaluate('$("#saveResultDlg").open'),'Save result dialog did not open: '+language);
-        const expected=await evaluate('SafeSqlI18n.translate("known_error_sql",{detail:SafeSqlI18n.translate("saved_result_existing_name")})');
+        const expected=await evaluate('VeqSqlI18n.translate("known_error_sql",{detail:VeqSqlI18n.translate("saved_result_existing_name")})');
         await evaluate('$("#saveResultName").value="qa_i18n_time"; $("#saveResultForm").requestSubmit(); true');
         await until(()=>evaluate('$("#saveResultError").textContent==='+JSON.stringify(expected)),'Duplicate result error was not translated: '+language);
         assert.equal(await evaluate('$("#saveResultDlg").open'),true,language);
@@ -1594,7 +1594,7 @@ async function main({ eval: evaluate, call }) {
             const dialog = $('#connDlg');
             const labels = [...dialog.querySelectorAll('[data-i18n]')]
               .filter(el => el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden')
-              .map(el => ({key:el.dataset.i18n, actual:el.textContent, expected:SafeSqlI18n.translate(el.dataset.i18n)}));
+              .map(el => ({key:el.dataset.i18n, actual:el.textContent, expected:VeqSqlI18n.translate(el.dataset.i18n)}));
             const technical = ['host','port','database_file','access_file','oracle_host','oracle_port','oracle_tns_file','odbc_conn_str','ssl_root_cert']
               .map(name => ({name, direction:getComputedStyle(dialog.querySelector('[name="'+name+'"]')).direction}));
             const password=dialog.querySelector('[name="password"]');
@@ -1629,7 +1629,7 @@ async function main({ eval: evaluate, call }) {
         await evaluate(`$("#languageSelect").value=${JSON.stringify(language)}; $("#languageSelect").dispatchEvent(new Event('change')); $("#btnNewConn").click();
           form.name.value='QA invalid'; form.kind.value='access'; form.kind.dispatchEvent(new Event('change'));
           form.access_file.value='not-an-access-file.txt'; $("#connTest").click(); true`);
-        const expected=await evaluate('SafeSqlI18n.translateText("Accessの .accdb または .mdb ファイルを指定してください")');
+        const expected=await evaluate('VeqSqlI18n.translateText("Accessの .accdb または .mdb ファイルを指定してください")');
         await until(()=>evaluate('$("#connTestResult").textContent==='+JSON.stringify(expected)),'Access validation did not appear: '+language);
         assert.equal(await evaluate('$("#connDlg").open'),true,language);
         await evaluate('$("#connDlg").close(); true');
@@ -1643,7 +1643,7 @@ async function main({ eval: evaluate, call }) {
           form.name.value='QA invalid'; form.kind.value='oracle'; form.kind.dispatchEvent(new Event('change'));
           form.connection_backend.value='direct'; form.connection_backend.dispatchEvent(new Event('change'));
           form.oracle_host.value='invalid#host'; form.oracle_port.value='1521'; form.oracle_service.value='FREEPDB1'; $("#connTest").click(); true`);
-        const expected=await evaluate('SafeSqlI18n.translateText("Oracleのホスト、ポート、サービス名を確認してください")');
+        const expected=await evaluate('VeqSqlI18n.translateText("Oracleのホスト、ポート、サービス名を確認してください")');
         await until(()=>evaluate('$("#connTestResult").textContent==='+JSON.stringify(expected)),'Oracle validation did not appear: '+language);
         assert.equal(await evaluate('$("#connDlg").open'),true,language);
         await evaluate('$("#connDlg").close(); true');
@@ -1655,7 +1655,7 @@ async function main({ eval: evaluate, call }) {
       try { for (const language of languages) {
         await evaluate('$("#languageSelect").value=' + JSON.stringify(language) + '; $("#languageSelect").dispatchEvent(new Event("change")); $("#btnSettings").click(); $("#businessCalendarOpen").click(); true');
         await until(() => evaluate('$("#businessCalendarDlg").open'), 'Business calendar did not open');
-        const view = await evaluate('({title:$("#businessCalendarTitle").textContent,expected:SafeSqlI18n.translate("business_calendar_title"),' +
+        const view = await evaluate('({title:$("#businessCalendarTitle").textContent,expected:VeqSqlI18n.translate("business_calendar_title"),' +
           'days:[...$("#businessWeekdays").querySelectorAll("label")].map(x=>x.textContent), expectedDays:VeqSqlLocaleFormat.weekdays(document.documentElement.lang)})');
         assert.equal(view.title,view.expected,language);
         assert.deepEqual(view.days,view.expectedDays,language);
@@ -1678,7 +1678,7 @@ async function main({ eval: evaluate, call }) {
       for (const language of languages) {
         await evaluate('$("#languageSelect").value=' + JSON.stringify(language) + '; $("#languageSelect").dispatchEvent(new Event("change")); true');
         await submit(sql, 'review');
-        const title = await evaluate('({actual:$("#federatedConfirmTitle").textContent, expected:SafeSqlI18n.translate("update_review"), previewDir:getComputedStyle([...document.querySelectorAll("#federatedBefore td")].find(cell=>cell.textContent==="before")).direction})');
+        const title = await evaluate('({actual:$("#federatedConfirmTitle").textContent, expected:VeqSqlI18n.translate("update_review"), previewDir:getComputedStyle([...document.querySelectorAll("#federatedBefore td")].find(cell=>cell.textContent==="before")).direction})');
         assert.equal(title.actual, title.expected, language);
         assert.equal(title.previewDir, 'ltr', language);
         const shot = await call('Page.captureScreenshot',{format:'png',fromSurface:true,captureBeyondViewport:false});
@@ -1698,7 +1698,7 @@ async function main({ eval: evaluate, call }) {
         await evaluate('$("#languageSelect").value=' + JSON.stringify(language) +
           '; $("#languageSelect").dispatchEvent(new Event("change")); setMsg(""); editor.value=' + JSON.stringify(sql) +
           '; saveEditor(); $("#btnRun").click(); true');
-        const expected=await evaluate('SafeSqlI18n.translateText(' + JSON.stringify(rawError) + ')');
+        const expected=await evaluate('VeqSqlI18n.translateText(' + JSON.stringify(rawError) + ')');
         try {
           await until(() => evaluate('!runActivity.has(curTab()) && ($("#stMsg").textContent === ' + JSON.stringify(expected) +
             ' || $("#gridWrap .banner.err")?.textContent.includes(' + JSON.stringify(expected) + '))'),
@@ -1723,9 +1723,9 @@ async function main({ eval: evaluate, call }) {
           await evaluate('$("#languageSelect").value=' + JSON.stringify(language) +
             '; $("#languageSelect").dispatchEvent(new Event("change")); setMsg(""); editor.value=' + JSON.stringify(sql) +
             '; saveEditor(); $("#btnRun").click(); true');
-          const txLabel = await evaluate('({actual:$("#stTx").textContent,expected:"● "+SafeSqlI18n.translate("transaction")})');
+          const txLabel = await evaluate('({actual:$("#stTx").textContent,expected:"● "+VeqSqlI18n.translate("transaction")})');
           assert.equal(txLabel.actual,txLabel.expected,language + ': transaction label');
-          const expected=await evaluate('SafeSqlI18n.translateText(' + JSON.stringify(rawError) + ')');
+          const expected=await evaluate('VeqSqlI18n.translateText(' + JSON.stringify(rawError) + ')');
           try {
             await until(() => evaluate('!runActivity.has(curTab()) && ($("#stMsg").textContent === ' + JSON.stringify(expected) +
               ' || $("#gridWrap .banner.err")?.textContent.includes(' + JSON.stringify(expected) + '))'),
@@ -1751,7 +1751,7 @@ async function main({ eval: evaluate, call }) {
           '; $("#languageSelect").dispatchEvent(new Event("change"));' +
           '({raw:curTab().outcomes[0].message, text:$("#gridWrap .banner.err").textContent})');
         assert.equal(display.raw, result.message);
-        const expected = await evaluate('SafeSqlI18n.translateText(curTab().outcomes[0].message)');
+        const expected = await evaluate('VeqSqlI18n.translateText(curTab().outcomes[0].message)');
         assert.ok(display.text.includes(expected), language + ': ' + display.text);
         assert.ok(display.text.includes('未存在_table_<raw>'), language + ': ' + display.text);
         if (language === 'ar') {
@@ -1785,7 +1785,7 @@ async function main({ eval: evaluate, call }) {
       for (const language of languages) {
         const view = await evaluate('$("#languageSelect").value=' + JSON.stringify(language) +
           '; $("#languageSelect").dispatchEvent(new Event("change"));' +
-          '({raw:curTab().outcomes[0].result.rows[0][0].v, text:$("#gridWrap").textContent, expected:SafeSqlI18n.translate("legacy_6b53e8c32a8d")})');
+          '({raw:curTab().outcomes[0].result.rows[0][0].v, text:$("#gridWrap").textContent, expected:VeqSqlI18n.translate("legacy_6b53e8c32a8d")})');
         assert.equal(view.raw, result.rows[0][0].v, language);
         assert.ok(view.text.includes(view.expected), language + ': warning missing');
       }
@@ -1797,7 +1797,7 @@ async function main({ eval: evaluate, call }) {
       for (const language of languages) {
         const view = await evaluate('$("#languageSelect").value=' + JSON.stringify(language) +
           '; $("#languageSelect").dispatchEvent(new Event("change"));' +
-          '({flow:$(".plan-flow h4")?.textContent,expected:SafeSqlI18n.translate("legacy_80000000001e"),' +
+          '({flow:$(".plan-flow h4")?.textContent,expected:VeqSqlI18n.translate("legacy_80000000001e"),' +
           'raw:$(".plan-original pre")?.textContent,rawDir:getComputedStyle($(".plan-original pre")).direction,operation:$(".plan-tree-row strong")?.textContent,operationDir:getComputedStyle($(".plan-tree-row strong")).direction,rows:curTab().outcomes[0].result.rows})');
         assert.equal(view.flow, view.expected, language);
         assert.deepEqual(view.rows, plan.rows, language);
@@ -1875,7 +1875,7 @@ async function main({ eval: evaluate, call }) {
       for(const language of languages) for(const [prefix,key] of cases) {
         const view=await evaluate('$("#languageSelect").value='+JSON.stringify(language)+'; $("#languageSelect").dispatchEvent(new Event("change")); '+
           'window.qaInjected=0; setMsg('+JSON.stringify(prefix+detail)+',true); '+
-          '({actual:$("#stMsg").textContent,expected:SafeSqlI18n.translate('+JSON.stringify(key)+',{detail:'+JSON.stringify(detail)+'}),images:$("#stMsg").querySelectorAll("img").length,injected:window.qaInjected})');
+          '({actual:$("#stMsg").textContent,expected:VeqSqlI18n.translate('+JSON.stringify(key)+',{detail:'+JSON.stringify(detail)+'}),images:$("#stMsg").querySelectorAll("img").length,injected:window.qaInjected})');
         assert.equal(view.actual,view.expected,language+': '+key);
         assert.ok(view.actual.includes(detail),language+': '+key);
         assert.equal(view.images,0,language);
@@ -1888,14 +1888,14 @@ async function main({ eval: evaluate, call }) {
       for(const language of languages) for(const database of ['PostgreSQL','MySQL']) {
         const raw='接続エラー: '+database+'のセッション設定に失敗しました: '+detail;
         const state=await evaluate('$("#languageSelect").value='+JSON.stringify(language)+'; $("#languageSelect").dispatchEvent(new Event("change")); '+
-          'setMsg('+JSON.stringify(raw)+',true); ({actual:$("#stMsg").textContent,expected:SafeSqlI18n.translate("db_session_setup_error",{database:'+JSON.stringify(database)+',detail:'+JSON.stringify(detail)+'})})');
+          'setMsg('+JSON.stringify(raw)+',true); ({actual:$("#stMsg").textContent,expected:VeqSqlI18n.translate("db_session_setup_error",{database:'+JSON.stringify(database)+',detail:'+JSON.stringify(detail)+'})})');
         assert.equal(state.actual,state.expected,language+': '+database);
         assert.ok(state.actual.includes(detail),language+': '+database);
       }
       for(const language of languages) {
         const raw='接続エラー: 読み取り専用の設定に失敗しました: '+detail;
         const state=await evaluate('$("#languageSelect").value='+JSON.stringify(language)+'; $("#languageSelect").dispatchEvent(new Event("change")); '+
-          'setMsg('+JSON.stringify(raw)+',true); ({actual:$("#stMsg").textContent,expected:SafeSqlI18n.translate("db_readonly_setup_error",{detail:'+JSON.stringify(detail)+'})})');
+          'setMsg('+JSON.stringify(raw)+',true); ({actual:$("#stMsg").textContent,expected:VeqSqlI18n.translate("db_readonly_setup_error",{detail:'+JSON.stringify(detail)+'})})');
         assert.equal(state.actual,state.expected,language);
         assert.ok(state.actual.includes(detail),language);
       }
@@ -1925,7 +1925,7 @@ async function main({ eval: evaluate, call }) {
               const folder=nodes.find(n=>n.dataset.k==='folder'), table=nodes.find(n=>n.dataset.k==='table');
               const column=name=>nodes.find(n=>n.dataset.k==='column' && n.querySelector('.lbl')?.textContent===name);
               return {label:folder?.querySelector('.lbl')?.textContent, tooltip:folder?.title, raw:table?.title,columnType:column('qa_type')?.title,columnEmpty:column('qa_no_type')?.title,columnRaw:column('qa_raw')?.title,columnTypeTag:!!column('qa_type')?.querySelector('.tag.ro'),columnRawTag:!!column('qa_raw')?.querySelector('.tag.ro'),
-                expectedLabel:SafeSqlI18n.translate('legacy_8000000000f3'),expectedTooltip:SafeSqlI18n.translate('legacy_8000000000f4'),expectedPk:SafeSqlI18n.translate('legacy_8000000000c5')};
+                expectedLabel:VeqSqlI18n.translate('legacy_8000000000f3'),expectedTooltip:VeqSqlI18n.translate('legacy_8000000000f4'),expectedPk:VeqSqlI18n.translate('legacy_8000000000c5')};
             })()`);
           assert.equal(view.label, view.expectedLabel, language);
           assert.equal(view.tooltip, view.expectedTooltip, language);
@@ -1954,7 +1954,7 @@ async function main({ eval: evaluate, call }) {
         for (const language of languages) {
           const view=await evaluate('$("#languageSelect").value=' + JSON.stringify(language) +
             '; $("#languageSelect").dispatchEvent(new Event("change"));' +
-            '({actual:$("#gridWrap .banner.warn")?.textContent,expected:SafeSqlI18n.translate("federated_target_warning",{name:"営業DB <raw> {name}"})})');
+            '({actual:$("#gridWrap .banner.warn")?.textContent,expected:VeqSqlI18n.translate("federated_target_warning",{name:"営業DB <raw> {name}"})})');
           assert.ok(view.actual?.includes(view.expected),language+': '+view.actual);
           assert.ok(view.actual.includes('営業DB <raw> {name}'),language);
         }
@@ -1971,9 +1971,9 @@ async function main({ eval: evaluate, call }) {
         for (const language of languages) {
           const view=await evaluate('$("#languageSelect").value=' + JSON.stringify(language) +
             '; $("#languageSelect").dispatchEvent(new Event("change"));' +
-            'copyResult(qaCopyTab).then(()=>({actual:qaCopied,expected:"value\\ttext\\n"+SafeSqlI18n.translate("legacy_bd9f3fddb71b")+"\\t取得不可"}))');
+            'copyResult(qaCopyTab).then(()=>({actual:qaCopied,expected:"value\\ttext\\n"+VeqSqlI18n.translate("legacy_bd9f3fddb71b")+"\\t取得不可"}))');
           assert.equal(view.actual,view.expected,language);
-          await until(() => evaluate('$("#gridWrap .banner.warn")?.textContent.includes(SafeSqlI18n.translate("legacy_f629c1ed0b6f"))'),
+          await until(() => evaluate('$("#gridWrap .banner.warn")?.textContent.includes(VeqSqlI18n.translate("legacy_f629c1ed0b6f"))'),
             'Numeric precision warning did not follow ' + language);
         }
       } finally {
@@ -1985,7 +1985,7 @@ async function main({ eval: evaluate, call }) {
       for(const language of languages) {
         await evaluate('$("#languageSelect").value='+JSON.stringify(language)+'; $("#languageSelect").dispatchEvent(new Event("change")); true');
         await evaluate('T.event.emit("macro-task-finished",{id:'+JSON.stringify(name)+',ok:false})');
-        const expected=await evaluate('SafeSqlI18n.translate("macro_task_failed",{name:'+JSON.stringify(name)+'})');
+        const expected=await evaluate('VeqSqlI18n.translate("macro_task_failed",{name:'+JSON.stringify(name)+'})');
         await until(()=>evaluate('$("#macroTaskStatus").textContent==='+JSON.stringify(expected)),'Task notification was not localized: '+language);
         const state=await evaluate('({text:$("#macroTaskStatus").textContent,images:$("#macroTaskStatus").querySelectorAll("img").length})');
         assert.ok(state.text.includes(name),language);
@@ -1997,7 +1997,7 @@ async function main({ eval: evaluate, call }) {
       for (const language of languages) {
         const label = await evaluate('$("#languageSelect").value=' + JSON.stringify(language) +
           '; $("#languageSelect").dispatchEvent(new Event("change"));' +
-          '({actual:document.querySelector(".macro-tab-mark")?.getAttribute("aria-label"),expected:SafeSqlI18n.translate("macro_new_tab")})');
+          '({actual:document.querySelector(".macro-tab-mark")?.getAttribute("aria-label"),expected:VeqSqlI18n.translate("macro_new_tab")})');
         assert.equal(label.actual, label.expected, language);
       }
     });
@@ -2517,11 +2517,11 @@ async function main({ eval: evaluate, call }) {
         await evaluate('VeqSqlMacroQuerySidebar.refresh();VeqSqlMacroQuerySidebar.refreshFiles()');
         await until(()=>evaluate('$("#macroQuerySidebarList").textContent.includes("Smoke Query") && $("#macroFileSidebarList button")'),'Macro sidebar fixtures did not load');
         for(const kind of ['query','file']) {
-          await evaluate(`(()=>{const button=${kind==='query'?'[...$("#macroQuerySidebarList").querySelectorAll("button")].find(b=>b.textContent==="Smoke Query")':'$("#macroFileSidebarList button")'};button.dispatchEvent(new MouseEvent("contextmenu",{bubbles:true}));const label=SafeSqlI18n.translate(${JSON.stringify(kind==='query'?'macro_query_rename':'macro_file_rename')});[...$("#ctx").querySelectorAll("button")].find(b=>b.textContent.includes(label)).click();})()`);
+          await evaluate(`(()=>{const button=${kind==='query'?'[...$("#macroQuerySidebarList").querySelectorAll("button")].find(b=>b.textContent==="Smoke Query")':'$("#macroFileSidebarList button")'};button.dispatchEvent(new MouseEvent("contextmenu",{bubbles:true}));const label=VeqSqlI18n.translate(${JSON.stringify(kind==='query'?'macro_query_rename':'macro_file_rename')});[...$("#ctx").querySelectorAll("button")].find(b=>b.textContent.includes(label)).click();})()`);
           await until(()=>evaluate('$("#macroQueryNameDlg").open'),'Rename dialog did not open');
           await evaluate('$("#macroQueryNewName").value=" ";$("#macroQueryNameSave").click();$("#macroQueryNewName").value="QA 業務 <raw>"');
           for(const language of ['ja','en','zh-CN','ko','es','de','fr','ar','pt-BR','hi']) {
-            const result=await evaluate(`(()=>{$("#languageSelect").value=${JSON.stringify(language)};$("#languageSelect").dispatchEvent(new Event("change"));return {title:$("#macroQueryNameTitle").textContent,expected:SafeSqlI18n.translate(${JSON.stringify(kind==='query'?'macro_query_rename':'macro_file_rename')}),error:$("#macroQueryNameStatus").textContent,expectedError:SafeSqlI18n.translate("macro_query_error"),name:$("#macroQueryNewName").value,open:$("#macroQueryNameDlg").open};})()`);
+            const result=await evaluate(`(()=>{$("#languageSelect").value=${JSON.stringify(language)};$("#languageSelect").dispatchEvent(new Event("change"));return {title:$("#macroQueryNameTitle").textContent,expected:VeqSqlI18n.translate(${JSON.stringify(kind==='query'?'macro_query_rename':'macro_file_rename')}),error:$("#macroQueryNameStatus").textContent,expectedError:VeqSqlI18n.translate("macro_query_error"),name:$("#macroQueryNewName").value,open:$("#macroQueryNameDlg").open};})()`);
             assert.equal(result.title,result.expected,kind+': '+language);assert.equal(result.error,result.expectedError,kind+': '+language);assert.equal(result.name,'QA 業務 <raw>');assert.equal(result.open,true);
           }
           await evaluate('$("#macroQueryNameCancel").click();$("#languageSelect").value="en";$("#languageSelect").dispatchEvent(new Event("change"))');
@@ -2530,7 +2530,7 @@ async function main({ eval: evaluate, call }) {
         await until(()=>evaluate('$("#macroTaskDlg").open'),'Task dialog did not open');
         await evaluate('$("#macroTaskName").value="QA 業務";$("#macroScheduleType").value="weekly";$("#macroScheduleType").dispatchEvent(new Event("change"));$("#macroScheduleDate").value="";$("#macroScheduleTime").value="";$("#macroTaskForm").dispatchEvent(new Event("submit",{bubbles:true,cancelable:true}));');
         for (const language of ['ja','en','zh-CN','ko','es','de','fr','ar','pt-BR','hi']) {
-          const result=await evaluate(`(()=>{$("#languageSelect").value=${JSON.stringify(language)};$("#languageSelect").dispatchEvent(new Event("change"));return {message:$("#macroTaskFormStatus").textContent,expected:SafeSqlI18n.translate("macro_schedule_required"),name:$("#macroTaskName").value,frequency:$("#macroScheduleType").value,open:$("#macroTaskDlg").open};})()`);
+          const result=await evaluate(`(()=>{$("#languageSelect").value=${JSON.stringify(language)};$("#languageSelect").dispatchEvent(new Event("change"));return {message:$("#macroTaskFormStatus").textContent,expected:VeqSqlI18n.translate("macro_schedule_required"),name:$("#macroTaskName").value,frequency:$("#macroScheduleType").value,open:$("#macroTaskDlg").open};})()`);
           assert.equal(result.message,result.expected,language);assert.equal(result.name,'QA 業務');assert.equal(result.frequency,'weekly');assert.equal(result.open,true);
         }
         await evaluate('$("#macroTaskCancel").click();setLanguage("en")');
@@ -2586,7 +2586,7 @@ async function main({ eval: evaluate, call }) {
           const japanese=await call('Page.captureScreenshot',{format:'png',fromSurface:true,captureBeyondViewport:false});
           await writeFile(join(reportDir,'macro-import-error-ja.png'),Buffer.from(japanese.data,'base64'));
           for(const language of ['ja','en','zh-CN','ko','es','de','fr','ar','pt-BR','hi']) {
-            const view=await evaluate(`(()=>{$('#languageSelect').value=${JSON.stringify(language)};$('#languageSelect').dispatchEvent(new Event('change'));return {text:curTab().macroOutput,expected:SafeSqlI18n.translate('macro_import_preview_position',{row:'2',column:'2'})};})()`);
+            const view=await evaluate(`(()=>{$('#languageSelect').value=${JSON.stringify(language)};$('#languageSelect').dispatchEvent(new Event('change'));return {text:curTab().macroOutput,expected:VeqSqlI18n.translate('macro_import_preview_position',{row:'2',column:'2'})};})()`);
             assert.equal(view.text,view.expected,language+': import error');
             assert.doesNotMatch(view.text,/not-a-number|inventory\.csv/,language+': private input must not be shown');
           }
@@ -2675,7 +2675,7 @@ async function main({ eval: evaluate, call }) {
       await until(()=>evaluate('!curTab().macroBusy && curTab().macroOutput?.includes("Registration saved")'), 'Macro approval did not complete',45);
       if (mode === 'macro-execution-smoke') {
         for(const language of ['ja','en','zh-CN','ko','es','de','fr','ar','pt-BR','hi']) {
-          const view=await evaluate(`(()=>{$('#languageSelect').value=${JSON.stringify(language)};$('#languageSelect').dispatchEvent(new Event('change'));return {text:curTab().macroOutput,expected:SafeSqlI18n.translate('macro_approved')};})()`);
+          const view=await evaluate(`(()=>{$('#languageSelect').value=${JSON.stringify(language)};$('#languageSelect').dispatchEvent(new Event('change'));return {text:curTab().macroOutput,expected:VeqSqlI18n.translate('macro_approved')};})()`);
           assert.ok(view.text.includes(view.expected),language+': approval result');
         }
         await evaluate('setLanguage("en")');
@@ -2739,14 +2739,14 @@ async function main({ eval: evaluate, call }) {
         const before=await evaluate('(async()=>{const h=await invoke("list_macro_history");return {count:h.length,run:h.find(x=>x.macro_id==="MacroSmoke" && x.status==="skipped" && x.stage==="BASELINE")?.run_id};})()');
         assert.ok(before.run,'Initial comparison baseline was not recorded');
         for(const language of ['ja','en','zh-CN','ko','es','de','fr','ar','pt-BR','hi']) {
-          const view=await evaluate(`(()=>{$('#languageSelect').value=${JSON.stringify(language)};$('#languageSelect').dispatchEvent(new Event('change'));return {text:curTab().macroOutput,expected:SafeSqlI18n.translate('macro_run_preview'),font:getComputedStyle($('#macroTabOutput')).fontFamily,body:getComputedStyle(document.body).fontFamily};})()`);
+          const view=await evaluate(`(()=>{$('#languageSelect').value=${JSON.stringify(language)};$('#languageSelect').dispatchEvent(new Event('change'));return {text:curTab().macroOutput,expected:VeqSqlI18n.translate('macro_run_preview'),font:getComputedStyle($('#macroTabOutput')).fontFamily,body:getComputedStyle(document.body).fontFamily};})()`);
           assert.ok(view.text.includes(view.expected),language+': run output');assert.ok(view.text.includes(before.run),language+': run ID');assert.ok(view.text.includes('"NULL\\ntail"'),language+': raw value');
           if(language==='ar' || language==='hi') assert.notEqual(view.font,view.body,language+': tabular result should keep its font');
         }
         await evaluate('$("#macroTabHistory").click()');
         await until(()=>evaluate('!curTab().macroBusy && curTab().macroOutput?.includes('+JSON.stringify(before.run)+')'),'History output did not appear');
         for(const language of ['ja','en','zh-CN','ko','es','de','fr','ar','pt-BR','hi']) {
-          const view=await evaluate(`(()=>{$('#languageSelect').value=${JSON.stringify(language)};$('#languageSelect').dispatchEvent(new Event('change'));return {text:curTab().macroOutput,expected:SafeSqlI18n.translate('macro_status_skipped'),stage:SafeSqlI18n.translate('macro_stage_BASELINE'),font:getComputedStyle($('#macroTabOutput')).fontFamily,body:getComputedStyle(document.body).fontFamily};})()`);
+          const view=await evaluate(`(()=>{$('#languageSelect').value=${JSON.stringify(language)};$('#languageSelect').dispatchEvent(new Event('change'));return {text:curTab().macroOutput,expected:VeqSqlI18n.translate('macro_status_skipped'),stage:VeqSqlI18n.translate('macro_stage_BASELINE'),font:getComputedStyle($('#macroTabOutput')).fontFamily,body:getComputedStyle(document.body).fontFamily};})()`);
           assert.ok(view.text.includes(view.expected),language+': history status');assert.ok(view.text.includes(view.stage),language+': history stage');assert.ok(view.text.includes(before.run),language+': history run ID');
           if(language==='ar' || language==='hi') assert.equal(view.font,view.body,language+': history should use the UI font');
           if(language==='ja' || language==='ar') {
@@ -2757,7 +2757,7 @@ async function main({ eval: evaluate, call }) {
         const after=await evaluate('(async()=>(await invoke("list_macro_history")).length)()');
         assert.equal(after,before.count,'Language changes must not rerun the macro');
         await evaluate('$("#macroTabValidate").click()');
-        await until(()=>evaluate('curTab().macroOutput?.includes(SafeSqlI18n.translate("macro_refs_ok"))'),'Validation output did not replace history');
+        await until(()=>evaluate('curTab().macroOutput?.includes(VeqSqlI18n.translate("macro_refs_ok"))'),'Validation output did not replace history');
         const fonts=await evaluate('({output:getComputedStyle($("#macroTabOutput")).fontFamily,body:getComputedStyle(document.body).fontFamily,history:$("#macroTabOutput").classList.contains("macro-history-output")})');
         assert.equal(fonts.history,false,'History style remained after validation');assert.notEqual(fonts.output,fonts.body,'Validation output should keep its existing font');
         await evaluate('setLanguage("en")');
@@ -3019,7 +3019,7 @@ async function main({ eval: evaluate, call }) {
         await evaluate('VeqSqlMacroQuerySidebar.refresh()');
         await until(()=>evaluate('[...$("#macroQuerySidebarList").querySelectorAll("button")].some(b=>b.textContent==="Smoke Query")'),'Registered query did not appear');
         await evaluate('[...$("#macroQuerySidebarList").querySelectorAll("button")].find(b=>b.textContent==="Smoke Query").dispatchEvent(new MouseEvent("contextmenu",{bubbles:true}))');
-        await evaluate('[...$("#ctx").querySelectorAll("button")].find(b=>b.textContent.includes(SafeSqlI18n.translate("macro_query_delete"))).click()');
+        await evaluate('[...$("#ctx").querySelectorAll("button")].find(b=>b.textContent.includes(VeqSqlI18n.translate("macro_query_delete"))).click()');
         await until(()=>evaluate('$("#fileChoiceDlg").open'),'Query deletion confirmation did not appear');
         assert.match(await evaluate('$("#fileChoiceMessage").textContent'),/Macros using this query cannot run/);
         await evaluate('$("#fileChoiceActions button:last-child").click()');
@@ -3076,7 +3076,7 @@ async function main({ eval: evaluate, call }) {
       for(const [language,expected] of [['ja','マクロの使い方'],['en','Using macros']]) {
         for(const theme of ['light','dark']) {
           await evaluate(`setLanguage(${JSON.stringify(language)}); setTheme(${JSON.stringify(theme)}); $("#macroTabHelp").click()`);
-          const saveAdvice=await evaluate('SafeSqlI18n.translate("macro_error_SAVE_FAILED")');
+          const saveAdvice=await evaluate('VeqSqlI18n.translate("macro_error_SAVE_FAILED")');
           assert.match(saveAdvice,language==='ja' ? /インデックス・データの重複/ : /indexes, duplicate values/);
           assert.ok((await evaluate('curTab().macroOutput')).includes(expected));
           assert.equal(await evaluate('editor.value'),'');

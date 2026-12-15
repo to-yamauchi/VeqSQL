@@ -1,7 +1,7 @@
 #![cfg(all(feature = "postgres", feature = "mysql", feature = "mssql"))]
 
-use safesql_core::config::{SslMode, TlsState};
-use safesql_core::{ConnConfig, DbKind, Session};
+use veqsql_core::config::{SslMode, TlsState};
+use veqsql_core::{ConnConfig, DbKind, Session};
 use std::path::PathBuf;
 
 async fn matrix(prefix: &str, kind: DbKind) {

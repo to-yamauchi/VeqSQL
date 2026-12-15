@@ -1,5 +1,5 @@
 //! OSの選択操作で許可されたパスだけをファイルコアへ渡す。
-use safesql_core::fileio::{self, FileError, FileVersion, LineEnding, TextEncoding, TextFile};
+use veqsql_core::fileio::{self, FileError, FileVersion, LineEnding, TextEncoding, TextFile};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,

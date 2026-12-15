@@ -7,8 +7,8 @@
   const tr=(ja,en)=>{
     const lang=globalThis.document?.documentElement?.lang || 'ja';
     if(lang==='ja')return ja;
-    const translated=typeof SafeSqlI18n === 'undefined' ? undefined : SafeSqlI18n.translateText(ja);
-    return translated && (translated!==ja || SafeSqlI18n.hasLegacyText?.(ja)) ? translated : en;
+    const translated=typeof VeqSqlI18n === 'undefined' ? undefined : VeqSqlI18n.translateText(ja);
+    return translated && (translated!==ja || VeqSqlI18n.hasLegacyText?.(ja)) ? translated : en;
   };
   const text=v=>v?.t==="Null"?"NULL":String(v?.v??"");
   const number=v=>{if(v==null||v==="")return null;const m=/^([\d,.]+)\s*([KMG])?$/i.exec(String(v).trim());return m?Number(m[1].replaceAll(",",""))*({K:1e3,M:1e6,G:1e9}[m[2]?.toUpperCase()]||1):null;};

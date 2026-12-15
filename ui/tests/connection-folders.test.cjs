@@ -7,7 +7,7 @@ const source=fs.readFileSync(path.join(__dirname,'../app.js'),'utf8');
 test('toolbar creates uniquely named folders; rename and delete preserve connections',async()=>{
  const handlers={},nodes={};let id=0,saves=0;
  for(const name of ['#btnConnectionFolders','#connectionFolderAdd','#connectionFolderName','#connectionFolderStatus','#connectionFoldersDlg'])nodes[name]={value:'',textContent:'',dataset:{},addEventListener:(kind,fn)=>handlers[name+kind]=fn,showModal(){this.open=true},close(){this.open=false},focus(){},select(){}};
- const context=vm.createContext({$:key=>nodes[key],T:true,workspaceAvailable:true,SafeSqlI18n:{translate:key=>key==='connection_folder_new'?'New folder':key},S:{conns:[{id:'a'}]},crypto:{randomUUID:()=>`folder-${++id}`},queueWorkspaceSave(){saves++},renderTree(){},confirmConnectionAction:async()=>true});
+ const context=vm.createContext({$:key=>nodes[key],T:true,workspaceAvailable:true,VeqSqlI18n:{translate:key=>key==='connection_folder_new'?'New folder':key},S:{conns:[{id:'a'}]},crypto:{randomUUID:()=>`folder-${++id}`},queueWorkspaceSave(){saves++},renderTree(){},confirmConnectionAction:async()=>true});
  const start=source.indexOf('const folderText ='),end=source.indexOf('\nfunction quoteIdent(',start);
  vm.runInContext('let connectionFolders=[], connectionFolderAssignments=Object.create(null);\n'+source.slice(start,end),context);
  handlers['#btnConnectionFoldersclick'](); handlers['#btnConnectionFoldersclick']();

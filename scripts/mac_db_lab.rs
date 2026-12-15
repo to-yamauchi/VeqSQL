@@ -1,9 +1,9 @@
 #![cfg(all(feature = "postgres", feature = "mysql", feature = "pro-macros"))]
 //! Only for locally provisioned, disposable VeqSQL lab databases.
-use safesql_core::{config::SslMode, macro_runner, ConnConfig, DbKind, Session, Value};
+use veqsql_core::{config::SslMode, macro_runner, ConnConfig, DbKind, Session, Value};
 use std::time::Duration;
 
-async fn sql(s: &mut Session, statement: &str) -> safesql_core::QueryResult {
+async fn sql(s: &mut Session, statement: &str) -> veqsql_core::QueryResult {
     let mut out=s.run_script(statement,&[]).await;
     assert_eq!(out.len(),1,"one statement expected");
     out.remove(0).unwrap_or_else(|e|panic!("SQL failed: {e}"))

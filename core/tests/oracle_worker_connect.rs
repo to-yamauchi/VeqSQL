@@ -1,8 +1,8 @@
 #![cfg(all(windows, feature = "odbc-worker-experimental"))]
 //! 専用の一時Oracle DBと分離ワーカーを使用する接続試験。
-use safesql_core::experimental_odbc_session::ExperimentalWorkerSession;
-use safesql_core::experimental_odbc_worker::ExecutionOutcome;
-use safesql_core::Value;
+use veqsql_core::experimental_odbc_session::ExperimentalWorkerSession;
+use veqsql_core::experimental_odbc_worker::ExecutionOutcome;
+use veqsql_core::Value;
 use std::{path::Path, time::Duration};
 
 #[test]
@@ -67,7 +67,7 @@ fn oracle_worker_bound_unicode_and_clob_are_exact() {
 #[test]
 #[ignore = "専用Oracle DBと試作ワーカーが必要"]
 fn oracle_worker_streams_and_discards_partial_results_on_stop() {
-    use safesql_core::experimental_odbc_session::ControlOutcome;
+    use veqsql_core::experimental_odbc_session::ControlOutcome;
     use std::time::Instant;
     let exe = std::env::var("SAFESQL_TEST_ODBC_WORKER").unwrap();
     let password = std::env::var("SAFESQL_TEST_ORACLE_PASSWORD").unwrap();
@@ -187,7 +187,7 @@ fn oracle_worker_streams_and_discards_partial_results_on_stop() {
 #[test]
 #[ignore = "専用Oracle DBと試作ワーカーが必要"]
 fn oracle_worker_can_request_catalog_cancellation() {
-    use safesql_core::experimental_odbc_session::ControlOutcome;
+    use veqsql_core::experimental_odbc_session::ControlOutcome;
     use std::time::Instant;
     let exe = std::env::var("SAFESQL_TEST_ODBC_WORKER").unwrap();
     let password = std::env::var("SAFESQL_TEST_ORACLE_PASSWORD").unwrap();
@@ -266,7 +266,7 @@ fn oracle_worker_can_request_catalog_cancellation() {
 #[tokio::test]
 #[ignore = "専用Oracle DBと試作ワーカーが必要"]
 async fn oracle_worker_completion_schema_rejects_ambiguous_tables() {
-    use safesql_core::{ConnConfig, DbKind, Session};
+    use veqsql_core::{ConnConfig, DbKind, Session};
     let exe = std::env::var("SAFESQL_TEST_ODBC_WORKER").unwrap();
     let password = std::env::var("SAFESQL_TEST_ORACLE_PASSWORD").unwrap();
     let config = ConnConfig {
@@ -303,7 +303,7 @@ async fn oracle_worker_completion_schema_rejects_ambiguous_tables() {
         .expect("専用表がありません");
     assert_eq!(table.1, ["first", "second"]);
     let prefix = "SELECT * FROM Catalog";
-    let suggestions = safesql_core::complete::complete(prefix, prefix.chars().count(), &schema);
+    let suggestions = veqsql_core::complete::complete(prefix, prefix.chars().count(), &schema);
     assert!(
         suggestions
             .iter()
@@ -459,7 +459,7 @@ fn oracle_worker_catalog_transfer_exceeds_normal_row_limit() {
 #[test]
 #[ignore = "専用Oracle DBと試作ワーカーが必要"]
 fn oracle_worker_catalog_queries_keep_identifier_and_key_order() {
-    use safesql_core::{types::BindValue, QueryResult};
+    use veqsql_core::{types::BindValue, QueryResult};
     use std::time::Instant;
     fn execute(
         session: &mut ExperimentalWorkerSession,
@@ -592,7 +592,7 @@ fn oracle_worker_connect_select_and_close() {
 #[test]
 #[ignore = "専用Oracle DBと試作ワーカーが必要"]
 fn oracle_worker_requests_cancel_and_reconnects() {
-    use safesql_core::experimental_odbc_session::ControlOutcome;
+    use veqsql_core::experimental_odbc_session::ControlOutcome;
     use std::time::Instant;
     let exe = std::env::var("SAFESQL_TEST_ODBC_WORKER").expect("専用ワーカーが必要");
     let password = std::env::var("SAFESQL_TEST_ORACLE_PASSWORD").expect("一時認証情報が必要");
@@ -685,7 +685,7 @@ fn oracle_worker_requests_cancel_and_reconnects() {
 #[tokio::test]
 #[ignore = "専用Oracle DBと試作ワーカーが必要"]
 async fn oracle_worker_stops_script_and_rolls_back_transaction() {
-    use safesql_core::{ConnConfig, DbKind, Session};
+    use veqsql_core::{ConnConfig, DbKind, Session};
     use std::sync::{
         atomic::{AtomicBool, Ordering},
         Arc,
@@ -778,7 +778,7 @@ async fn oracle_worker_stops_script_and_rolls_back_transaction() {
 #[test]
 #[ignore = "専用Oracle DBと試作ワーカーが必要"]
 fn oracle_worker_cancels_locked_update_and_recovers() {
-    use safesql_core::experimental_odbc_session::{ControlOutcome, TransactionOperation};
+    use veqsql_core::experimental_odbc_session::{ControlOutcome, TransactionOperation};
     use std::time::Instant;
     fn control(session: &mut ExperimentalWorkerSession, operation: TransactionOperation) {
         session.start_transaction(operation).unwrap();

@@ -63,7 +63,7 @@ test('pinning groups tabs, preserves the active editor, and serializes the new o
 
 test('query tabs reuse available display numbers independently of their unique IDs', () => {
   const { c, tab } = fixture();
-  c.SafeSqlI18n = { translate: (key, { number }) => 'Query ' + number };
+  c.VeqSqlI18n = { translate: (key, { number }) => 'Query ' + number };
   tab.title = 'Query 1';
   c.S.seq = 35;
   c.S.tabs.push({ id: 31, title: 'クエリ3' }, { id: 32, title: 'orders.sql' });
@@ -99,7 +99,7 @@ test('restoring a query uses another display number if its name was reused', () 
 
 test('default tab numbering survives language changes while explicit user names stay unchanged', () => {
   const {c,tab}=fixture();let lang='ar';
-  c.SafeSqlI18n={translate:(_key,{number})=>lang==='ar'?'استعلام '+number:'Query '+number};
+  c.VeqSqlI18n={translate:(_key,{number})=>lang==='ar'?'استعلام '+number:'Query '+number};
   tab.title='Query 1';tab.queryNumber=1;
   const start=source.indexOf('function newTab(');
   vm.runInContext(source.slice(start,source.indexOf('function saveEditor(',start)),c);
@@ -116,7 +116,7 @@ test('default tab numbering survives language changes while explicit user names 
 
 test('automatic names avoid a user name in the current language without changing it', () => {
   const {c,tab}=fixture();
-  c.SafeSqlI18n={translate:(_key,{number})=>'استعلام '+number};
+  c.VeqSqlI18n={translate:(_key,{number})=>'استعلام '+number};
   tab.title='استعلام 1';tab.queryNumber=null;
   const start=source.indexOf('function newTab(');
   vm.runInContext(source.slice(start,source.indexOf('function saveEditor(',start)),c);

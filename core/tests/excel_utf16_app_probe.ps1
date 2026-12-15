@@ -6,7 +6,7 @@ $book = $null
 $sheet = $null
 $created = $false
 try {
-    cargo run -p safesql-core --all-features --locked --offline --example excel_utf16_probe -- $fixture
+    cargo run -p veqsql-core --all-features --locked --offline --example excel_utf16_probe -- $fixture
     if ($LASTEXITCODE -ne 0) { throw 'Could not create the dedicated workbook' }
     $created = $true
     $excel = New-Object -ComObject Excel.Application

@@ -1,6 +1,6 @@
 //! 大規模スキーマでの補完時間を測る。
-//! `cargo run --release -p safesql-core --example completion_benchmark`
-use safesql_core::{complete, Schema};
+//! `cargo run --release -p veqsql-core --example completion_benchmark`
+use veqsql_core::{complete, Schema};
 use std::{hint::black_box, time::Instant};
 
 fn main() {

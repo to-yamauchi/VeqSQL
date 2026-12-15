@@ -210,8 +210,8 @@ test('比較行の変更前後ラベルを英語で表示する', () => {
   const first=source.indexOf('function renderEvidence('), last=source.indexOf('$("#gridWrap").addEventListener',first);
   const panes=[],wrap={classList:{add(){}},appendChild(p){panes.push(p);}},info={};
   const document={createElement(){const body={innerHTML:''},scroll={scrollTop:0,clientHeight:100,addEventListener(){}},table={tBodies:[body],tHead:{offsetHeight:26}};return {body,querySelector:s=>s==='.evidence-scroll'?scroll:table};}};
-  const SafeSqlI18n={translate:key=>({before:'Before',after:'After'})[key]};
-  const ctx=vm.createContext({document,SafeSqlI18n,GRID_ROW_HEIGHT:26,GRID_OVERSCAN:12,gridWidths:()=>[80],esc:String,cell:v=>`<td>${v.v}</td>`,requestAnimationFrame:f=>{f();return 1;}});
+  const VeqSqlI18n={translate:key=>({before:'Before',after:'After'})[key]};
+  const ctx=vm.createContext({document,VeqSqlI18n,GRID_ROW_HEIGHT:26,GRID_OVERSCAN:12,gridWidths:()=>[80],esc:String,cell:v=>`<td>${v.v}</td>`,requestAnimationFrame:f=>{f();return 1;}});
   vm.runInContext(source.slice(first,last),ctx);
   const result={columns:['id'],rows:[[{t:'Int',v:1}]]}, mark={counterpart:0,changed:[true]};
   ctx.renderEvidence({before:result,after:result,comparison:{before:[mark],after:[mark]}},wrap,info);
@@ -320,7 +320,7 @@ test('英語の結果ログでもDBエラー原文やコメントを改変しな
     {status:'err', message:'DB固有の診断'},
   ]};
   const i18n = require('../i18n.js'); i18n.setLanguage('en');
-  const ctx = vm.createContext({SafeSqlI18n:i18n, document:{createElement:() => ({})}, curTab:() => tab, $:(s) => ({'#resTabs':tabs,'#gridWrap':wrap,'#resInfo':info}[s]), evidence:{pairs:[]}, esc:String, errorMessageHtml:message=>i18n.translateText(message), cancelAnimationFrame(){}, renderChrome(){}});
+  const ctx = vm.createContext({VeqSqlI18n:i18n, document:{createElement:() => ({})}, curTab:() => tab, $:(s) => ({'#resTabs':tabs,'#gridWrap':wrap,'#resInfo':info}[s]), evidence:{pairs:[]}, esc:String, errorMessageHtml:message=>i18n.translateText(message), cancelAnimationFrame(){}, renderChrome(){}});
   vm.runInContext(`let gridFrame=0, gridActive=null;\n${source.slice(first,last)}`, ctx);
   ctx.renderResults();
   assert.deepEqual(buttons.map((b) => b.textContent), ['Execution log', '利用者確認']);

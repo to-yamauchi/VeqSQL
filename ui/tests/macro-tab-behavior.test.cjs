@@ -11,7 +11,7 @@ async function fixture(handler, choice=async()=> 'approve', enabled=true) {
   const editor={value:'saved',focus(){}};
   let active=tab;
   const ctx={$,T:true,S:{tabs:[tab]},editor,curTab:()=>active,workspaceReady:Promise.resolve(),document:{createElement:()=>({})},
-    SafeSqlI18n:{translate:(key,values)=>key+(values?JSON.stringify(values):'')},
+    VeqSqlI18n:{translate:(key,values)=>key+(values?JSON.stringify(values):'')},
     invoke:async(command,args)=>{calls.push([command,args]); if(command==='macro_feature_enabled') return enabled; return handler(command,args);},
     fileChoice:choice,paintEditor(){},setMsg(){},newTab(){},queueWorkspaceSave(){}};
   vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../macro-tab.js'),'utf8'),ctx);
@@ -114,7 +114,7 @@ test('validation reports ambiguous connections and missing queries',async()=>{
 
 test('validation and help rerender in the selected language without changing user values',async()=>{
   const f=await fixture(async command=>command==='validate_macro_syntax'?{name:'名前 <raw>',connection:'接続 مرحبا',queries:['query']}:{connection_matches:2,missing_queries:['query <raw>']});
-  let language='ja';f.ctx.SafeSqlI18n.translate=(key,values)=>language+':'+key+(values?JSON.stringify(values):'');
+  let language='ja';f.ctx.VeqSqlI18n.translate=(key,values)=>language+':'+key+(values?JSON.stringify(values):'');
   await f.$('#macroTabValidate').onclick();
   assert.match(f.tab.macroOutput,/ja:macro_refs_connection_ambiguous/);
   language='en';f.ctx.VeqSqlMacroTabs.render(f.tab);
@@ -130,7 +130,7 @@ test('changing language during reference lookup keeps pending and completed outp
   const f=await fixture(command=>command==='validate_macro_syntax'
     ? Promise.resolve({name:'顧客 <raw>',connection:'接続',queries:['q']})
     : new Promise(resolve=>{resolveReferences=resolve;}));
-  let language='ja';f.ctx.SafeSqlI18n.translate=(key,values)=>language+':'+key+(values?JSON.stringify(values):'');
+  let language='ja';f.ctx.VeqSqlI18n.translate=(key,values)=>language+':'+key+(values?JSON.stringify(values):'');
   const pending=f.$('#macroTabValidate').onclick();
   await new Promise(resolve=>setImmediate(resolve));
   assert.match(f.tab.macroOutput,/ja:macro_valid/);
@@ -156,7 +156,7 @@ test('validation, approval and execution failures rerender without repeating the
       if(command==='run_registered_macro' && mode==='execution') throw 'Macro execution stopped (QUERY_FAILED)';
       throw Error('unexpected '+command);
     });
-    let language='ja';f.ctx.SafeSqlI18n.translate=(key,values)=>language+':'+key+(values?JSON.stringify(values):'');
+    let language='ja';f.ctx.VeqSqlI18n.translate=(key,values)=>language+':'+key+(values?JSON.stringify(values):'');
     await f.$(mode==='validation'?'#macroTabValidate':mode==='approval'?'#macroTabApprove':'#macroTabRun').onclick();
     const calls=f.calls.length;
     for(language of languages) {
@@ -470,7 +470,7 @@ test('run and history output follows language changes without rerunning or chang
     if(command==='macro_emergency_summary') return {count:1,truncated:false};
     throw Error('unexpected '+command);
   });
-  let language='ja';f.ctx.SafeSqlI18n.translate=(key,values)=>language+':'+key+(values?JSON.stringify(values):'');
+  let language='ja';f.ctx.VeqSqlI18n.translate=(key,values)=>language+':'+key+(values?JSON.stringify(values):'');
   await f.$('#macroTabRun').onclick();assert.match(f.tab.macroOutput,/ja:macro_run_preview/);
   assert.equal(f.$('#macroTabOutput').classList.contains('macro-history-output'),false);
   for (language of ['ja','en','zh-CN','ko','es','de','fr','ar','pt-BR','hi']) {

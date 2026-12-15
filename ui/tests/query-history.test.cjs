@@ -11,7 +11,7 @@ function fixture(invoke) {
     return elements.get(id);
   }
   const context=vm.createContext({$:element,T:true,invoke,document:{createElement:()=>element(Symbol())},S:{conns:[]},editor:{focus(){}},
-    SafeSqlI18n:{getLanguage:()=>language,translate:key=>`${language}:${key}`,translateText:text=>text==='SQL実行履歴を読み込めませんでした'?`${language}:${text}`:text},
+    VeqSqlI18n:{getLanguage:()=>language,translate:key=>`${language}:${key}`,translateText:text=>text==='SQL実行履歴を読み込めませんでした'?`${language}:${text}`:text},
     Intl,Date,Promise});
   vm.runInContext(source,context);
   return {element,api:context.VeqSqlQueryHistory,setLanguage(value){language=value;element('#languageSelect').on_change();}};

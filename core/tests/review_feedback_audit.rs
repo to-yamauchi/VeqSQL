@@ -1,5 +1,5 @@
 #![cfg(feature = "sqlite")]
-use safesql_core::{ConnConfig, Session};
+use veqsql_core::{ConnConfig, Session};
 use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
 
 #[tokio::test]
@@ -43,7 +43,7 @@ async fn delete_review_count_does_not_include_cascaded_rows() {
     for result in session.run_script("CREATE TABLE p(id INTEGER PRIMARY KEY); CREATE TABLE c(id INTEGER PRIMARY KEY, parent_id INTEGER REFERENCES p(id) ON DELETE CASCADE); INSERT INTO p VALUES(1); INSERT INTO c VALUES(10,1),(11,1)", &[]).await { result.unwrap(); }
     let rows = Arc::new(AtomicUsize::new(usize::MAX));
     let seen = rows.clone();
-    let mut approve = move |preview: safesql_core::write_review::Preview| {
+    let mut approve = move |preview: veqsql_core::write_review::Preview| {
         seen.store(preview.rows.unwrap(), Ordering::SeqCst);
         Box::pin(async { true }) as std::pin::Pin<Box<dyn std::future::Future<Output=bool> + Send>>
     };
@@ -51,8 +51,8 @@ async fn delete_review_count_does_not_include_cascaded_rows() {
     assert!(result[0].is_ok(), "{:?}", result[0]);
     assert_eq!(rows.load(Ordering::SeqCst), 1);
     let result = session.run_script("SELECT COUNT(*) FROM c", &[]).await.remove(0).unwrap();
-    assert_eq!(result.rows[0][0], safesql_core::Value::Int(0));
+    assert_eq!(result.rows[0][0], veqsql_core::Value::Int(0));
     session.rollback().await.unwrap();
     let result = session.run_script("SELECT COUNT(*) FROM c", &[]).await.remove(0).unwrap();
-    assert_eq!(result.rows[0][0], safesql_core::Value::Int(2));
+    assert_eq!(result.rows[0][0], veqsql_core::Value::Int(2));
 }

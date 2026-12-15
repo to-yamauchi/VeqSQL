@@ -1,5 +1,5 @@
 #![cfg(all(feature = "direct-worker", feature = "sqlite"))]
-use safesql_core::{ConnConfig, Param, ParamType, Session, Value};
+use veqsql_core::{ConnConfig, Param, ParamType, Session, Value};
 use std::path::PathBuf;
 fn root() -> PathBuf {
     PathBuf::from(
@@ -14,7 +14,7 @@ fn config(read_only: bool) -> ConnConfig {
     );
     c
 }
-async fn query(s: &mut Session, sql: &str) -> safesql_core::Result<safesql_core::QueryResult> {
+async fn query(s: &mut Session, sql: &str) -> veqsql_core::Result<veqsql_core::QueryResult> {
     let mut r = s.run_script(sql, &[]).await;
     assert_eq!(r.len(), 1);
     r.remove(0)
@@ -123,7 +123,7 @@ async fn oracle_direct_catalog_schema_and_primary_keys() {
 #[tokio::test]
 #[ignore = "Requires dedicated loopback Oracle and bundled direct worker"]
 async fn oracle_access_sqlite_three_way_staging_join() {
-    use safesql_core::federated::{StagedValue, Staging};
+    use veqsql_core::federated::{StagedValue, Staging};
     use sqlx::Row;
     let dir = tempfile::tempdir_in(root().parent().unwrap()).unwrap();
     let file = dir.path().join("test.accdb");
@@ -222,7 +222,7 @@ async fn oracle_direct_federated_insert_update_delete_stay_uncommitted() {
   "UPDATE \"Oracle\".DIRECT_ROWS SET LABEL=s.label FROM \"SQLite\".input s WHERE DIRECT_ROWS.ID=s.id",
   "DELETE FROM \"Oracle\".DIRECT_ROWS WHERE ID IN(SELECT id FROM \"SQLite\".input)",
  ]{
-  let r=safesql_core::federated_dml::execute(sql,&[],&mut[&mut target,&mut input],std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),100000,64*1024*1024,100000,None,None).await.unwrap_or_else(|e|panic!("{sql}: {e}"));assert_eq!(r.affected,1);assert!(target.in_transaction());target.rollback().await.unwrap();
+  let r=veqsql_core::federated_dml::execute(sql,&[],&mut[&mut target,&mut input],std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),100000,64*1024*1024,100000,None,None).await.unwrap_or_else(|e|panic!("{sql}: {e}"));assert_eq!(r.affected,1);assert!(target.in_transaction());target.rollback().await.unwrap();
  }
     assert_eq!(
         query(&mut target, "SELECT COUNT(*) FROM DIRECT_ROWS")

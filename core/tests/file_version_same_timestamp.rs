@@ -1,5 +1,5 @@
-﻿#![forbid(unsafe_code)]
-use safesql_core::fileio::{read_text_file, write_text_file_checked, FileError, FileVersion, LineEnding, TextEncoding};
+#![forbid(unsafe_code)]
+use veqsql_core::fileio::{read_text_file, write_text_file_checked, FileError, FileVersion, LineEnding, TextEncoding};
 use std::{fs, time::{Duration, UNIX_EPOCH}};
 
 #[test]

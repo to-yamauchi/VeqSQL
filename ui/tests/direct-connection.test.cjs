@@ -16,7 +16,7 @@ test('connection file chooser passes the selected language filter and retains th
  const i18n=require('../i18n.js'),langs=['ja','en','zh-CN','ko','es','de','fr','ar','pt-BR','hi'];
  const begin=source.indexOf('async function chooseConnectionFile('),end=source.indexOf('$("#chooseSqliteFile").onclick',begin);
  const calls=[],input={value:''};
- const ctx=vm.createContext({T:true,dlg:{open:true},SafeSqlI18n:i18n,$:()=>({textContent:''}),guard:fn=>fn(),invoke:async(command,args)=>{calls.push({command,...args});return '/tmp/日本語.sqlite';}});
+ const ctx=vm.createContext({T:true,dlg:{open:true},VeqSqlI18n:i18n,$:()=>({textContent:''}),guard:fn=>fn(),invoke:async(command,args)=>{calls.push({command,...args});return '/tmp/日本語.sqlite';}});
  vm.runInContext('let connDialogEpoch=1,connFormRevision=0;'+source.slice(begin,end),ctx);
  try{for(const lang of langs){i18n.setLanguage(lang);await ctx.chooseConnectionFile('sqlite',input);const call=calls.at(-1);assert.equal(call.command,'choose_connection_file');assert.equal(call.kind,'sqlite');assert.equal(call.allFiles,i18n.translate('file_filter_all'));assert.equal(input.value,'/tmp/日本語.sqlite');}}
  finally{i18n.setLanguage('ja');}

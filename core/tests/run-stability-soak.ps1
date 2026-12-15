@@ -16,7 +16,7 @@ $samples=New-Object 'System.Collections.Generic.List[object]'
 $timer=[Diagnostics.Stopwatch]::StartNew()
 $lastReport=-30
 $testProcessId=$null
-$cargo=Start-Process -FilePath 'cargo.exe' -WorkingDirectory $repoRoot -ArgumentList @('test','-p','safesql-core','--all-features','--locked','--offline','--test','stability_soak','--','--ignored','--nocapture','--test-threads=1') -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $EvidenceRoot 'stdout.log') -RedirectStandardError (Join-Path $EvidenceRoot 'stderr.log')
+$cargo=Start-Process -FilePath 'cargo.exe' -WorkingDirectory $repoRoot -ArgumentList @('test','-p','veqsql-core','--all-features','--locked','--offline','--test','stability_soak','--','--ignored','--nocapture','--test-threads=1') -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $EvidenceRoot 'stdout.log') -RedirectStandardError (Join-Path $EvidenceRoot 'stderr.log')
 # Keep the process handle open so Windows PowerShell can read ExitCode after exit.
 [void]$cargo.Handle
 while(-not $cargo.HasExited){

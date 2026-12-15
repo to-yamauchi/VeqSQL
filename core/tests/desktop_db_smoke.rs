@@ -6,7 +6,7 @@
 ))]
 
 use calamine::{Data, Reader, Xlsx};
-use safesql_core::{ConnConfig, DbKind, QueryResult, Session, Value};
+use veqsql_core::{ConnConfig, DbKind, QueryResult, Session, Value};
 use std::{env, fs, io::Cursor, path::Path, time::Duration};
 
 fn sql(root: &Path, file: &str) -> String {
@@ -149,7 +149,7 @@ async fn desktop_sample_db() {
             .await;
         assert!(matches!(
             &ddl[..],
-            [Err(safesql_core::Error::Transaction(_))]
+            [Err(veqsql_core::Error::Transaction(_))]
         ));
         assert!(session.in_transaction());
         session.rollback().await.unwrap();
@@ -174,7 +174,7 @@ async fn desktop_sample_db() {
     session.commit().await.unwrap();
     assert!(!session.in_transaction());
 
-    let bytes = safesql_core::excel::to_xlsx_bytes(&[("Orders".into(), join)]).unwrap();
+    let bytes = veqsql_core::excel::to_xlsx_bytes(&[("Orders".into(), join)]).unwrap();
     let mut workbook: Xlsx<_> = calamine::open_workbook_from_rs(Cursor::new(bytes)).unwrap();
     let sheet = workbook.worksheet_range("Orders").unwrap();
     assert_eq!(sheet.height(), 5);

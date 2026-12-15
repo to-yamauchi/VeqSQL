@@ -2,7 +2,7 @@
 // View-only column order. Source values and original column indexes are never rewritten.
 (() => {
   const states = new WeakMap();
-  const tr = (key) => SafeSqlI18n.translate(key);
+  const tr = (key) => VeqSqlI18n.translate(key);
   function state(result, owner = result) {
     let s = states.get(owner);
     if (!s || s.count !== result.columns.length) {

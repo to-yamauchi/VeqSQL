@@ -1,7 +1,7 @@
 //! SQLiteツリーの1万テーブル展開を測定する。
 //!
-//! `cargo run -p safesql-core --example sqlite_tree_benchmark` で実行する。
-use safesql_core::{ConnConfig, DbKind, Session};
+//! `cargo run -p veqsql-core --example sqlite_tree_benchmark` で実行する。
+use veqsql_core::{ConnConfig, DbKind, Session};
 use std::time::{Duration, Instant};
 
 #[tokio::main(flavor = "current_thread")]

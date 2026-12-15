@@ -14,7 +14,7 @@ function setup(invoke) {
   };
   let menu=[]; const tab={kind:'sql',conn:'db',title:'Inventory'}, context = {$,T:true,workspaceReady:Promise.resolve(),invoke:async(c,a)=>c==='list_macro_file_links'?[]:invoke(c,a),curTab:()=>tab,
     S:{tabs:[tab],activeConn:'db'},editor:{value:'SELECT 1'},setMsg(...args){messages.push(args);},selectTab(){},
-    SafeSqlI18n:{translate:key=>key},document:{createElement:()=>({})},
+    VeqSqlI18n:{translate:key=>key},document:{createElement:()=>({})},
     showMenu:(_x,_y,items)=>{menu=items;},newTab:(...args)=>opened.push(args)};
   vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../macro-query-sidebar.js'),'utf8'),context);
   return {$,opened,messages,tab,context,menu:()=>menu,api:context.VeqSqlMacroQuerySidebar};
@@ -66,7 +66,7 @@ test('macro links display missing files and are not opened when unavailable',asy
   const elements=new Map(),calls=[];
   const $=key=>{if(!elements.has(key))elements.set(key,{hidden:true,textContent:'',children:[],
     replaceChildren(...c){this.children=c;},addEventListener(){}});return elements.get(key);};
-  const ctx={$ ,T:true,workspaceReady:Promise.resolve(),SafeSqlI18n:{translate:key=>key},
+  const ctx={$ ,T:true,workspaceReady:Promise.resolve(),VeqSqlI18n:{translate:key=>key},
     document:{createElement:()=>({})},invoke:async(c,a)=>{calls.push([c,a]);if(c==='list_macro_queries')return [];
       if(c==='list_macro_file_links')return [{path:'C:\\work\\gone.vqm',available:false}];throw Error('Macro file link unavailable');}};
   vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../macro-query-sidebar.js'),'utf8'),ctx);
@@ -110,7 +110,7 @@ test('open query and file rename dialogs follow all languages without resubmitti
  try {
   for(const kind of ['query','file']) {
    i18n.setLanguage('ja');const calls=[],f=setup(async(c,a)=>{calls.push([c,a]);return c==='list_macro_queries'?[{name:'Original',sql:'SELECT 1'}]:[];});
-   f.context.SafeSqlI18n=i18n;
+   f.context.VeqSqlI18n=i18n;
    f.context.invoke=async(c,a)=>{calls.push([c,a]);if(c==='list_macro_queries')return [{name:'Original',sql:'SELECT 1'}];if(c==='list_macro_file_links')return [{path:'C:/macro.vqm',available:true,label:'Original'}];return [];};
    f.api.setEnabled(true);await tick();
    const list=kind==='query'?'#macroQuerySidebarList':'#macroFileSidebarList';

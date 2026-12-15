@@ -31,7 +31,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Could not create dedicated database' }
     $env:SAFESQL_TEST_MSSQL = "server=localhost,15433;database=safesql_test;user id=sa;password=$secret"
     $env:SSL_CERT_FILE = Join-Path $tls 'ca.pem'
-    cargo test -p safesql-core --all-features --locked --offline --test mssql comparison_with_select_preserves_transaction_and_refuses_updates -- --ignored --test-threads=1
+    cargo test -p veqsql-core --all-features --locked --offline --test mssql comparison_with_select_preserves_transaction_and_refuses_updates -- --ignored --test-threads=1
     if ($LASTEXITCODE -ne 0) { throw 'Dedicated SQL Server comparison test failed' }
 } finally {
     Remove-Item Env:MSSQL_SA_PASSWORD,Env:SQLCMDPASSWORD,Env:SAFESQL_TEST_MSSQL,Env:SSL_CERT_FILE -ErrorAction SilentlyContinue

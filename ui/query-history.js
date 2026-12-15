@@ -3,7 +3,7 @@
 globalThis.VeqSqlQueryHistory = (() => {
   const dialog = $("#sqlHistoryDlg"), search = $("#sqlHistorySearch"), list = $("#sqlHistoryList");
   const sql = $("#sqlHistorySql"), openTab = $("#sqlHistoryOpenTab"), status = $("#sqlHistoryStatus");
-  const warning = $("#sqlHistoryWarning"), tr = SafeSqlI18n.translate;
+  const warning = $("#sqlHistoryWarning"), tr = VeqSqlI18n.translate;
   const demoEntries = [];
   let entries = [], selected = null, writes = Promise.resolve(), saveWarning = "";
   let openRequest = 0, phase = "idle";
@@ -40,7 +40,7 @@ globalThis.VeqSqlQueryHistory = (() => {
     const term = search.value.trim().toLowerCase();
     const filtered = term ? entries.filter((entry) => entry.sql.toLowerCase().includes(term)
         || entry.connection.toLowerCase().includes(term)) : entries;
-    const date = new Intl.DateTimeFormat(SafeSqlI18n.getLanguage(), { dateStyle: "short", timeStyle: "medium" });
+    const date = new Intl.DateTimeFormat(VeqSqlI18n.getLanguage(), { dateStyle: "short", timeStyle: "medium" });
     list.replaceChildren(...filtered.map((entry) => {
       const button = document.createElement("button");
       button.type = "button";
@@ -85,7 +85,7 @@ globalThis.VeqSqlQueryHistory = (() => {
       if (dialog.open && request === openRequest) { phase = "error"; showStatus(tr("legacy_8534f5813c5f")); }
     } finally {
       if (dialog.open && request === openRequest && saveWarning) {
-        showStatus(SafeSqlI18n.translateText(saveWarning), warning);
+        showStatus(VeqSqlI18n.translateText(saveWarning), warning);
       }
     }
   };
@@ -96,7 +96,7 @@ globalThis.VeqSqlQueryHistory = (() => {
     if (phase === "ready") render();
     else if (phase === "loading") showStatus(tr("sql_history_loading"));
     else if (phase === "error") showStatus(tr("legacy_8534f5813c5f"));
-    if (saveWarning) showStatus(SafeSqlI18n.translateText(saveWarning), warning);
+    if (saveWarning) showStatus(VeqSqlI18n.translateText(saveWarning), warning);
   });
   openTab.onclick = () => {
     if (!selected) return;

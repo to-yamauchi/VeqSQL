@@ -58,7 +58,7 @@ try {
     $env:SAFESQL_TEST_TRANSACTIONAL = if ($Transactional) { '1' } else { '0' }
     $env:SAFESQL_TEST_BEFORE_STOP_MS = [string]$BeforeStopMs
     $env:SAFESQL_TEST_REQUIRE_TAURI_FORCE = if ($RequireTauriForce) { '1' } else { '0' }
-    & cargo test -p safesql-core --features odbc-worker-experimental --offline --test odbc_worker_lock_bridge -- --ignored --test-threads=1
+    & cargo test -p veqsql-core --features odbc-worker-experimental --offline --test odbc_worker_lock_bridge -- --ignored --test-threads=1
     if ($LASTEXITCODE -ne 0) { throw 'Rust lock bridge test failed' }
     if ($TauriBoundary) {
         $features = if ($ReleaseWorker) { 'packaged-odbc-worker' } else { 'experimental-odbc-worker' }

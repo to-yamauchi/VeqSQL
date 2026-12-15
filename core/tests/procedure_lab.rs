@@ -1,6 +1,6 @@
 //! Disposable local lab only. Set VEQSQL_PROC_ENGINE, VEQSQL_PROC_PORT and VEQSQL_PROC_PASSWORD.
 #![cfg(all(feature = "sqlite", feature = "postgres", feature = "mysql", feature = "mssql"))]
-use safesql_core::{ConnConfig, Param, ParamType, Session, Value};
+use veqsql_core::{ConnConfig, Param, ParamType, Session, Value};
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
@@ -40,7 +40,7 @@ fn call(name: &str, with_argument: bool) -> String {
     }
 }
 fn params() -> Vec<Param> { vec![Param{name:"value".into(),ty:ParamType::Int,value:Some("7".into())}] }
-async fn run(s: &mut Session, sql: &str, p: &[Param]) -> safesql_core::Result<safesql_core::QueryResult> {
+async fn run(s: &mut Session, sql: &str, p: &[Param]) -> veqsql_core::Result<veqsql_core::QueryResult> {
     let mut results=s.run_script(sql,p).await;
     assert_eq!(results.len(),1,"unexpected statement count"); results.remove(0)
 }
@@ -97,7 +97,7 @@ async fn procedure_update_rolls_back() {
 async fn approved_procedure_update_remains_pending() {
     let mut s=session().await;
     let before=run(&mut s,"SELECT amount_cents FROM vqs_change WHERE order_id=101",&[]).await.unwrap().rows[0][0].clone();
-    let mut review=|_:safesql_core::write_review::Preview| -> std::pin::Pin<Box<dyn std::future::Future<Output=bool>+Send>> {Box::pin(async {true})};
+    let mut review=|_:veqsql_core::write_review::Preview| -> std::pin::Pin<Box<dyn std::future::Future<Output=bool>+Send>> {Box::pin(async {true})};
     let mut results=s.run_script_with_write_policy(&call("update",true),&params(),None,Default::default(),false,&mut review).await;
     assert_eq!(results.len(),1); results.remove(0).expect("approved procedure update");
     assert!(s.in_transaction(),"update must remain pending");
@@ -112,7 +112,7 @@ async fn approved_procedure_update_remains_pending() {
 async fn rejected_procedure_does_not_start_transaction_or_update() {
     let mut s=session().await;
     let before=run(&mut s,"SELECT amount_cents FROM vqs_change WHERE order_id=101",&[]).await.unwrap().rows[0][0].clone();
-    let mut review=|_:safesql_core::write_review::Preview| -> std::pin::Pin<Box<dyn std::future::Future<Output=bool>+Send>> {Box::pin(async {false})};
+    let mut review=|_:veqsql_core::write_review::Preview| -> std::pin::Pin<Box<dyn std::future::Future<Output=bool>+Send>> {Box::pin(async {false})};
     let mut results=s.run_script_with_write_policy(&call("update",true),&params(),None,Default::default(),false,&mut review).await;
     assert_eq!(results.len(),1); assert!(results.remove(0).is_err()); assert!(!s.in_transaction());
     let after=run(&mut s,"SELECT amount_cents FROM vqs_change WHERE order_id=101",&[]).await.unwrap().rows[0][0].clone();
@@ -152,7 +152,7 @@ async fn procedure_stop_during_execution() {
         assert!(run(&mut s,"SELECT 1",&[]).await.is_err(), "cancelled PostgreSQL connection was reused");
     }
     if engine()=="sqlserver" {
-        assert!(matches!(error,safesql_core::Error::CancellationOutcomeUnknown),"attention was not sent: {error}");
+        assert!(matches!(error,veqsql_core::Error::CancellationOutcomeUnknown),"attention was not sent: {error}");
         assert!(s.transaction_state_uncertain(),"cancelled connection must remain uncertain");
         assert!(run(&mut s,"SELECT 1",&[]).await.is_err(),"cancelled connection was reused");
         assert!(s.commit().await.is_err(),"commit after cancellation must be rejected");
@@ -320,7 +320,7 @@ async fn approved_internal_commit_is_not_reported_as_pending() {
     let mut s=session().await;
     let mut verifier=session().await;
     let before=run(&mut verifier,"SELECT amount_cents FROM vqs_change WHERE order_id=101",&[]).await.unwrap().rows[0][0].clone();
-    let mut review=|_:safesql_core::write_review::Preview| -> std::pin::Pin<Box<dyn std::future::Future<Output=bool>+Send>> {Box::pin(async {true})};
+    let mut review=|_:veqsql_core::write_review::Preview| -> std::pin::Pin<Box<dyn std::future::Future<Output=bool>+Send>> {Box::pin(async {true})};
     let mut result=s.run_script_with_write_policy(&call("commit",false),&[],None,Default::default(),false,&mut review).await;
     let failed=result.remove(0).is_err();
     let uncertain=s.transaction_state_uncertain();

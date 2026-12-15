@@ -1,4 +1,4 @@
-use safesql_core::{format::format_sql, Param, ParamType, Session};
+use veqsql_core::{format::format_sql, Param, ParamType, Session};
 
 pub async fn verify(session: &mut Session) {
     let setup = session.run_script(

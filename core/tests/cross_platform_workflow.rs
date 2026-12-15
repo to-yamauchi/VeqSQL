@@ -1,6 +1,6 @@
 #![cfg(all(feature = "sqlite", feature = "pro-macros"))]
 
-use safesql_core::{
+use veqsql_core::{
     macro_execution, macro_history, macro_queries, macro_registry, macro_runner,
     macro_schedule::{self, Task, TaskLimit},
     ConnConfig, Session, Value,
@@ -540,7 +540,7 @@ async fn scheduled_command_with_quoted_path_runs_after_approval() {
 
 #[tokio::test]
 async fn scheduled_query_bindings_reject_removed_changed_and_reapproved_connections() {
-    use safesql_core::{macro_execution,macro_queries,macro_registry,macro_runner,macro_schedule::{self,Task,TaskLimit},ConnConfig,Value};
+    use veqsql_core::{macro_execution,macro_queries,macro_registry,macro_runner,macro_schedule::{self,Task,TaskLimit},ConnConfig,Value};
     use sqlx::{Connection,Executor};
     let dir=tempfile::tempdir().unwrap();let root=dir.path();
     let a=root.join("a.sqlite");let b=root.join("b.sqlite");
