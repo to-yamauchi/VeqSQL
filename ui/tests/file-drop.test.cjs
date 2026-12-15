@@ -17,7 +17,8 @@ function fixture() {
   for (const name of names) form[name] = {value:'',focus(){focused=true;}};
   const dlg = {open:false,showModal(){this.open=true;},close(){this.open=false;}};
   const save = {dataset:{},disabled:false};
-  const elements={'#connSave':save,'#connTest':{},'#connTestResult':{textContent:'',classList:{remove(){}}}};
+  const result = {textContent:'', dataset:{}, classList:{remove(){}, add(){}}};
+  const elements={'#connSave':save,'#connTest':{},'#connTestResult':result};
   const calls=[], messages=[], tabs=[], state={tabs,exp:new Set()};
   const ctx=vm.createContext({form,dlg,T:false,$:id=>elements[id],crypto:{randomUUID:()=> 'new-id'},S:state,
     document:{querySelector:()=>dlg.open ? dlg : null},syncKind(){},setMsg:(...args)=>messages.push(args),
@@ -29,7 +30,7 @@ function fixture() {
     section('function openDialog(c)', '\nasync function delConn(c)')+
     section('function connectionFormConfig()', '\nform.addEventListener')+
     section('\nform.onsubmit = (e) => {','\nasync function refreshConns()'),ctx);
-  return {ctx,form,dlg,save,calls,messages,tabs,state,focused:()=>focused};
+  return {ctx,form,dlg,save,result,calls,messages,tabs,state,focused:()=>focused};
 }
 const dropAccess=(ctx, paths)=>ctx.openDroppedDatabase(paths.map(path=>({kind:"access",path})));
 const submit=()=>({preventDefault(){}});
@@ -65,8 +66,33 @@ test('failed save keeps dialog open and duplicate submit does not save twice',as
   let rejectSave; f.ctx.invoke=(cmd)=>{f.calls.push([cmd]); return new Promise((_resolve,reject)=>{rejectSave=reject;});};
   const first=f.form.onsubmit(submit()); assert.equal(f.save.disabled,true);
   await f.form.onsubmit(submit()); assert.equal(f.calls.length,1);
-  rejectSave(new Error('save failed')); await assert.rejects(first,/save failed/);
+  rejectSave(new Error('save failed')); await first;
+  assert.equal(f.result.textContent,'save failed');
   assert.equal(f.dlg.open,true); assert.equal(f.save.disabled,false); assert.equal(f.tabs.length,0);
+});
+test('editing an idle MySQL connection saves without a default database and closes the dialog', async () => {
+  const f = fixture();
+  f.state.open = new Set(['mysql-id']);
+  f.ctx.clearDisconnectedConnection = (id) => f.state.open.delete(id);
+  f.ctx.openDialog({id:'mysql-id', name:'MySQL', kind:'mysql', host:'localhost', database:''});
+  f.form.port.value = '3307';
+  await f.form.onsubmit(submit());
+  assert.deepEqual(f.calls.map(([command]) => command), ['disconnect', 'save_connection', 'refresh']);
+  assert.equal(f.calls[0][1].onlyIfIdle, true);
+  assert.equal(f.calls[1][1].config.database, '');
+  assert.equal(f.calls[1][1].config.port, 3307);
+  assert.equal(f.calls[1][1].password, null);
+  assert.equal(f.dlg.open, false);
+});
+test('editing a connection with an open transaction explains why it cannot save', async () => {
+  const f = fixture();
+  f.state.open = new Set(['mysql-id']);
+  f.state.tx = new Set(['mysql-id']);
+  f.ctx.openDialog({id:'mysql-id', name:'MySQL', kind:'mysql', host:'localhost', database:''});
+  await f.form.onsubmit(submit());
+  assert.equal(f.calls.length, 0);
+  assert.match(f.result.textContent, /トランザクション/);
+  assert.equal(f.dlg.open, true);
 });
 test('native file events wait for workspace readiness and route SQL separately from Access',async()=>{
   const listeners={},jobs=[],opened=[],databases=[]; let ready;

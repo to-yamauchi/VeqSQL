@@ -154,7 +154,7 @@ kbd { font: 10.5px var(--mono); opacity: .65; border: 1px solid currentColor; bo
 .seg button + button { border-left: 1px solid var(--line2); }
 .seg button:hover:not(:disabled) { background: var(--hover); color: var(--text); }
 #btnCommit:not(:disabled) { color: var(--ok); } #btnRollback:not(:disabled) { color: var(--err); }
-#btnForceStop[hidden] { display: none; }
+#btnForceStop[hidden], #btnDisconnectUnknown[hidden] { display: none; }
 #btnMacroEditor[hidden], #btnMacroQueries[hidden] { display: none !important; }
 #toolbar[hidden], #macroToolbar[hidden], #sqlResults[hidden], #macroResults[hidden], #macroErrorJump[hidden] { display: none !important; }
 #macroReattach[hidden] { display: none !important; }

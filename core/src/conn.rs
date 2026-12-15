@@ -1654,6 +1654,13 @@ impl Session {
             self.tx_state_uncertain = true;
             return Err(Error::CancellationOutcomeUnknown);
         }
+        // The read-only gateway refused this statement before forwarding it.
+        // An idle session cannot acquire a transaction from the rejected statement.
+        if !self.in_tx && !self.tx_state_uncertain
+            && matches!(&result, Err(Error::MysqlReadOnlyRejected(_)))
+        {
+            return result;
+        }
         let state = self.synchronize_transaction_state().await;
         if interruptible && self.cancellation_flag().is_some_and(|flag| flag.load(Ordering::Acquire)) {
             self.mark_inflight_cancellation_uncertain().await;
@@ -1702,6 +1709,9 @@ impl Session {
         }
         self.recent_comparison_ack = None;
         if let Err(error) = self.driver.begin().await {
+            if !self.tx_state_uncertain && matches!(&error, Error::MysqlReadOnlyRejected(_)) {
+                return Err(error);
+            }
             let _ = self.synchronize_transaction_state().await;
             if self.config.kind == crate::DbKind::Odbc {
                 self.in_tx = true;
@@ -1855,6 +1865,7 @@ mod tests {
 
     struct StateFailureDriver {
         execute_fails: bool,
+        read_only_rejected: bool,
         state_unavailable: bool,
         stop_after_execute: Option<Arc<AtomicBool>>,
         driver_cancel: Option<Arc<AtomicBool>>,
@@ -1871,7 +1882,9 @@ mod tests {
             if let Some(flag) = &self.driver_cancel {
                 flag.store(true, Ordering::Release);
             }
-            if self.execute_fails {
+            if self.read_only_rejected {
+                Err(Error::MysqlReadOnlyRejected("読み取り専用".into()))
+            } else if self.execute_fails {
                 Err(Error::Sql("実行失敗".into()))
             } else {
                 Ok(QueryResult {
@@ -1884,7 +1897,11 @@ mod tests {
             Placeholder::Question
         }
         async fn begin(&mut self) -> Result<()> {
-            Ok(())
+            if self.read_only_rejected {
+                Err(Error::MysqlReadOnlyRejected("読み取り専用".into()))
+            } else {
+                Ok(())
+            }
         }
         async fn commit(&mut self) -> Result<()> {
             Ok(())
@@ -1929,6 +1946,7 @@ mod tests {
             },
             driver: Box::new(StateFailureDriver {
                 execute_fails,
+                read_only_rejected: false,
                 state_unavailable: false,
                 stop_after_execute: None,
                 driver_cancel: None,
@@ -1941,6 +1959,32 @@ mod tests {
             max_rows: 10,
             max_script_result_bytes: MAX_SCRIPT_RESULT_BYTES,
         }
+    }
+
+    #[tokio::test]
+    async fn mysql_read_only_rejection_leaves_idle_session_reusable() {
+        let mut session = session(false);
+        session.config.kind = DbKind::Mysql;
+        session.driver = Box::new(StateFailureDriver {
+            execute_fails: false,
+            read_only_rejected: true,
+            state_unavailable: false,
+            stop_after_execute: None,
+            driver_cancel: None,
+        });
+
+        for sql in ["CREATE TABLE sample (id INTEGER)", "INSERT INTO sample VALUES (1)"] {
+            let result = session.run_one(sql, &[], true).await;
+            assert!(matches!(result, Err(Error::MysqlReadOnlyRejected(_))));
+            assert!(!session.in_transaction());
+            assert!(!session.transaction_state_uncertain());
+        }
+
+        session.in_tx = true;
+        let error = session.run_one("INSERT INTO sample VALUES (1)", &[], true).await;
+        assert!(matches!(error, Err(Error::MysqlReadOnlyRejected(_))));
+        assert!(session.in_transaction());
+        assert!(session.transaction_state_uncertain());
     }
 
     #[test]
@@ -2659,6 +2703,7 @@ mod tests {
             s.config.read_only = read_only;
             s.driver = Box::new(StateFailureDriver {
                 execute_fails: false,
+                read_only_rejected: false,
                 state_unavailable: false,
                 stop_after_execute: Some(called.clone()),
                 driver_cancel: None,
@@ -2750,6 +2795,7 @@ mod tests {
         session.config.kind = DbKind::Odbc;
         session.driver = Box::new(StateFailureDriver {
             execute_fails: true,
+            read_only_rejected: false,
             state_unavailable: true,
             stop_after_execute: None,
             driver_cancel: None,
@@ -2763,6 +2809,7 @@ mod tests {
         assert!(session.in_transaction());
         session.driver = Box::new(StateFailureDriver {
             execute_fails: false,
+            read_only_rejected: false,
             state_unavailable: true,
             stop_after_execute: None,
             driver_cancel: None,
@@ -2783,6 +2830,7 @@ mod tests {
         let flag = Arc::new(AtomicBool::new(false));
         session.driver = Box::new(StateFailureDriver {
             execute_fails: false,
+            read_only_rejected: false,
             state_unavailable: true,
             stop_after_execute: None,
             driver_cancel: Some(flag),
@@ -2801,6 +2849,7 @@ mod tests {
         let flag = session.script_stop_flag();
         session.driver = Box::new(StateFailureDriver {
             execute_fails: false,
+            read_only_rejected: false,
             state_unavailable: true,
             stop_after_execute: Some(flag.clone()),
             driver_cancel: None,
@@ -2820,6 +2869,7 @@ mod tests {
         session.config.kind = DbKind::Odbc;
         session.driver = Box::new(StateFailureDriver {
             execute_fails: false,
+            read_only_rejected: false,
             state_unavailable: true,
             stop_after_execute: None,
             driver_cancel: None,

@@ -533,52 +533,43 @@ impl Driver for MysqlDriver {
             };
             return Ok(out);
         }
-        let statement = self.conn.as_mut().expect("MySQL connection exists").prepare(sql).await?;
-        out.columns = statement
-            .columns()
-            .iter()
-            .map(|c| c.name().to_owned())
-            .collect();
-        if args.is_empty() {
-            let mut rows = (self.conn.as_mut().expect("MySQL connection exists")).fetch(sql);
-            while let Some(row) = rows.try_next().await? {
-                if out.columns.is_empty() {
-                    out.columns = row.columns().iter().map(|c| c.name().to_owned()).collect();
-                }
-                if out.rows.len() >= max_rows {
-                    out.truncated = true;
-                    self.truncated_stream = true;
-                    break;
-                }
-                let values = (0..row.len())
-                    .map(|i| cell(&row, i, false))
-                    .collect::<Result<Vec<_>>>()?;
-                if !budget.push(&mut out, values) {
-                    self.truncated_stream = true;
-                    break;
-                }
-            }
+        let conn = self.conn.as_mut().expect("MySQL connection exists");
+        let binary_rows = !args.is_empty();
+        let mut results = if !binary_rows {
+            conn.fetch_many(sql)
         } else {
             let mut query = sqlx::query(sql);
             for arg in args {
                 query = bind(query, arg);
             }
-            let mut rows = query.fetch(self.conn.as_mut().expect("MySQL connection exists"));
-            while let Some(row) = rows.try_next().await? {
-                if out.columns.is_empty() {
-                    out.columns = row.columns().iter().map(|c| c.name().to_owned()).collect();
+            conn.fetch_many(query)
+        };
+        while let Some(item) = results.try_next().await? {
+            match item {
+                sqlx::Either::Left(done) => {
+                    // Result-set metadata is available even when the server sends no rows.
+                    if out.columns.is_empty() {
+                        if let Some(columns) = done.result_columns() {
+                            out.columns = columns.iter().map(|c| c.name().to_owned()).collect();
+                        }
+                    }
                 }
-                if out.rows.len() >= max_rows {
-                    out.truncated = true;
-                    self.truncated_stream = true;
-                    break;
-                }
-                let values = (0..row.len())
-                    .map(|i| cell(&row, i, true))
-                    .collect::<Result<Vec<_>>>()?;
-                if !budget.push(&mut out, values) {
-                    self.truncated_stream = true;
-                    break;
+                sqlx::Either::Right(row) => {
+                    if out.columns.is_empty() {
+                        out.columns = row.columns().iter().map(|c| c.name().to_owned()).collect();
+                    }
+                    if out.rows.len() >= max_rows {
+                        out.truncated = true;
+                        self.truncated_stream = true;
+                        break;
+                    }
+                    let values = (0..row.len())
+                        .map(|i| cell(&row, i, binary_rows))
+                        .collect::<Result<Vec<_>>>()?;
+                    if !budget.push(&mut out, values) {
+                        self.truncated_stream = true;
+                        break;
+                    }
                 }
             }
         }

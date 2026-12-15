@@ -6,6 +6,8 @@ pub enum Error {
     Connect(String),
     #[error("SQLエラー: {0}")]
     Sql(String),
+    #[error("SQLエラー: {0}")]
+    MysqlReadOnlyRejected(String),
     #[error("SQLの実行が停止されました")]
     Cancelled,
     #[error("処理の結果を確認できません。DB側の状態と接続状態を確認してください")]
@@ -49,6 +51,17 @@ impl Serialize for Error {
 #[cfg(any(feature = "sqlite", feature = "mysql", feature = "postgres"))]
 impl From<sqlx::Error> for Error {
     fn from(e: sqlx::Error) -> Self {
+        #[cfg(feature = "mysql")]
+        if let sqlx::Error::Database(db) = &e {
+            if let Some(mysql) = db.try_downcast_ref::<sqlx::mysql::MySqlDatabaseError>() {
+                // 1290 is shared by several unrelated server restrictions.
+                if mysql.number() == 1290
+                    && mysql.message().starts_with("ABC: いまは読み取り専用の接続です。")
+                {
+                    return Self::MysqlReadOnlyRejected(format!("SQLの実行に失敗しました: {e}"));
+                }
+            }
+        }
         #[cfg(feature = "sqlite")]
         if let sqlx::Error::Database(db) = &e {
             if db.try_downcast_ref::<sqlx::sqlite::SqliteError>().is_some()

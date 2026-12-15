@@ -37,6 +37,24 @@ fn config(read_only: bool) -> ConnConfig {
 
 #[tokio::test]
 #[ignore = "専用MySQL/MariaDBテストDBが必要"]
+async fn empty_select_keeps_column_names() {
+    let mut driver = drivers::connect(&config(true)).await.unwrap();
+    let sql = "SELECT 1 AS customer_id, 'Sample' AS name WHERE 1 = 0";
+    let result = driver.execute(sql, &[], 10).await.unwrap();
+    assert_eq!(result.columns, ["customer_id", "name"]);
+    assert!(result.rows.is_empty());
+    assert!(!result.truncated);
+
+    let sql = "SELECT 1 AS customer_id, 'Sample' AS name WHERE 1 = ?";
+    for value in [0, 1, 0] {
+        let result = driver.execute(sql, &[BindValue::Int(value)], 10).await.unwrap();
+        assert_eq!(result.columns, ["customer_id", "name"]);
+        assert_eq!(result.rows.len(), value as usize);
+    }
+}
+
+#[tokio::test]
+#[ignore = "専用MySQL/MariaDBテストDBが必要"]
 async fn comparison_with_select_preserves_transaction_and_refuses_updates() {
     use calamine::{Data, Reader, Xlsx};
     use std::io::Cursor;

@@ -2238,11 +2238,24 @@ async fn connect(st: State<'_, AppState>, id: String) -> CmdResult<veqsql_core::
 }
 
 #[tauri::command]
-async fn disconnect(st: State<'_, AppState>, id: String) -> CmdResult<()> {
+async fn disconnect(st: State<'_, AppState>, id: String, only_if_idle: Option<bool>) -> CmdResult<()> {
+    disconnect_inner(&st, &id, only_if_idle.unwrap_or(false)).await
+}
+
+async fn disconnect_inner(st: &AppState, id: &str, only_if_idle: bool) -> CmdResult<()> {
     // Session を drop すると接続が閉じる。未コミットの変更は破棄される（UI側で事前確認する）。
-    let slot = st.session_slot(&id).await;
-    let mut session = slot.lock().await;
+    let slot = st.session_slot(id).await;
+    let mut session = if only_if_idle {
+        slot.try_lock().map_err(|_| {
+            "接続が使用中です。処理の終了後に切断してから設定を変更してください".to_string()
+        })?
+    } else {
+        slot.lock().await
+    };
     if let Some(connection) = session.as_mut() {
+        if only_if_idle && (connection.in_transaction() || connection.transaction_state_uncertain()) {
+            return Err("接続中は設定を変更できません。トランザクションを処理して切断してから再試行してください".into());
+        }
         close_session(connection).await?;
     }
     if let Some(connection) = session.take() {
@@ -4782,16 +4795,20 @@ mod tests {
             assert!(error.contains("接続中"));
             assert!(!load_configs(&path).unwrap()[0].read_only);
             assert!(slot.lock().await.as_ref().unwrap().in_transaction());
+            assert!(disconnect_inner(&state, &original.id, true).await.unwrap_err().contains("接続中"));
+            assert!(slot.lock().await.as_ref().unwrap().in_transaction());
             let held = slot.lock().await;
             let error = save_connection_inner(&state, changed.clone(), None)
                 .await
                 .unwrap_err();
             assert!(error.contains("使用中"));
+            assert!(disconnect_inner(&state, &original.id, true).await.unwrap_err().contains("使用中"));
             drop(held);
             let mut guard = slot.lock().await;
             guard.as_mut().unwrap().rollback().await.unwrap();
-            *guard = None;
             drop(guard);
+            disconnect_inner(&state, &original.id, true).await.unwrap();
+            assert!(slot.lock().await.is_none());
             save_connection_inner(&state, changed, None).await.unwrap();
             let saved = load_configs(&path).unwrap().remove(0);
             assert_eq!(saved.name, "変更後");

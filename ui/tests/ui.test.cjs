@@ -555,7 +555,7 @@ test('接続テストは二重実行せず、設定変更後に古い成功結�
     connectionFormConfig: () => ({ id: 'db' }),
     invoke: () => { calls++; return new Promise((done) => { resolve = done; }); },
   });
-  vm.runInContext('let connDialogEpoch = 1, connFormRevision = 0;\n' + section('$("#connTest").onclick = async', '\nform.onsubmit'), context);
+  vm.runInContext('let connDialogEpoch = 1, connFormRevision = 0, savingConnection = false;\n' + section('$("#connTest").onclick = async', '\nform.onsubmit'), context);
   const pending = button.onclick();
   await button.onclick();
   assert.equal(calls, 1);
@@ -575,7 +575,7 @@ test('接続テストの成功と失敗を設定画面に表示する', async ()
     $: (id) => elements[id], T: {}, dlg: { open: true }, form: { password: { value: '' }, reportValidity: () => true },
     connectionFormConfig: () => ({ id: 'db' }), invoke: async () => { if (fail) throw Error('failed'); },
   });
-  vm.runInContext('let connDialogEpoch = 1, connFormRevision = 0;\n' + section('$("#connTest").onclick = async', '\nform.onsubmit'), context);
+  vm.runInContext('let connDialogEpoch = 1, connFormRevision = 0, savingConnection = false;\n' + section('$("#connTest").onclick = async', '\nform.onsubmit'), context);
   await button.onclick();
   assert.equal(result.textContent, '接続できました');
   fail = true;

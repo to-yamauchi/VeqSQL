@@ -259,13 +259,17 @@ async function disconnectConn(cid) {
   if (S.tabs.some((t) => t.conn === cid && runningTabs.has(t))) return setMsg("SQL実行中の接続は切断できません", true);
   try { await invoke("disconnect", { id: cid }); }
   catch (error) { S.txUncertain?.add(cid); setMsg(`${typeof VeqSqlI18n === "undefined" ? "接続の切断を確認できません。状態を確認してください" : VeqSqlI18n.translate("disconnect_unknown_error")}: ${error}`, true, false, {key:"disconnect_unknown_error",raw:String(error)}); return; }
+  clearDisconnectedConnection(cid);
+  setMsg("切断しました");
+}
+function clearDisconnectedConnection(cid) {
   invalidateSchema(cid);
   S.open.delete(cid); S.tx.delete(cid); S.txUncertain?.delete(cid); S.exp.delete(pk(cid, [])); delete S.schemas[cid];
   if (typeof VeqSqlTls !== "undefined") VeqSqlTls.disconnected(cid);
   for (const k of [...S.kids.keys()]) if (k.startsWith(cid + "/")) S.kids.delete(k);
   for (const k of [...S.treeLimits.keys()]) if (k.startsWith(cid + "/")) S.treeLimits.delete(k);
   for (const k of [...S.exp]) if (k.startsWith(cid + "/")) S.exp.delete(k);
-  renderTree(); renderChrome(); setMsg("切断しました");
+  renderTree(); renderChrome();
 }
 function leafMatch(n, f) { return !f || n.label.toLowerCase().includes(f); }
 const isTreeBranch = (node) => node.expandable && ["db", "schema", "folder"].includes(node.kind);
@@ -1062,6 +1066,12 @@ function renderChrome() {
   const federatedBusy = S.federatedBusy?.has(t.conn);
   $("#btnRun").disabled = !c || runningTabs.has(t) || unknown || federatedBusy;
   $("#btnCommit").disabled = !on || !inTx || unknown || federatedBusy; $("#btnRollback").disabled = !on || (!inTx && !unknown) || federatedBusy;
+  const disconnectUnknown = $("#btnDisconnectUnknown");
+  if (disconnectUnknown) {
+    disconnectUnknown.hidden = !on || !unknown;
+    disconnectUnknown.disabled = disconnectUnknown.hidden || !!federatedBusy || runningTransactions.has(t.conn) ||
+      S.tabs.some((tab) => tab.conn === t.conn && runningTabs.has(tab));
+  }
   $("#toolbar").classList.toggle("tx", inTx || unknown); $("#txBadge").classList.toggle("hidden", !inTx && !unknown); $("#stTx").classList.toggle("hidden", !inTx && !unknown);
   $("#txBadge .lbl").textContent = typeof VeqSqlI18n === "undefined" ? (unknown ? "接続状態不明" : "未コミット") : VeqSqlI18n.translate(unknown ? "transaction_unknown" : "uncommitted");
   $("#stTx").textContent = unknown ? (typeof VeqSqlI18n === "undefined" ? "● 接続状態不明" : `● ${VeqSqlI18n.translate("transaction_unknown")}`) : (typeof VeqSqlI18n === "undefined" ? "● トランザクション" : `● ${VeqSqlI18n.translate("transaction")}`);
@@ -2859,6 +2869,10 @@ async function tx(cmd, label) {
 }
 $("#btnCommit").onclick = () => tx("tx_commit", "コミットしました");
 $("#btnRollback").onclick = () => tx("tx_rollback", "ロールバックしました");
+if ($("#btnDisconnectUnknown")) $("#btnDisconnectUnknown").onclick = () => {
+  const id = curTab()?.conn;
+  if (id && S.open.has(id) && S.txUncertain.has(id)) return disconnectConn(id);
+};
 function odbcDatabaseName(input) {
   const attrs = new Map(); let i = 0;
   while (i < input.length) {
@@ -3646,7 +3660,7 @@ form.addEventListener("input", () => { connFormRevision++; $("#connTestResult").
 form.addEventListener("change", () => { connFormRevision++; $("#connTestResult").textContent = ""; delete $("#connTestResult").dataset?.i18n; delete $("#connTestResult").dataset?.i18nError; });
 $("#connTest").onclick = async () => {
   const button = $("#connTest"), result = $("#connTestResult"), epoch = connDialogEpoch, revision = connFormRevision;
-  if (button.disabled) return;
+  if (button.disabled || savingConnection) return;
   if (!form.reportValidity()) return;
   delete result.dataset?.i18nError;
   if (!T) { if(result.dataset)result.dataset.i18n="legacy_b6f811cf2f8f"; result.textContent = typeof VeqSqlI18n === "undefined" ? "接続テストはアプリ版で利用できます" : VeqSqlI18n.translate("legacy_b6f811cf2f8f"); return; }
@@ -3674,14 +3688,42 @@ form.onsubmit = (e) => {
     savingConnection = true;
     const saveButton = $("#connSave"); saveButton.disabled = true;
     try {
+      connFormRevision++;
+      const result = $("#connTestResult");
+      result.textContent = "";
+      delete result.dataset?.i18n;
+      delete result.dataset?.i18nError;
+      result.classList.remove("err");
       const config = connectionFormConfig(), editing = !!form.dataset.id;
       const connectAfterSave = !editing && ["access", "sqlite"].includes(form.kind.value) && form.dataset.connectAfterSave === "true";
-      const previousColors = typeof VeqSqlConnectionColors !== "undefined" ? VeqSqlConnectionColors.snapshot() : null;
-      if (previousColors && form.color_category && form.color_category.value && T && !workspaceAvailable) throw Error(VeqSqlI18n.translate("connection_color_save_error"));
+      const palette = typeof VeqSqlConnectionColors === "undefined" || !form.color_category ? null : VeqSqlConnectionColors;
+      const currentColor = palette?.get(config.id);
+      const category = form.color_category?.value || "";
+      const customColor = form.custom_color?.value;
+      const colorChanged = palette && (category !== (currentColor?.category || "") ||
+        (category === "custom" && palette.color(customColor) !== currentColor?.color));
+      if (colorChanged && T && !workspaceAvailable) throw Error(VeqSqlI18n.translate("connection_color_save_error"));
+      if (editing && S.open?.has(config.id)) {
+        if (S.busy?.has(config.id) || S.federatedBusy?.has(config.id) ||
+          S.tabs.some((tab) => tab.conn === config.id && runningTabs.has(tab))) {
+          throw Error("接続が使用中です。処理の終了後に切断してから設定を変更してください");
+        }
+        if (S.tx?.has(config.id) || S.txUncertain?.has(config.id)) {
+          throw Error("接続中は設定を変更できません。トランザクションを処理して切断してから再試行してください");
+        }
+        await invoke("disconnect", { id: config.id, onlyIfIdle: true });
+        clearDisconnectedConnection(config.id);
+      }
       await invoke("save_connection", { config, password: form.password.value || null });
-      if (previousColors && form.color_category) {
-        VeqSqlConnectionColors.set(config.id, form.color_category.value, form.custom_color.value);
-        try { await flushWorkspace(); } catch (error) { VeqSqlConnectionColors.restore(previousColors); await refreshConns(); throw Error(`${VeqSqlI18n.translate("connection_color_partial_error")}: ${error}`); }
+      if (colorChanged) {
+        palette.set(config.id, category, customColor);
+        try {
+          await flushWorkspace();
+        } catch (error) {
+          palette.set(config.id, currentColor?.category || "", currentColor?.color);
+          await refreshConns();
+          throw Error(`${VeqSqlI18n.translate("connection_color_partial_error")}: ${error}`);
+        }
       }
       if (editing) S.tabs.forEach((tab) => { tab.outcomes.forEach((outcome) => { if (outcome.connectionId === config.id) outcome.connectionId = null; }); });
       dlg.close();
@@ -3693,6 +3735,13 @@ form.onsubmit = (e) => {
         S.exp.add(pk(config.id, []));
         await loadKids(config.id, []);
       } else setMsg("接続設定を保存しました");
+    } catch (error) {
+      if (!dlg.open) throw error;
+      const result = $("#connTestResult");
+      const message = typeof error?.message === "string" ? error.message : String(error);
+      if (result.dataset) result.dataset.i18nError = message;
+      result.textContent = typeof VeqSqlI18n === "undefined" ? message : VeqSqlI18n.translateText(message);
+      result.classList.add("err");
     } finally { savingConnection = false; saveButton.disabled = false; }
   });
 };
