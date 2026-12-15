@@ -13,12 +13,35 @@ pub const MAX_SCRIPT_RESULT_BYTES: usize = 64 * 1024 * 1024;
 pub struct ResultBudget {
     used: usize,
     limit: usize,
+    clipped_cells: bool,
 }
 impl ResultBudget {
     pub fn new(limit: usize) -> Self {
-        Self { used: 0, limit }
+        Self {
+            used: 0,
+            limit,
+            clipped_cells: false,
+        }
     }
-    pub fn push(&mut self, result: &mut QueryResult, row: Vec<Value>) -> bool {
+    pub(crate) fn for_clipped_cells(limit: usize) -> Self {
+        Self {
+            used: 0,
+            limit,
+            clipped_cells: true,
+        }
+    }
+    /// 複数結果では列名も結果全体の容量上限に含める。
+    pub(crate) fn reserve_columns<'a>(&mut self, names: impl IntoIterator<Item = &'a str>) -> bool {
+        let bytes = names.into_iter().fold(0usize, |sum, name| {
+            sum.saturating_add(std::mem::size_of::<String>()).saturating_add(name.len())
+        });
+        if bytes > self.limit.saturating_sub(self.used) {
+            return false;
+        }
+        self.used += bytes;
+        true
+    }
+    pub fn push(&mut self, result: &mut QueryResult, mut row: Vec<Value>) -> bool {
         let bytes = row.iter().fold(
             row.len().saturating_mul(std::mem::size_of::<Value>()),
             |sum, v| {
@@ -35,17 +58,14 @@ impl ResultBudget {
                 .push("結果の容量上限に達したため取得を中止しました".into());
             return false;
         }
-        // ドライバー共通の clip() は上限を超えたセルに末尾表示を付ける。
-        // 行は保持するが、比較エビデンスには不完全な結果として扱わせる。
-        if row.iter().any(|value| {
-            matches!(value, Value::Text(text)
-            if text.len() > MAX_CELL_CHARS && text.ends_with("…(切り詰め)")
-                && text.chars().take(MAX_CELL_CHARS + 1).count() > MAX_CELL_CHARS)
-        }) {
-            result.truncated = true;
-            let warning = "セルの文字数上限により値が切り詰められました";
-            if !result.warnings.iter().any(|existing| existing == warning) {
-                result.warnings.push(warning.into());
+        // clip() leaves one extra character as an internal truncation signal.
+        // Remove it before exposing the data and mark the result incomplete.
+        for value in row.iter_mut().filter(|_| self.clipped_cells) {
+            if let Value::Text(text) = value {
+                if let Some((end, _)) = text.char_indices().nth(MAX_CELL_CHARS) {
+                    text.truncate(end);
+                    mark_text_truncated(result);
+                }
             }
         }
         self.used += bytes;
@@ -54,12 +74,31 @@ impl ResultBudget {
     }
 }
 
+pub(crate) fn mark_text_truncated(result: &mut QueryResult) {
+    result.truncated = true;
+    let warning = "セルの文字数上限により値が切り詰められました";
+    if !result.warnings.iter().any(|existing| existing == warning) {
+        result.warnings.push(warning.into());
+    }
+}
+
 #[cfg(test)]
 mod result_budget_tests {
     use super::*;
     #[test]
+    fn column_metadata_and_rows_share_a_single_budget() {
+        let metadata_bytes = std::mem::size_of::<String>() + "name".len();
+        let mut budget = ResultBudget::new(metadata_bytes + std::mem::size_of::<Value>());
+        assert!(budget.reserve_columns(["name"]));
+        assert!(!budget.reserve_columns(["another"]));
+        let mut result = QueryResult::default();
+        assert!(budget.push(&mut result, vec![Value::Int(1)]));
+        assert!(!budget.push(&mut result, vec![Value::Int(2)]));
+        assert!(result.truncated);
+    }
+    #[test]
     fn marks_clipped_cells_but_not_short_text_with_same_suffix() {
-        let mut budget = ResultBudget::new(MAX_RESULT_BYTES);
+        let mut budget = ResultBudget::for_clipped_cells(MAX_RESULT_BYTES);
         let mut result = QueryResult::default();
         assert!(budget.push(&mut result, vec![Value::Text("通常…(切り詰め)".into())]));
         assert!(!result.truncated);
@@ -67,6 +106,26 @@ mod result_budget_tests {
         assert!(budget.push(&mut result, vec![Value::Text(clipped.clone())]));
         assert!(budget.push(&mut result, vec![Value::Text(clipped)]));
         assert!(result.truncated);
+        assert_eq!(result.warnings.len(), 1);
+        assert_eq!(result.rows[1][0], Value::Text("あ".repeat(MAX_CELL_CHARS)));
+    }
+    #[test]
+    fn ordinary_budget_preserves_long_unclipped_values() {
+        let mut budget = ResultBudget::new(MAX_RESULT_BYTES);
+        let mut result = QueryResult::default();
+        let text = "x".repeat(MAX_CELL_CHARS + 1);
+        assert!(budget.push(&mut result, vec![Value::Text(text.clone())]));
+        assert_eq!(result.rows[0][0], Value::Text(text));
+        assert!(!result.truncated);
+    }
+    #[test]
+    fn driver_reported_text_truncation_marks_the_result_without_changing_values() {
+        let mut result = QueryResult::default();
+        result.rows.push(vec![Value::Text("取得済み😀".into())]);
+        mark_text_truncated(&mut result);
+        mark_text_truncated(&mut result);
+        assert!(result.truncated);
+        assert_eq!(result.rows[0][0], Value::Text("取得済み😀".into()));
         assert_eq!(result.warnings.len(), 1);
     }
     #[test]
@@ -142,9 +201,8 @@ impl Value {
 }
 
 pub fn clip(mut s: String) -> String {
-    if s.chars().count() > MAX_CELL_CHARS {
-        s = s.chars().take(MAX_CELL_CHARS).collect();
-        s.push_str("…(切り詰め)");
+    if let Some((end, _)) = s.char_indices().nth(MAX_CELL_CHARS + 1) {
+        s.truncate(end);
     }
     s
 }
@@ -163,6 +221,9 @@ pub struct QueryResult {
     pub elapsed_ms: u128,
     /// 例: WHERE無しのUPDATE/DELETE
     pub warnings: Vec<String>,
+    /// 同一SQLが返した2つ目以降の結果セット。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub additional_results: Vec<QueryResult>,
 }
 
 impl QueryResult {
@@ -174,7 +235,7 @@ impl QueryResult {
                 .saturating_mul(std::mem::size_of::<String>()),
             |n, value| n.saturating_add(value.capacity()),
         );
-        self.rows.iter().fold(
+        let own = self.rows.iter().fold(
             columns.saturating_add(
                 self.rows
                     .capacity()
@@ -193,7 +254,11 @@ impl QueryResult {
                     },
                 )
             },
-        )
+        );
+        let own = own.saturating_add(self.additional_results.capacity().saturating_mul(std::mem::size_of::<QueryResult>()));
+        self.additional_results.iter().fold(own, |sum, result| {
+            sum.saturating_add(result.estimated_bytes())
+        })
     }
 }
 
@@ -209,6 +274,7 @@ pub struct Schema {
 pub enum ParamType {
     Text,
     Int,
+    Int32,
     Float,
     Date,
     Datetime,
@@ -231,6 +297,7 @@ pub enum BindValue {
     Null,
     Bool(bool),
     Int(i64),
+    Int32(i32),
     Float(f64),
     Text(String),
     Date(chrono::NaiveDate),
@@ -250,6 +317,10 @@ impl Param {
             ParamType::Int => v
                 .parse::<i64>()
                 .map(BindValue::Int)
+                .map_err(|_| bad("整数")),
+            ParamType::Int32 => v
+                .parse::<i32>()
+                .map(BindValue::Int32)
                 .map_err(|_| bad("整数")),
             ParamType::Float => v
                 .parse::<f64>()
@@ -325,6 +396,9 @@ pub struct Node {
     /// 主キー列か。
     #[serde(default)]
     pub pk: bool,
+    /// 主キー情報の取得に失敗したか。DBコメントとは独立して保持する。
+    #[serde(default)]
+    pub pk_info_unavailable: bool,
     /// 主キー内の列順（1始まり）。未取得の場合はNone。
     #[serde(default)]
     pub pk_position: Option<u32>,
@@ -352,6 +426,7 @@ impl Node {
             comment: None,
             count: None,
             pk: false,
+            pk_info_unavailable: false,
             pk_position: None,
         }
     }
@@ -360,6 +435,26 @@ impl Node {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn column_warning_provenance_defaults_to_false_and_round_trips() {
+        let mut node = Node::new(NodeKind::Column, "sample", false);
+        assert!(!node.pk_info_unavailable);
+        node.pk_info_unavailable = true;
+        let encoded = serde_json::to_value(&node).unwrap();
+        assert_eq!(encoded["pk_info_unavailable"], true);
+        assert!(
+            serde_json::from_value::<Node>(encoded)
+                .unwrap()
+                .pk_info_unavailable
+        );
+        let mut old = serde_json::to_value(&node).unwrap();
+        old.as_object_mut().unwrap().remove("pk_info_unavailable");
+        assert!(
+            !serde_json::from_value::<Node>(old)
+                .unwrap()
+                .pk_info_unavailable
+        );
+    }
     fn p(ty: ParamType, v: &str) -> Param {
         Param {
             name: "x".into(),
@@ -370,6 +465,10 @@ mod tests {
     #[test]
     fn bind_conversion() {
         assert_eq!(p(ParamType::Int, " 42 ").to_bind(), Ok(BindValue::Int(42)));
+        assert_eq!(p(ParamType::Int32, " -2147483648 ").to_bind(), Ok(BindValue::Int32(i32::MIN)));
+        assert_eq!(p(ParamType::Int32, "2147483647").to_bind(), Ok(BindValue::Int32(i32::MAX)));
+        assert!(p(ParamType::Int32, "2147483648").to_bind().is_err());
+        assert!(p(ParamType::Int32, "-2147483649").to_bind().is_err());
         assert!(p(ParamType::Int, "4.2").to_bind().is_err());
         assert_eq!(
             p(ParamType::Bool, "TRUE").to_bind(),

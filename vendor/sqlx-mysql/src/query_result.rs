@@ -1,9 +1,12 @@
 use std::iter::{Extend, IntoIterator};
+use std::sync::Arc;
+use crate::MySqlColumn;
 
 #[derive(Debug, Default)]
 pub struct MySqlQueryResult {
     pub(super) rows_affected: u64,
     pub(super) last_insert_id: u64,
+    pub(super) result_columns: Option<Arc<Vec<MySqlColumn>>>,
 }
 
 impl MySqlQueryResult {
@@ -13,6 +16,12 @@ impl MySqlQueryResult {
 
     pub fn rows_affected(&self) -> u64 {
         self.rows_affected
+    }
+
+    /// Result-set metadata, including when the result set contained no rows.
+    /// `None` denotes a command completion rather than a result set.
+    pub fn result_columns(&self) -> Option<&[MySqlColumn]> {
+        self.result_columns.as_deref().map(Vec::as_slice)
     }
 }
 

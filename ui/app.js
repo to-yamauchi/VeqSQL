@@ -4,6 +4,19 @@
 const T = window.__TAURI__;
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+function errorMessageHtml(message) {
+  const text = typeof SafeSqlI18n === "undefined" ? message : SafeSqlI18n.translateText(message);
+  const prefixes = ["SQLエラー: SQLの実行に失敗しました: ", "SQLエラー: SQL Serverの操作に失敗しました: ",
+    "SQLエラー: 数値の読み取りに失敗しました: ", "SQLエラー: バイナリの読み取りに失敗しました: ", "SQLエラー: 値の読み取りに失敗しました: ",
+    "SQLエラー: 保存した結果のSQLite操作に失敗しました: "];
+  const prefix = typeof message === "string" ? prefixes.find(value => message.startsWith(value)) : undefined;
+  if (typeof SafeSqlI18n !== "undefined" && SafeSqlI18n.getLanguage() === "ar" && prefix) {
+    const detail = message.slice(prefix.length);
+    const index = detail ? text.lastIndexOf(detail) : -1;
+    if (index >= 0) return `${esc(text.slice(0, index))}<bdi dir="auto">${esc(detail)}</bdi>${esc(text.slice(index + detail.length))}`;
+  }
+  return esc(text);
+}
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // ---------------- アイコン ----------------
@@ -105,7 +118,6 @@ async function mockInvoke(cmd, a) {
     case "delete_connection": { const i = mockConns.findIndex((c) => c.id === a.id); if (i >= 0) mockConns.splice(i, 1); return; }
     case "connect": case "disconnect": return;
     case "test_connection": return;
-    case "tx_begin": return true;
     case "tx_commit": case "tx_rollback": return false;
     case "list_children": return mockChildren(a.id, a.path);
     case "get_schema": return { tables: Object.entries(mockAllTables(a.id)).map(([t, c]) => [t, c.map((x) => x.n)]) };
@@ -116,8 +128,14 @@ async function mockInvoke(cmd, a) {
         ...a.schema.tables.map(([t]) => ({ label: t, kind: "table" })), ...[...new Set(a.schema.tables.flatMap(([, c]) => c))].map((c) => ({ label: c, kind: "column" }))];
       return all.filter((c) => c.label.toLowerCase().startsWith(w) && c.label.toLowerCase() !== w).slice(0, 30);
     }
-    case "run_sql": case "explain_sql": return { outcomes: mockRun(a.id, a.sql), in_transaction: S.tx.has(a.id) };
-    case "resolve_federated_sources": case "run_federated_sql": throw new Error("複数DB結合はアプリ版で利用できます");
+    case "run_sql": {
+      const outcomes = mockRun(a.id, a.sql);
+      const wrote = outcomes.some((outcome) => outcome.status === "ok" && /^\s*(?:--[^\n]*\n\s*)*(?:insert|update|delete|merge|replace)\b/i.test(outcome.statement));
+      return { outcomes, in_transaction: S.tx.has(a.id) || wrote };
+    }
+    case "explain_sql": return { outcomes: mockRun(a.id, a.sql), in_transaction: S.tx.has(a.id) };
+    case "resolve_federated_sources": return [];
+    case "run_federated_sql": throw new Error("複数DB結合はアプリ版で利用できます");
     case "run_comparison_selects": return { outcomes: mockRun(a.id, a.statements.join(";")), in_transaction: S.tx.has(a.id) };
     case "compare_evidence": {
       const index = (r) => { const m = new Map(); r.rows.forEach((row, i) => { const k = JSON.stringify(a.keys.map((j) => row[j])); if (m.has(k)) throw new Error("比較キーが重複しています"); m.set(k, i); }); return m; };
@@ -125,14 +143,27 @@ async function mockInvoke(cmd, a) {
       const rows = (r, other, idx) => r.rows.map((row) => { const i = idx.get(JSON.stringify(a.keys.map((j) => row[j]))); return { counterpart: i ?? null, changed: i == null ? row.map(() => true) : row.map((v, j) => JSON.stringify(v) !== JSON.stringify(other.rows[i][j])) }; });
       return { before: rows(a.before, a.after, after), after: rows(a.after, a.before, before) };
     }
-    case "export_xlsx": case "export_evidence": return;
+    case "export_xlsx": case "export_evidence": case "export_evidence_document": return;
   }
 }
-const invoke = T ? T.core.invoke : mockInvoke;
+const pendingBackgroundMetadata = new Map();
+const rawInvoke = T ? T.core.invoke : mockInvoke;
+const invoke = (command, args) => {
+  const request = rawInvoke(command, args);
+  if (!["get_schema", "list_children"].includes(command) || !args?.id) return request;
+  let pending = pendingBackgroundMetadata.get(args.id);
+  if (!pending) pendingBackgroundMetadata.set(args.id, pending = new Set());
+  pending.add(request);
+  const cleanup = () => { pending.delete(request); if (!pending.size && pendingBackgroundMetadata.get(args.id) === pending) pendingBackgroundMetadata.delete(args.id); };
+  request.then(cleanup, cleanup);
+  return request;
+};
 const pickSavePath = async () => (T ? T.dialog.save({ filters: [{ name: "Excel", extensions: ["xlsx"] }], defaultPath: "result.xlsx" }) : "result.xlsx");
 
 // ---------------- 状態 ----------------
 const S = { conns: [], open: new Set(), busy: new Set(), tx: new Set(), txUncertain: new Set(), exp: new Set(), kids: new Map(), treeLimits: new Map(), sel: "", activeConn: null, schemas: {}, tabs: [], cur: 0, seq: 0 };
+let connectionFolders = [], connectionFolderAssignments = Object.create(null), connectionOrder = [];
+const MACRO_HISTORY_ID = "__veqsql_macro_history";
 const schemaRevision = new Map(), schemaLoadedRevision = new Map(), schemaLoads = new Map();
 const editor = $("#editor");
 const curTab = () => S.tabs[S.cur];
@@ -162,17 +193,19 @@ const runningTabs = new WeakSet();
 const runningTransactions = new Set();
 const savingTabs = new WeakSet(), savingPaths = new Set();
 const conn = (id) => S.conns.find((c) => c.id === id);
+const SAVED_RESULTS_ID = "__veqsql_saved_results";
+const SAVED_RESULTS_TABLES = ["db:main", "folder:tables"];
 const pk = (cid, path) => cid + "/" + path.map(encodeURIComponent).join("/");
-let msgTimer, statusMessage = "準備完了", statusFromApp = true;
+let msgTimer, statusMessage = "準備完了", statusFromApp = true, statusKey = null;
 function renderStatusMessage() {
   $("#stMsg").textContent = typeof SafeSqlI18n === "undefined" ? statusMessage :
-    statusFromApp ? SafeSqlI18n.translateStatus(statusMessage) : SafeSqlI18n.translateText(statusMessage);
+    statusKey ? SafeSqlI18n.translate(statusKey.key, statusKey.values) + (statusKey.raw === undefined ? "" : `: ${statusKey.raw}`) + (statusKey.detail === undefined ? "" : ` ${SafeSqlI18n.translateText(statusKey.detail)}`) : statusFromApp ? SafeSqlI18n.translateStatus(statusMessage) : SafeSqlI18n.translateText(statusMessage);
 }
-function setMsg(t, err, fromApp = !err) {
-  statusMessage = t; statusFromApp = fromApp; renderStatusMessage();
+function setMsg(t, err, fromApp = !err, key = null) {
+  statusMessage = t; statusFromApp = fromApp; statusKey = key; renderStatusMessage();
   $("#stMsg").classList.toggle("err", !!err);
   clearTimeout(msgTimer);
-  if (!err) msgTimer = setTimeout(() => { statusMessage = ""; renderStatusMessage(); }, 6000);
+  if (!err) msgTimer = setTimeout(() => { statusMessage = ""; statusKey = null; renderStatusMessage(); }, 6000);
 }
 const guard = async (fn) => { try { return await fn(); } catch (e) { setMsg(String(e), true); } };
 
@@ -185,13 +218,22 @@ async function loadKids(cid, path, force) {
   try { const r = await invoke("list_children", { id: cid, path }); S.kids.set(k, r); return r; }
   catch (e) { S.kids.delete(k); throw e; } finally { renderTree(); }
 }
-async function connectConn(cid) {
+async function connectConn(cid, announce = true) {
   if (S.open.has(cid)) return;
-  S.busy.add(cid); renderTree(); setMsg("接続中…");
+  S.busy.add(cid); renderTree();
+  if (announce) setMsg("接続中…");
   try {
     const tlsState = await invoke("connect", { id: cid });
     if (typeof VeqSqlTls !== "undefined") VeqSqlTls.connected(cid, tlsState);
-    S.open.add(cid); setMsg(`${conn(cid).name} に接続しました`);
+    S.open.add(cid);
+    if (announce) {
+      const config = conn(cid);
+      const warning = isBestEffortReadOnly(config) ? readOnlyProtectionNotice(config) : "";
+      const connected = `${config.name} に接続しました`;
+      setMsg(warning && typeof SafeSqlI18n !== "undefined"
+        ? `${SafeSqlI18n.translateStatus(connected)} ${warning}`
+        : warning ? `${connected}。 ${warning}` : connected);
+    }
   }
   finally { S.busy.delete(cid); renderTree(); renderChrome(); }
 }
@@ -216,7 +258,7 @@ async function disconnectConn(cid) {
   if (S.federatedBusy?.has(cid)) return setMsg("SQL実行中の接続は切断できません", true);
   if (S.tabs.some((t) => t.conn === cid && runningTabs.has(t))) return setMsg("SQL実行中の接続は切断できません", true);
   try { await invoke("disconnect", { id: cid }); }
-  catch (error) { S.txUncertain?.add(cid); setMsg(`${typeof SafeSqlI18n === "undefined" ? "接続の切断を確認できません。状態を確認してください" : SafeSqlI18n.translate("disconnect_unknown_error")}: ${error}`, true); return; }
+  catch (error) { S.txUncertain?.add(cid); setMsg(`${typeof SafeSqlI18n === "undefined" ? "接続の切断を確認できません。状態を確認してください" : SafeSqlI18n.translate("disconnect_unknown_error")}: ${error}`, true, false, {key:"disconnect_unknown_error",raw:String(error)}); return; }
   invalidateSchema(cid);
   S.open.delete(cid); S.tx.delete(cid); S.txUncertain?.delete(cid); S.exp.delete(pk(cid, [])); delete S.schemas[cid];
   if (typeof VeqSqlTls !== "undefined") VeqSqlTls.disconnected(cid);
@@ -226,65 +268,295 @@ async function disconnectConn(cid) {
   renderTree(); renderChrome(); setMsg("切断しました");
 }
 function leafMatch(n, f) { return !f || n.label.toLowerCase().includes(f); }
-function treeHtml(cid, path, depth, f) {
+const isTreeBranch = (node) => node.expandable && ["db", "schema", "folder"].includes(node.kind);
+let treeSearchTimer, activeTreeSearch;
+let treeSearchQueue = Promise.resolve();
+
+function updateTreeSearch() {
+  clearTimeout(treeSearchTimer);
+  const query = $("#treeFilter").value.trim().toLowerCase();
+  const request = query ? {query, pending:true, incomplete:false} : null;
+  activeTreeSearch = request;
+  renderTree();
+  if (request) {
+    treeSearchTimer = setTimeout(() => {
+      const run = () => loadTreeSearchBranches(request);
+      treeSearchQueue = treeSearchQueue.then(run, run);
+    }, 220);
+  }
+}
+
+async function loadTreeSearchBranches(request) {
+  const current = () => activeTreeSearch === request;
+  try {
+    for (const cid of S.open) {
+      if (!current()) return;
+      if (cid === SAVED_RESULTS_ID) continue;
+      const connection = conn(cid);
+      if (connection && leafMatch({label:connection.name}, request.query)) continue;
+      const paths = [[]];
+      for (let i = 0; i < paths.length; i++) {
+        if (!current()) return;
+        if (!S.open.has(cid)) break;
+        const path = paths[i], cached = S.kids.get(pk(cid, path));
+        let nodes = cached;
+        if (!cached) {
+          if (runningTransactions.has(cid) || S.federatedBusy?.has(cid) || S.txUncertain?.has(cid) ||
+              S.tabs.some(tab => tab.conn === cid && runningTabs.has(tab))) {
+            request.incomplete = true;
+            continue;
+          }
+          try { nodes = await loadKids(cid, path); }
+          catch { request.incomplete = true; continue; }
+        }
+        if (!Array.isArray(nodes)) { request.incomplete = true; continue; }
+        for (const node of nodes) if (isTreeBranch(node)) paths.push([...path, node.key]);
+      }
+    }
+  } finally {
+    if (current()) { request.pending = false; renderTree(); }
+  }
+}
+
+function treeHtml(cid, path, depth, f, showWarnings = true) {
   const tr = typeof SafeSqlI18n === "undefined" ? (s) => s : SafeSqlI18n.translateText;
   const kids = S.kids.get(pk(cid, path));
-  if (kids === "loading" || !kids) return kids === "loading" ? `<div class="treemsg" style="padding-left:${depth * 14 + 30}px">${esc(tr("読み込み中…"))}</div>` : "";
+  if (kids === "loading" || !kids) return !f && kids === "loading" ? `<div class="treemsg" style="padding-left:${depth * 14 + 30}px">${esc(tr("読み込み中…"))}</div>` : "";
   let html = "";
-  const visible = kids.filter((n) => !(f && ["table", "view", "proc", "func", "index"].includes(n.kind) && !leafMatch(n, f)));
   const limit = S.treeLimits.get(pk(cid, path)) || 1000;
-  for (const n of visible.slice(0, limit)) {
-    const p = [...path, n.key], key = pk(cid, p), open = S.exp.has(key) || (f && n.kind === "folder");
-    let inner = "";
-    if (n.expandable && open) inner = treeHtml(cid, p, depth + 1, f);
-    if (f && n.kind === "folder" && n.expandable && !inner.includes('class="node')) continue;
+  const visible = [];
+  let matchesCount = 0;
+  for (const n of f ? kids : kids.slice(0, limit)) {
+    const p = [...path,n.key], key = pk(cid,p);
+    const matches = !f || leafMatch(n,f) || (showWarnings && n.kind === "folder" && !n.expandable);
+    const expanded = S.exp.has(key);
+    const matchedChildren = !matches && n.expandable ? treeHtml(cid,p,depth+1,f,false) : "";
+    if (matches || matchedChildren) {
+      if (matchesCount < limit) visible.push({n,p,key,open:expanded || !!matchedChildren,matchedChildren});
+      matchesCount++;
+    }
+  }
+  for (const {n,p,key,open,matchedChildren} of visible) {
+    const inner = matchedChildren || (n.expandable && open ? treeHtml(cid,p,depth+1,"") : "");
     const ico = n.kind === "column" && n.pk ? `<span class="ico k-pk">${ICON.pk}</span>` : `<span class="ico k-${esc(n.kind)}">${ICON[n.kind] || ""}</span>`;
     const label = n.kind === "folder" ? tr(n.label) : n.label;
-    html += `<div class="node ${esc(n.kind)} ${open ? "open" : ""} ${S.sel === key ? "sel" : ""}" style="padding-left:${depth * 14 + 6}px" data-c="${esc(cid)}" data-p="${esc(JSON.stringify(p))}" data-k="${esc(n.kind)}" title="${esc(n.comment || label)}">
-      <span class="chev ${n.expandable ? "" : "none"}">${ICON.chev}</span>${ico}<span class="lbl">${esc(label)}</span>${n.count != null ? `<span class="cnt">${esc(n.count)}</span>` : ""}${n.sub ? `<span class="sub">${esc(n.sub)}</span>` : ""}${n.kind === "column" && n.comment?.includes("主キー情報は取得できません") ? `<span class="tag ro">${esc(tr("主キー不明"))}</span>` : ""}</div>${inner}`;
+    const pkUnavailable = "主キー情報は取得できません";
+    const ownPkWarning = n.kind === "column" && n.pk_info_unavailable && (n.comment === pkUnavailable || (n.sub && n.comment === `${n.sub}（${pkUnavailable}）`));
+    const tooltip = ownPkWarning ? (n.comment === pkUnavailable ? tr(pkUnavailable) : `${n.sub}（${tr(pkUnavailable)}）`) : n.kind === "folder" && n.comment ? tr(n.comment) : n.comment || label;
+    html += `<div class="node ${esc(n.kind)} ${open ? "open" : ""} ${S.sel === key ? "sel" : ""}" style="padding-left:${depth * 14 + 6}px" data-c="${esc(cid)}" data-p="${esc(JSON.stringify(p))}" data-k="${esc(n.kind)}" title="${esc(tooltip)}">
+      <span class="chev ${n.expandable ? "" : "none"}">${ICON.chev}</span>${ico}<span class="lbl">${esc(label)}</span>${n.count != null ? `<span class="cnt">${esc(n.count)}</span>` : ""}${n.sub ? `<span class="sub">${esc(n.sub)}</span>` : ""}${n.kind === "column" && n.pk_info_unavailable ? `<span class="tag ro">${esc(tr("主キー不明"))}</span>` : ""}</div>${inner}`;
   }
-  if (visible.length > limit) {
-    const count = visible.length - limit;
+  const count = (f ? matchesCount : kids.length) - limit;
+  if (count > 0) {
     const more = typeof SafeSqlI18n === "undefined" ? `さらに ${count} 件…` : SafeSqlI18n.translate("tree_more", {count});
     html += `<button class="tree-more" style="padding-left:${depth * 14 + 30}px" data-c="${esc(cid)}" data-p="${esc(JSON.stringify(path))}">${esc(more)}</button>`;
   }
-  return html || (kids.length ? "" : `<div class="treemsg" style="padding-left:${depth * 14 + 30}px">${esc(tr("（なし）"))}</div>`);
+  return html || (f || kids.length ? "" : `<div class="treemsg" style="padding-left:${depth * 14 + 30}px">${esc(tr("（なし）"))}</div>`);
 }
 function renderTree() {
   const tr = typeof SafeSqlI18n === "undefined" ? (s) => s : SafeSqlI18n.translateText;
+  const folders=typeof connectionFolders === "undefined" ? [] : connectionFolders;
+  const macroHistoryId = typeof MACRO_HISTORY_ID === "undefined" ? "__veqsql_macro_history" : MACRO_HISTORY_ID;
+  const order = typeof connectionOrder === "undefined" ? [] : connectionOrder;
+  const assignments=typeof connectionFolderAssignments === "undefined" ? {} : connectionFolderAssignments;
   const f = $("#treeFilter").value.trim().toLowerCase(), root = $("#tree"), keep = root.scrollTop;
+  const normalScroll = root.querySelector?.(".normal-tree-scroll")?.scrollTop || 0;
+  const savedScroll = root.querySelector?.(".saved-tree-scroll")?.scrollTop || 0;
+  const renderConnection = (c, depth = 0, groupMatch = false) => {
+    if (c.id === SAVED_RESULTS_ID) return "";
+    const key = pk(c.id, []), expanded = S.exp.has(key), on = S.open.has(c.id);
+    const matches = !f || groupMatch || leafMatch({label:c.name},f);
+    const children = on && (expanded || !matches) ? treeHtml(c.id,[],1+depth,matches ? "" : f,false) : "";
+    if (!matches && !children) return "";
+    const open = expanded || !!children;
+    const environment = typeof VeqSqlConnectionColors === "undefined" ? null : VeqSqlConnectionColors.get(c.id);
+    const colorLabel = environment && typeof SafeSqlI18n !== "undefined" ? SafeSqlI18n.translate(`connection_color_${environment.category}`) : "";
+    const swatch = environment ? `<span class="connection-color-swatch" style="--connection-color:${environment.color}" title="${esc(colorLabel)}" aria-label="${esc(colorLabel)}"></span>` : "";
+    let result = `<div class="node conn ${open ? "open" : ""} ${S.sel === key ? "sel" : ""}" style="padding-left:${6+depth*14}px" data-c="${esc(c.id)}" data-p="[]" data-k="conn" ${c.id === macroHistoryId ? "" : 'draggable="true"'}>
+      <span class="chev">${ICON.chev}</span>${swatch}<span class="dotc ${S.busy.has(c.id) ? "busy" : on ? "on" : ""}"></span><span class="lbl">${esc(c.name)}</span>
+      ${c.read_only ? `<span class="tag ro">${esc(tr("読取専用"))}</span>` : ""}<span class="tag conn-kind">${esc((/VeqSQL Access Direct/i.test(c.odbc_conn_str||"") ? "Access" : /VeqSQL Oracle Direct/i.test(c.odbc_conn_str||"") ? "Oracle" : KIND_LABEL[c.kind] ?? c.kind))}</span></div>`;
+    return result + children;
+  };
+  const orderedConnections = S.conns.slice().sort((a,b) => { const ai=order.indexOf(a.id), bi=order.indexOf(b.id); return (ai<0 ? Number.MAX_SAFE_INTEGER : ai) - (bi<0 ? Number.MAX_SAFE_INTEGER : bi); });
+  const macroRoot = $("#macroLogTree");
+  if (macroRoot) { const macro = conn(macroHistoryId); macroRoot.innerHTML = macro ? renderConnection(macro) : ""; macroRoot.hidden = !macro; }
   let html = "";
-  for (const c of S.conns) {
-    const key = pk(c.id, []), open = S.exp.has(key), on = S.open.has(c.id);
-    html += `<div class="node conn ${open ? "open" : ""} ${S.sel === key ? "sel" : ""}" style="padding-left:6px" data-c="${esc(c.id)}" data-p="[]" data-k="conn">
-      <span class="chev">${ICON.chev}</span><span class="dotc ${S.busy.has(c.id) ? "busy" : on ? "on" : ""}"></span><span class="lbl">${esc(c.name)}</span>
-      ${c.read_only ? `<span class="tag ro">${esc(tr("読取専用"))}</span>` : ""}<span class="tag" style="margin-left:${c.read_only ? 0 : "auto"}">${esc(KIND_LABEL[c.kind] ?? c.kind)}</span></div>`;
-    if (open && on) html += treeHtml(c.id, [], 1, f);
+  for (const folder of folders) {
+    const matchFolder = !!f && folder.name.toLowerCase().includes(f);
+    const children = orderedConnections.filter(c => c.id !== SAVED_RESULTS_ID && c.id !== macroHistoryId && assignments[c.id] === folder.id).map(c => renderConnection(c, 1, matchFolder)).join("");
+    if (f && !matchFolder && !children) continue;
+    const open = folder.open || !!f;
+    html += `<button type="button" class="connection-folder" draggable="true" data-folder-id="${esc(folder.id)}" aria-expanded="${open}"><span>${open ? "▾" : "▸"}</span>${ICON.folder || ""} ${esc(folder.name)}</button>`;
+    if (open) html += children;
   }
-  root.innerHTML = html || `<div class="treemsg">${esc(tr("接続がありません。右上の＋から追加してください。"))}</div>`;
+  const ids = new Set(folders.map(folder => folder.id));
+  html += orderedConnections.filter(c => c.id !== macroHistoryId && !ids.has(assignments[c.id])).map(c => renderConnection(c)).join("");
+  if (!html || (f && activeTreeSearch?.query === f && activeTreeSearch.incomplete && !activeTreeSearch.pending)) {
+    const message = !f ? tr("接続がありません。右上の＋から追加してください。")
+      : activeTreeSearch?.query === f && activeTreeSearch.pending ? SafeSqlI18n.translate("tree_search_loading")
+      : activeTreeSearch?.query === f && activeTreeSearch.incomplete ? SafeSqlI18n.translate("tree_search_partial")
+      : SafeSqlI18n.translate("tree_search_empty");
+    html += `<div class="treemsg">${esc(message)}</div>`;
+  }
+  if (conn(SAVED_RESULTS_ID)) {
+    const key = pk(SAVED_RESULTS_ID, []), expanded = S.exp.has(key);
+    const saved = (expanded || f) && S.open.has(SAVED_RESULTS_ID) ? treeHtml(SAVED_RESULTS_ID, SAVED_RESULTS_TABLES, 1, f) : "";
+    const open = expanded || !!saved;
+    root.classList.add("tree-split");
+    root.innerHTML = `<div class="normal-tree-scroll">${html}</div><section class="saved-tree-section">
+      <div class="node conn saved-results-root ${open ? "open" : ""} ${S.sel === key ? "sel" : ""}" data-c="${SAVED_RESULTS_ID}" data-p="[]" data-k="conn">
+      <span class="chev">${ICON.chev}</span><span class="lbl">${esc(typeof SafeSqlI18n === "undefined" ? "保存した結果" : SafeSqlI18n.translate("saved_results"))}</span><span class="tag conn-kind">VEQSQL</span></div>
+      <div class="saved-tree-scroll">${saved}</div></section>`;
+    root.querySelector(".normal-tree-scroll").scrollTop = normalScroll;
+    root.querySelector(".saved-tree-scroll").scrollTop = savedScroll;
+    return;
+  }
+  root.classList?.remove("tree-split");
+  root.innerHTML = html;
   root.scrollTop = keep;
 }
 async function toggleNode(el, forceOpen) {
   const cid = el.dataset.c, path = JSON.parse(el.dataset.p), kind = el.dataset.k, key = pk(cid, path);
   S.sel = key; S.activeConn = cid;
   if (!curTab().conn) { curTab().conn = cid; if (typeof paintEditor === "function") paintEditor(); renderChrome(); }
+  if (cid === SAVED_RESULTS_ID && kind === "conn") return refreshSavedResultTree();
   const expandable = kind === "conn" || el.querySelector(".chev:not(.none)");
   if (!expandable) return renderTree();
   if (S.exp.has(key) && !forceOpen) { S.exp.delete(key); return renderTree(); }
-  if (kind === "conn") await connectConn(cid);
+  if (kind === "conn") {
+    if (S.busy.has(cid)) return;
+    await connectConn(cid);
+  }
   S.exp.add(key); renderTree();
   await loadKids(cid, path);
 }
 // ダブルクリックは再描画で dblclick が届かなくなるため、click の detail で判定する。
-$("#tree").addEventListener("click", (e) => {
+for (const treeRoot of [$("#tree"), $("#macroLogTree")].filter(root => typeof root?.addEventListener === "function")) treeRoot.addEventListener("click", (e) => {
+  if (typeof suppressConnectionClick !== "undefined" && suppressConnectionClick) { e.preventDefault(); return; }
+  const folder = e.target.closest(".connection-folder");
+  if (folder) { const item=connectionFolders.find(x=>x.id===folder.dataset.folderId); if(item) { item.open=!item.open; queueWorkspaceSave(); renderTree(); } return; }
   const more = e.target.closest(".tree-more");
   if (more) { const key = pk(more.dataset.c, JSON.parse(more.dataset.p)); S.treeLimits.set(key, (S.treeLimits.get(key) || 1000) + 1000); renderTree(); return; }
   const el = e.target.closest(".node"); if (!el) return;
+  if (el.dataset.k === "conn" && el.dataset.c !== SAVED_RESULTS_ID) {
+    if (e.detail >= 2) return void guard(() => toggleNode(el, true));
+    if (S.open.has(el.dataset.c) && e.target.closest(".chev")) return void guard(() => toggleNode(el));
+    S.sel = pk(el.dataset.c, []);
+    S.activeConn = el.dataset.c;
+    $("#tree").querySelector(".node.sel")?.classList.remove("sel");
+    el.classList.add("sel");
+    return;
+  }
   if (e.detail >= 2 && ["table", "view"].includes(el.dataset.k)) return void guard(() => openSelect(el.dataset.c, JSON.parse(el.dataset.p)));
   if (e.detail >= 2 && el.dataset.k !== "conn") return;
   guard(() => toggleNode(el));
 });
-$("#treeFilter").oninput = renderTree;
+$("#treeFilter").oninput = () => updateTreeSearch();
+
+// Connection ordering is UI metadata; database connection records are never rewritten.
+let connectionDrag = null;
+let suppressConnectionClick = false;
+const connectionTree = $("#tree");
+connectionTree.addEventListener("dragstart", event => {
+  if (T) { event.preventDefault(); return; } // Native file drops must not intercept internal moves.
+  if ((T && !workspaceAvailable) || $("#treeFilter").value.trim()) { event.preventDefault(); return; }
+  const node=event.target.closest('.node.conn[draggable="true"]'), folder=event.target.closest('.connection-folder');
+  if (node) connectionDrag={type:"connection",id:node.dataset.c};
+  else if (folder) connectionDrag={type:"folder",id:folder.dataset.folderId};
+  else return;
+  event.dataTransfer.effectAllowed="move"; event.dataTransfer.setData("text/plain", connectionDrag.id);
+});
+connectionTree.addEventListener("dragover", event => { if (connectionDrag) { event.preventDefault(); event.dataTransfer.dropEffect="move"; } });
+connectionTree.addEventListener("dragend", () => { connectionDrag=null; });
+connectionTree.addEventListener("drop", event => {
+  if (!connectionDrag || (T && !workspaceAvailable)) return;
+  event.preventDefault();
+  const dragged=connectionDrag; connectionDrag=null;
+  moveConnectionTreeItem(dragged, event.target, event.clientY);
+});
+function moveConnectionTreeItem(dragged, target, clientY) {
+  if (!target || !connectionTree.contains(target)) return;
+  const folder=target.closest('.connection-folder'), node=target.closest('.node.conn[draggable="true"]');
+  if (!folder && !node && target.closest(".node")) return;
+  if (dragged.type === "folder") {
+    if (!folder || folder.dataset.folderId === dragged.id) return;
+    const from=connectionFolders.findIndex(f=>f.id===dragged.id), to=connectionFolders.findIndex(f=>f.id===folder.dataset.folderId);
+    if (from<0 || to<0) return;
+    const [item]=connectionFolders.splice(from,1); connectionFolders.splice(connectionFolders.findIndex(f=>f.id===folder.dataset.folderId)+(clientY>folder.getBoundingClientRect().top+folder.offsetHeight/2?1:0),0,item);
+  } else {
+    if (!S.conns.some(c=>c.id===dragged.id) || dragged.id===MACRO_HISTORY_ID || dragged.id===SAVED_RESULTS_ID) return;
+    if (node && node.dataset.c === dragged.id) return;
+    const targetFolder=folder?.dataset.folderId || (node ? connectionFolderAssignments[node.dataset.c] : "");
+    if (targetFolder && connectionFolders.some(f=>f.id===targetFolder)) { connectionFolderAssignments[dragged.id]=targetFolder; const f=connectionFolders.find(f=>f.id===targetFolder); f.open=true; }
+    else delete connectionFolderAssignments[dragged.id];
+    const all=S.conns.filter(c=>c.id!==SAVED_RESULTS_ID && c.id!==MACRO_HISTORY_ID).map(c=>c.id);
+    connectionOrder=[...connectionOrder.filter(id=>all.includes(id) && id!==dragged.id),...all.filter(id=>!connectionOrder.includes(id) && id!==dragged.id)];
+    if (node) { const pos=connectionOrder.indexOf(node.dataset.c); connectionOrder.splice(pos<0?connectionOrder.length:pos+(clientY>node.getBoundingClientRect().top+node.offsetHeight/2?1:0),0,dragged.id); }
+    else connectionOrder.push(dragged.id);
+  }
+  folderChanged();
+}
+// Pointer-based dragging keeps internal moves independent of Tauri's OS file-drop handler.
+let connectionPointer = null;
+function clearConnectionDropHighlight() { connectionTree.querySelector?.('.connection-drop-target')?.classList.remove('connection-drop-target'); }
+connectionTree.addEventListener('pointerdown', event => {
+  if (event.button !== 0 || (T && !workspaceAvailable) || $("#treeFilter").value.trim()) return;
+  const node=event.target.closest('.node.conn[draggable="true"]'), folder=event.target.closest('.connection-folder');
+  if (!node && !folder) return;
+  connectionPointer={pointerId:event.pointerId,x:event.clientX,y:event.clientY,dragged:node?{type:'connection',id:node.dataset.c}:{type:'folder',id:folder.dataset.folderId},moving:false};
+});
+connectionTree.addEventListener('pointermove', event => {
+  const state=connectionPointer; if (!state || state.pointerId!==event.pointerId) return;
+  if (!state.moving && Math.hypot(event.clientX-state.x,event.clientY-state.y)<6) return;
+  if (!state.moving) { state.moving=true; connectionTree.setPointerCapture(event.pointerId); }
+  event.preventDefault(); clearConnectionDropHighlight();
+  const target=document.elementFromPoint(event.clientX,event.clientY);
+  const hit=target?.closest('.connection-folder, .node.conn[draggable="true"]');
+  if (hit && connectionTree.contains(hit)) hit.classList.add('connection-drop-target');
+});
+connectionTree.addEventListener('pointerup', event => {
+  const state=connectionPointer; if (!state || state.pointerId!==event.pointerId) return;
+  connectionPointer=null; clearConnectionDropHighlight();
+  if (!state.moving) return;
+  event.preventDefault(); suppressConnectionClick=true;
+  try { moveConnectionTreeItem(state.dragged,document.elementFromPoint(event.clientX,event.clientY),event.clientY); }
+  finally { setTimeout(()=>{ suppressConnectionClick=false; },0); }
+});
+connectionTree.addEventListener('pointercancel',()=>{ connectionPointer=null; clearConnectionDropHighlight(); });
+
+const folderText = key => SafeSqlI18n.translate(key);
+function folderChanged() { queueWorkspaceSave(); renderTree(); }
+function createConnectionFolder() {
+  if (T && !workspaceAvailable) { setMsg(folderText("connection_folder_storage_error"),true); return; }
+  if (connectionFolders.length >= 1000) { setMsg(folderText("connection_folder_invalid"),true); return; }
+  const base=folderText("connection_folder_new");
+  let name=base, number=2;
+  while (connectionFolders.some(f=>f.name.toLocaleLowerCase()===name.toLocaleLowerCase())) name=`${base} (${number++})`;
+  connectionFolders.push({id:crypto.randomUUID(),name,open:true});
+  folderChanged();
+}
+function renameConnectionFolder(id) {
+  if (T && !workspaceAvailable) { setMsg(folderText("connection_folder_storage_error"),true); return; }
+  const folder=connectionFolders.find(f=>f.id===id); if (!folder) return;
+  const dlg=$("#connectionFoldersDlg"), input=$("#connectionFolderName");
+  dlg.dataset.folderId=id; input.value=folder.name; $("#connectionFolderStatus").textContent="";
+  dlg.showModal(); input.focus(); input.select();
+}
+$("#btnConnectionFolders")?.addEventListener?.("click",createConnectionFolder);
+$("#connectionFolderAdd")?.addEventListener?.("click",()=>{
+  const dlg=$("#connectionFoldersDlg"), folder=connectionFolders.find(f=>f.id===dlg.dataset.folderId), name=$("#connectionFolderName").value.trim();
+  if (!folder) { dlg.close(); return; }
+  if (!name || name.length>80 || connectionFolders.some(f=>f!==folder && f.name.toLocaleLowerCase()===name.toLocaleLowerCase())) { $("#connectionFolderStatus").textContent=folderText("connection_folder_invalid"); return; }
+  folder.name=name; dlg.close(); folderChanged();
+});
+async function deleteConnectionFolder(id) {
+  if (T && !workspaceAvailable) { setMsg(folderText("connection_folder_storage_error"),true); return; }
+  const folder=connectionFolders.find(f=>f.id===id); if (!folder) return;
+  if (!await confirmConnectionAction(`${folder.name}\n${folderText("connection_folders_help")}`)) return;
+  connectionFolders=connectionFolders.filter(f=>f.id!==id);
+  for (const key of Object.keys(connectionFolderAssignments)) if (connectionFolderAssignments[key]===id) delete connectionFolderAssignments[key];
+  folderChanged();
+}
 
 function quoteIdent(kind, name) {
   if (kind === "access" && name.includes("]")) throw new Error("Accessの識別子に閉じ角括弧が含まれるためSQLを生成できません。");
@@ -292,7 +564,7 @@ function quoteIdent(kind, name) {
 }
 function identifierDialect(cid) {
   const c = conn(cid);
-  return c?.kind === "odbc" && /(?:^|;)\s*driver\s*=\s*\{?\s*microsoft access driver\b/i.test(c.odbc_conn_str || "") ? "access" : c?.kind;
+  return c?.kind === "odbc" && /(?:^|;)\s*driver\s*=\s*\{?\s*(?:microsoft access driver\b|veqsql access direct\b)/i.test(c.odbc_conn_str || "") ? "access" : c?.kind;
 }
 function qualified(cid, path, federated = false) {
   const k = conn(cid)?.kind, seg = path.map((p) => p.split(/:(.*)/s)), name = seg.at(-1)[1], schema = seg.find((s) => s[0] === "schema")?.[1], db = seg[0]?.[1];
@@ -309,16 +581,15 @@ function qualified(cid, path, federated = false) {
   return q(name);
 }
 async function openSelect(cid, path) {
-  const federated = typeof $ === "function" && !!$("#federatedMode")?.checked;
-  const objectKey = pk(cid, path) + (federated ? ":federated" : "");
+  const objectKey = pk(cid, path);
   const existing = S.tabs.findIndex((tab) => tab.conn === cid && tab.previewKey === objectKey);
   if (existing >= 0) {
     if (existing !== S.cur) selectTab(existing);
     document.querySelector("#editorTabs .etab.active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
     return;
   }
-  const k = conn(cid)?.kind, q = qualified(cid, path, federated);
-  const sql = federated ? `SELECT *\nFROM ${q}\nLIMIT 100;` : k === "mssql" ? `SELECT TOP 100 *\nFROM ${q};` : k === "odbc" ? `SELECT *\nFROM ${q};` : `SELECT *\nFROM ${q}\nLIMIT 100;`;
+  const k = conn(cid)?.kind, q = qualified(cid, path);
+  const sql = k === "mssql" ? `SELECT TOP 100 *\nFROM ${q};` : k === "odbc" ? `SELECT *\nFROM ${q};` : `SELECT *\nFROM ${q}\nLIMIT 100;`;
   newTab(path.at(-1).slice(path.at(-1).indexOf(":") + 1), sql, cid);
   curTab().previewKey = objectKey;
   await run(false);
@@ -342,13 +613,16 @@ async function ddlText(cid, path) {
 // ---------------- コンテキストメニュー ----------------
 const ctx = $("#ctx");
 function showMenu(x, y, items) {
-  const tr = typeof SafeSqlI18n === "undefined" ? (s) => s : SafeSqlI18n.translateText;
   const shortcut = globalThis.VeqSqlPlatform?.shortcut ?? ((text) => text);
   ctx.innerHTML = "";
   for (const it of items) {
     if (it === "-") { ctx.appendChild(document.createElement("hr")); continue; }
-    if (it.hd) { ctx.insertAdjacentHTML("beforeend", `<div class="hd">${esc(tr(it.hd))}</div>`); continue; }
-    const b = document.createElement("button"); b.innerHTML = `<span>${esc(it.raw ? it.label : tr(it.label))}</span>${it.kbd ? `<kbd>${esc(shortcut(it.kbd))}</kbd>` : ""}`; if (it.danger) b.className = "danger"; if (it.disabled) b.disabled = true;
+    if (it.headingKey || it.headingText) {
+      ctx.insertAdjacentHTML("beforeend", `<div class="hd">${esc(it.headingText || SafeSqlI18n.translate(it.headingKey))}</div>`);
+      continue;
+    }
+    const label = Object.hasOwn(it, "dataText") ? it.dataText : SafeSqlI18n.translate(it.menuKey, it.params);
+    const b = document.createElement("button"); b.innerHTML = `<span>${esc(label)}</span>${it.kbd ? `<kbd>${esc(shortcut(it.kbd))}</kbd>` : ""}`; if (it.danger) b.className = "danger"; if (it.disabled) b.disabled = true;
     b.onmousedown = (e) => e.preventDefault(); // エディタの選択・フォーカスを保つ
     b.onclick = () => { hideMenu(); guard(it.fn); }; ctx.appendChild(b);
   }
@@ -357,18 +631,48 @@ function showMenu(x, y, items) {
 }
 const hideMenu = () => ctx.classList.add("hidden");
 addEventListener("mousedown", (e) => { if (!ctx.contains(e.target)) hideMenu(); });
-$("#tree").addEventListener("contextmenu", (e) => {
-  const el = e.target.closest(".node"); if (!el) return; e.preventDefault();
+for (const treeRoot of [$("#tree"), $("#macroLogTree")].filter(root => typeof root?.addEventListener === "function")) treeRoot.addEventListener("contextmenu", (e) => {
+  const folder = e.target.closest(".connection-folder");
+  if (folder && treeRoot.id === "tree") {
+    e.preventDefault();
+    const id=folder.dataset.folderId;
+    showMenu(e.clientX,e.clientY,[{menuKey:"connection_folder_rename",fn:()=>renameConnectionFolder(id)},{menuKey:"connection_folder_delete",danger:true,fn:()=>deleteConnectionFolder(id)}]);
+    return;
+  }
+  const el = e.target.closest(".node");
+  if (!el) {
+    if (treeRoot.id !== "tree") return;
+    e.preventDefault();
+    showMenu(e.clientX,e.clientY,[{menuKey:"add_connection",fn:()=>openDialog(null)},{menuKey:"connection_folder_new",fn:()=>createConnectionFolder()}]);
+    return;
+  }
+  e.preventDefault();
   const cid = el.dataset.c, path = JSON.parse(el.dataset.p), kind = el.dataset.k, c = conn(cid), on = S.open.has(cid);
   S.sel = pk(cid, path); S.activeConn = cid; renderTree();
+  if (cid === SAVED_RESULTS_ID && kind === "conn") {
+    showMenu(e.clientX, e.clientY, [
+      {menuKey:"menu_new_query", fn: () => newTab("", "", cid)},
+      {menuKey:"refresh_result", fn: refreshSavedResultTree},
+    ]);
+    return;
+  }
   const refreshPath = kind === "folder" && !el.querySelector(".chev:not(.none)") ? path.slice(0, -1) : path;
-  const refresh = { label: "更新", fn: async () => { const base = pk(cid, refreshPath), prefix = base.endsWith("/") ? base : base + "/"; for (const k of [...S.kids.keys()]) if (k === base || k.startsWith(prefix)) S.kids.delete(k); invalidateSchema(cid); await loadKids(cid, refreshPath, true); setMsg(identifierDialect(cid) === "access" ? "更新しました。別の接続での変更は反映まで時間がかかる場合があります。" : "更新しました"); } };
+  const refresh = { menuKey: "refresh_result", fn: async () => { const base = pk(cid, refreshPath), prefix = base.endsWith("/") ? base : base + "/"; for (const k of [...S.kids.keys()]) if (k === base || k.startsWith(prefix)) S.kids.delete(k); invalidateSchema(cid); await loadKids(cid, refreshPath, true); setMsg(identifierDialect(cid) === "access" ? "更新しました。別の接続での変更は反映まで時間がかかる場合があります。" : "更新しました"); } };
   let items = [];
-  if (kind === "conn") items = [on ? { label: "切断", fn: () => disconnectConn(cid) } : { label: "接続", fn: () => toggleNode(el, true) }, { label: "新しいクエリ", fn: () => newTab("", "", cid) }, "-", { label: "接続設定を編集…", fn: () => openDialog(c) }, { label: "接続を削除", danger: true, fn: () => delConn(c) }];
-  else if (kind === "table" || kind === "view") items = [{ label: "SELECT 100件を開く", fn: () => openSelect(cid, path) }, { label: "名前をエディタに挿入", fn: () => insertAtCursor(qualified(cid, path, !!$("#federatedMode")?.checked)) }, { label: "列名をコピー", fn: async () => { const cols = await loadKids(cid, path); await copyWithMessage(cols.map((x) => x.label).join(", "), "列名をコピーしました"); } }, { label: "DDLを新しいタブで表示", fn: async () => newTab("DDL", await ddlText(cid, path), cid) }, "-", refresh];
-  else if (kind === "column") items = [{ label: "列名をコピー", fn: () => copyWithMessage(path.at(-1).slice(path.at(-1).indexOf(":") + 1), "コピーしました") }, { label: "列名をエディタに挿入", fn: () => insertAtCursor(path.at(-1).slice(path.at(-1).indexOf(":") + 1)) }];
-  else if (kind === "proc" || kind === "func" || kind === "index") items = [{ label: "名前をエディタに挿入", fn: () => insertAtCursor(kind === "index" ? el.querySelector(".lbl").textContent : path.at(-1).slice(path.at(-1).indexOf(":") + 1)) }];
+  if (kind === "conn" && cid === "__veqsql_macro_history") items = [on ? {menuKey:"disconnect",fn:()=>disconnectConn(cid)} : {menuKey:"connect",fn:()=>toggleNode(el,true)}, {menuKey:"menu_new_query",fn:()=>newTab("","",cid)}];
+  else if (kind === "conn") items = [on ? { menuKey: "disconnect", fn: () => disconnectConn(cid) } : { menuKey: "connect", fn: () => toggleNode(el, true) }, { menuKey: "menu_new_query", fn: () => newTab("", "", cid) }, "-", { menuKey: "menu_edit_connection", fn: () => openDialog(c) }, { menuKey: "menu_delete_connection", danger: true, fn: () => delConn(c) }];
+  else if (kind === "table" || kind === "view") items = [{ menuKey: "menu_select_sample", fn: () => openSelect(cid, path) }, { menuKey: "menu_insert_name", fn: () => insertAtCursor(qualified(cid, path)) }, { menuKey: "menu_insert_qualified_connection", fn: () => insertAtCursor(qualified(cid, path, true)) }, { menuKey: "menu_copy_column_names", fn: async () => { const cols = await loadKids(cid, path); await copyWithMessage(cols.map((x) => x.label).join(", "), "列名をコピーしました"); } }, { menuKey: "menu_show_ddl", fn: async () => newTab("DDL", await ddlText(cid, path), cid) }, "-", refresh];
+  else if (kind === "column") items = [{ menuKey: "menu_copy_column_names", fn: () => copyWithMessage(path.at(-1).slice(path.at(-1).indexOf(":") + 1), "コピーしました") }, { menuKey: "menu_insert_column_name", fn: () => insertAtCursor(path.at(-1).slice(path.at(-1).indexOf(":") + 1)) }];
+  else if (kind === "proc" || kind === "func" || kind === "index") items = [{ menuKey: "menu_insert_name", fn: () => insertAtCursor(kind === "index" ? el.querySelector(".lbl").textContent : path.at(-1).slice(path.at(-1).indexOf(":") + 1)) }];
   else items = [refresh];
+  if (kind === "conn" && cid !== SAVED_RESULTS_ID && cid !== "__veqsql_macro_history" && typeof connectionFolders !== "undefined" && connectionFolders.length && (!T || workspaceAvailable)) {
+    items.push("-",{headingKey:"connection_folder_move"},{dataText:folderText("connection_folder_unfiled"),fn:()=>{delete connectionFolderAssignments[cid];folderChanged();}},...connectionFolders.map(folder=>({dataText:folder.name,fn:()=>{connectionFolderAssignments[cid]=folder.id;folder.open=true;folderChanged();}})));
+  }
+  if (cid === SAVED_RESULTS_ID && kind === "table") items.push("-", {
+    menuKey:"saved_result_show_sql", fn: () => showSavedResultInfo(path),
+  }, {
+    menuKey:"saved_result_delete", danger:true, fn: () => removeSavedResult(path),
+  });
   showMenu(e.clientX, e.clientY, items);
 });
 async function clip(t) { try { await navigator.clipboard.writeText(t); return true; } catch { setMsg("クリップボードにコピーできませんでした", true); return false; } }
@@ -388,28 +692,38 @@ function sameSnapshot(a, b) {
 
 let fileChoiceTail = Promise.resolve();
 const openingPaths = new Map();
-function fileChoice(title, message, choices) {
+function fileErrorMessage(error) {
+  return typeof SafeSqlI18n === "undefined" || !SafeSqlI18n.translateFileError
+    ? error?.message || String(error) : SafeSqlI18n.translateFileError(error);
+}
+function fileChoice(title, message, choices, view = null) {
   const tr = typeof SafeSqlI18n === "undefined" ? (s) => s : SafeSqlI18n.translateText;
   const result = fileChoiceTail.then(() => new Promise((resolve) => {
     const dialog = $("#fileChoiceDlg"), actions = $("#fileChoiceActions");
     $("#fileChoiceTitle").textContent = tr(title); $("#fileChoiceMessage").textContent = tr(message);
+    const viewBox = $("#fileChoiceView");
+    if (viewBox) { viewBox.replaceChildren(); viewBox.hidden = !view; if (view) view(viewBox); }
+    $("#fileChoiceMessage").hidden = !!view;
     actions.innerHTML = "";
     let done = false;
     const finish = (choice) => { if (done) return; done = true; dialog.close(); resolve(choice); };
     for (const [value, label] of choices) {
-      const button = document.createElement("button"); button.type = "button"; button.className = "soft"; button.textContent = tr(label);
+      const button = document.createElement("button"); button.type = "button"; button.className = view && value !== null && choices[choices.length - 1][0] === value ? "primary" : "soft"; button.textContent = tr(label);
       button.onclick = () => finish(value); actions.appendChild(button);
     }
     dialog.oncancel = (event) => { event.preventDefault(); finish(null); };
     dialog.showModal();
+    $("#fileChoiceMessage").scrollTop = 0; if (viewBox) viewBox.scrollTop = 0;
   }));
   fileChoiceTail = result.then(() => undefined, () => undefined);
   return result;
 }
 
-async function openSelectedFiles(files) {
+async function openSelectedFiles(files, kindHint = null) {
   let historyWarning = false;
   for (const selected of files) {
+    const kind = kindHint === "macro" || /\.vqm$/i.test(selected.path) ? "macro" : "sql";
+    if (kind === "macro" && globalThis.VeqSqlMacroTabs?.enabled !== true) { setMsg(typeof SafeSqlI18n === "undefined" ? "マクロ機能を利用できません" : SafeSqlI18n.translate("macro_unavailable"), true, false, {key:"macro_unavailable"}); continue; }
     while (openingPaths.has(selected.id)) await openingPaths.get(selected.id);
     if (savingPaths.has(selected.id)) { setMsg("保存中のファイルは開けません", true); continue; }
     const existing = S.tabs.findIndex((tab) => tab.file?.id === selected.id);
@@ -421,7 +735,7 @@ async function openSelectedFiles(files) {
     for (;;) {
       try { loaded = await invoke("read_text_file", { id: selected.id, encoding }); break; }
       catch (error) {
-        if (error?.code !== "encoding") { setMsg(error?.message || String(error), true); break; }
+        if (error?.code !== "encoding") { setMsg(fileErrorMessage(error), true); break; }
         const message = typeof SafeSqlI18n === "undefined" ? `${selected.path} の文字コードを選んでください。` : SafeSqlI18n.translate("encoding_prompt", {path: selected.path});
         encoding = await fileChoice("文字コードを選択", message, [["utf8", "UTF-8"], ["utf16_le", "UTF-16 LE"], ["utf16_be", "UTF-16 BE"], ["shift_jis", "Shift_JIS"], [null, "キャンセル"]]);
         if (!encoding) break;
@@ -434,9 +748,10 @@ async function openSelectedFiles(files) {
     if (openedWhileLoading >= 0) { selectTab(openedWhileLoading); continue; }
     const text = loaded.text.replace(/\r\n/g, "\n");
     const title = selected.path.split(/[\\/]/).pop() || selected.path;
-    newTab(title, text, S.activeConn);
+    newTab(title, text, S.activeConn, kind);
     const tab = curTab();
     Object.assign(tab, { savedText: text, encoding: loaded.encoding, bom: loaded.bom, eol: loaded.eol, file: { ...selected, ...loaded } });
+    if (kind === "macro") void globalThis.VeqSqlMacroQuerySidebar?.remember(selected);
     loadEditor(); renderChrome();
     const message = loaded.readonly ? `${title} を開きました。元のファイルは読み取り専用のため、編集内容は別名で保存してください` : `${title} を開きました`;
     setMsg(historyWarning ? `${message}（履歴を保存できませんでした）` : message, historyWarning, true);
@@ -447,13 +762,15 @@ async function openSelectedFiles(files) {
   }
 }
 
-async function chooseAndOpenFiles() {
+async function chooseAndOpenFiles(forceMacro = false) {
   if (!T) return setMsg("ファイル操作はアプリ版で利用できます", true);
-  try { await openSelectedFiles(await invoke("choose_text_files", {english:typeof SafeSqlI18n !== "undefined" && SafeSqlI18n.getLanguage() === "en"})); }
-  catch (error) { setMsg(error?.message || String(error), true); }
+  const macroFile=forceMacro === true || curTab()?.kind === "macro";
+  try { await openSelectedFiles(await invoke("choose_text_files", {english:typeof SafeSqlI18n !== "undefined" && SafeSqlI18n.getLanguage() === "en", labels:typeof SafeSqlI18n === "undefined" ? undefined : SafeSqlI18n.fileDialogLabels?.(), ...(macroFile ? {macroFile:true} : {})}), macroFile ? "macro" : null); }
+  catch (error) { setMsg(fileErrorMessage(error), true); }
 }
 
 async function saveTabFile(tab, saveAs = false) {
+  if (tab.macroBusy) { setMsg(SafeSqlI18n.translate("macro_busy"), true, false, {key:"macro_busy"}); return false; }
   if (savingTabs.has(tab)) { setMsg("このタブは保存中です", true); return false; }
   savingTabs.add(tab);
   renderChrome();
@@ -466,8 +783,8 @@ async function saveTabFileInner(tab, saveAs = false) {
   if (tab === curTab()) saveEditor();
   let target = !saveAs && !tab.file?.readonly ? tab.file : null;
   if (!target) {
-    try { target = await invoke("choose_text_save_path", {english:typeof SafeSqlI18n !== "undefined" && SafeSqlI18n.getLanguage() === "en"}); }
-    catch (error) { setMsg(error?.message || String(error), true); return false; }
+    try { target = await invoke("choose_text_save_path", {english:typeof SafeSqlI18n !== "undefined" && SafeSqlI18n.getLanguage() === "en", labels:typeof SafeSqlI18n === "undefined" ? undefined : SafeSqlI18n.fileDialogLabels?.(), ...(tab.kind === "macro" ? {macroFile:true} : {})}); }
+    catch (error) { setMsg(fileErrorMessage(error), true); return false; }
     if (!target) return false;
   }
   const other = S.tabs.find((item) => item !== tab && item.file?.id === target.id);
@@ -485,7 +802,8 @@ async function saveTabFileInner(tab, saveAs = false) {
     try {
       const result = await invoke("write_text_file", { id: target.id, text: snapshot, encoding, bom, eol, expected: expected == null ? null : { mtime_ms: expected, revision: expectedRevision } });
       tab.file = { ...target, mtime_ms: result.mtime_ms, revision: result.revision, readonly: false, encoding, bom, eol };
-      tab.savedText = snapshot; tab.title = target.path.split(/[\\/]/).pop() || target.path;
+      tab.savedText = snapshot; tab.filePath=target.path; tab.title = target.path.split(/[\\/]/).pop() || target.path; tab.queryNumber=null;
+      if (tab.kind === "macro") void globalThis.VeqSqlMacroQuerySidebar?.remember(target);
       renderChrome(); setMsg(`${tab.title} を保存しました${result.history_warning ? "（履歴を保存できませんでした）" : ""}`, result.history_warning, true); return true;
     } catch (error) {
       if (error?.code === "readonly") return saveTabFileInner(tab, true);
@@ -495,7 +813,7 @@ async function saveTabFileInner(tab, saveAs = false) {
         if (choice === "overwrite") { expected = null; expectedRevision = null; continue; }
         return false;
       }
-      setMsg(error?.message || String(error), true); return false;
+      setMsg(fileErrorMessage(error), true); return false;
     }
   }
   } finally { savingPaths.delete(target.id); }
@@ -503,8 +821,81 @@ async function saveTabFileInner(tab, saveAs = false) {
 
 // Workspace snapshots contain editor state only; SQL results and connection secrets are excluded.
 let closedWorkspaceTabs = [], workspaceTimer = null, workspaceQueue = Promise.resolve(), workspaceAvailable = false;
+const closedTabResults = new Map();
 function workspaceTab(tab) {
-  return { id: tab.id, title: tab.title, sql: tab.sql, savedText: tab.savedText, encoding: tab.encoding, bom: !!tab.bom, eol: tab.eol, conn: tab.conn, previewKey: tab.previewKey };
+  return { id: tab.id, kind: tab.kind === "macro" ? "macro" : "sql", title: tab.title, queryNumber:tab.queryNumber, sql: tab.sql, savedText: tab.savedText, encoding: tab.encoding, bom: !!tab.bom, eol: tab.eol, conn: tab.conn, previewKey: tab.previewKey, pinned: tab.pinned === true, editorState:tab.editorState, filePath:tab.kind === "macro" ? (tab.file?.path || tab.filePath || null) : undefined };
+}
+function queryTitle(number) {
+  return typeof SafeSqlI18n === "undefined" ? "クエリ" + number : SafeSqlI18n.translate("query_tab", {number});
+}
+function queryTitleNumber(title) {
+  const match = /^(?:クエリ|Query )([1-9]\d*)$/.exec(title);
+  return match ? Number(match[1]) : null;
+}
+function tabQueryNumber(tab) {
+  if (tab.kind === "macro" || tab.file || tab.filePath) return null;
+  if (tab.queryNumber === null) return null;
+  if (Number.isSafeInteger(tab.queryNumber) && tab.queryNumber > 0) return tab.queryNumber;
+  return tab.queryNumber === undefined ? queryTitleNumber(tab.title) : null;
+}
+function nextQueryNumber() {
+  const used = new Set(S.tabs.map(tabQueryNumber));
+  for (const tab of S.tabs) {
+    const legacyNumber = queryTitleNumber(tab.title);
+    if (legacyNumber !== null) used.add(legacyNumber);
+  }
+  let number = 1;
+  while (used.has(number) || S.tabs.some(tab => tab.title === queryTitle(number))) number++;
+  return number;
+}
+function nextQueryTitle() { return queryTitle(nextQueryNumber()); }
+function orderQueryTabs(active) {
+  S.tabs = [...S.tabs.filter(tab => tab.pinned === true), ...S.tabs.filter(tab => tab.pinned !== true)];
+  S.cur = Math.max(0, S.tabs.indexOf(active));
+}
+function toggleQueryPin(tab) {
+  const index = S.tabs.indexOf(tab);
+  if (index < 0) return;
+  const active = curTab();
+  saveEditor();
+  S.tabs.splice(index, 1);
+  tab.pinned = tab.pinned !== true;
+  S.tabs.push(tab);
+  orderQueryTabs(active);
+  renderChrome();
+}
+function moveQueryTab(tab, target, after) {
+  const index = S.tabs.indexOf(tab);
+  if (index < 0 || !S.tabs.includes(target) || tab === target ||
+      (tab.pinned === true) !== (target.pinned === true)) return;
+  const active = curTab();
+  saveEditor();
+  S.tabs.splice(index, 1);
+  S.tabs.splice(S.tabs.indexOf(target) + Number(after), 0, tab);
+  S.cur = S.tabs.indexOf(active);
+  renderChrome();
+}
+function bindQueryTab(element, tab) {
+  element.dataset.queryTab = String(tab.id);
+  const openTabMenu = (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const rect=event.currentTarget.getBoundingClientRect();
+    const items = [
+      { menuKey:tab.pinned === true ? "query_unpin" : "query_pin", fn:() => toggleQueryPin(tab) },
+    ];
+    if(tab.kind!=="macro" && globalThis.VeqSqlMacroTabs?.enabled) items.push(
+      {menuKey:"macro_query_create",fn:()=>globalThis.VeqSqlMacroQuerySidebar?.register(tab)});
+    showMenu(event.clientX || rect.left, event.clientY || rect.bottom, items);
+  };
+  element.oncontextmenu = openTabMenu;
+  element.querySelector(".tab-menu")?.addEventListener("click", openTabMenu);
+  const lookup = (target) => S.tabs.find(item => String(item.id) === target.dataset.queryTab);
+  globalThis.VeqSqlResultColumns?.bindReorder(element, (hit) => {
+    const target = hit?.closest("[data-query-tab]");
+    const other = target && target.parentElement === element.parentElement && lookup(target);
+    return other && (other.pinned === true) === (tab.pinned === true) ? target : null;
+  }, (target, after) => moveQueryTab(tab, lookup(target), after), hit => hit.closest(".x, .tab-menu"));
 }
 function queueWorkspaceSave() {
   if (!T || !workspaceAvailable) return;
@@ -516,40 +907,70 @@ async function flushWorkspace() {
   if (!workspaceAvailable) throw Error("タブ保存先を利用できません");
   clearTimeout(workspaceTimer);
   saveEditor();
-  const snapshot = JSON.stringify({ version: 1, seq: S.seq, cur: S.cur, open: S.tabs.map(workspaceTab), closed: closedWorkspaceTabs });
+  const snapshot = JSON.stringify({ version: 1, seq: S.seq, cur: S.cur, open: S.tabs.map(workspaceTab), closed: closedWorkspaceTabs, connectionFolders: typeof connectionFolders === "undefined" ? [] : connectionFolders, connectionFolderAssignments: typeof connectionFolderAssignments === "undefined" ? {} : connectionFolderAssignments, connectionOrder: typeof connectionOrder === "undefined" ? [] : connectionOrder, connectionColors: typeof VeqSqlConnectionColors === "undefined" ? undefined : VeqSqlConnectionColors.snapshot() });
   const operation = workspaceQueue.catch(() => {}).then(() => invoke("save_workspace", { snapshot }));
   workspaceQueue = operation;
   try { await operation; } catch (error) { setMsg(`タブの自動保存に失敗しました: ${error}`, true, true); throw error; }
 }
 async function requestCloseTab(i) {
   const tab = S.tabs[i]; if (!tab || runningTabs.has(tab)) return setMsg("SQL実行中のタブは閉じられません", true);
+  if (tab.macroBusy) return setMsg(SafeSqlI18n.translate("macro_busy"), true, false, {key:"macro_busy"});
   if (savingTabs.has(tab)) return setMsg("保存中のタブは閉じられません", true);
   if (tab === curTab()) saveEditor();
+  if (tab.kind === "macro" && isTabDirty(tab)) {
+    const tr=SafeSqlI18n.translate;
+    const choice = await fileChoice(tr("macro_discard_title"), tr("macro_close_prompt"), [[null,tr("cancel")],["discard",tr("macro_discard")],["save",tr("macro_save")]]);
+    if (choice === "save") { if (!await saveTabFile(tab)) return; }
+    else if (choice !== "discard") return;
+    if (!S.tabs.includes(tab) || tab.macroBusy) return;
+  }
   const mainApp = document.querySelector(".app"); if (mainApp) mainApp.inert = true;
-  closedWorkspaceTabs.push(workspaceTab(tab));
+  const closed = workspaceTab(tab);
+  closedWorkspaceTabs.push(closed);
   const wasCurrent = tab === curTab(); if (wasCurrent) editor.readOnly = true;
   try { await flushWorkspace(); } catch (_) { closedWorkspaceTabs.pop(); if (wasCurrent) syncEditorReadOnly(tab); if (mainApp) mainApp.inert = false; return; }
   if (mainApp) mainApp.inert = false;
   if (wasCurrent) syncEditorReadOnly(curTab());
+  if (tab.outcomes.length) {
+    closedTabResults.set(closed, { outcomes: tab.outcomes, rtab: tab.rtab, logActive: tab.logActive, evidenceIndex: tab.evidenceIndex, comparisonBaselines: tab.comparisonBaselines, lastSelect: tab.lastSelect });
+    if (closedTabResults.size > 3) closedTabResults.delete(closedTabResults.keys().next().value);
+  }
   const index = S.tabs.indexOf(tab); if (index >= 0) closeTab(index);
   queueWorkspaceSave();
 }
+function restoreClosedTab(closed) {
+  const index = closedWorkspaceTabs.indexOf(closed);
+  if (index < 0) return;
+  closedWorkspaceTabs.splice(index, 1);
+  const cached = closedTabResults.get(closed);
+  closedTabResults.delete(closed);
+  saveEditor();
+  const restored = { ...closed, kind: closed.kind || "sql", id: cached ? closed.id : ++S.seq, file: null, outcomes: [], rtab: 0, ...cached };
+  const number = tabQueryNumber(restored);
+  if (number !== null && S.tabs.some(tab => tabQueryNumber(tab) === number)) { restored.queryNumber = nextQueryNumber(); restored.title = queryTitle(restored.queryNumber); }
+  S.tabs.push(restored);
+  orderQueryTabs(restored);
+  loadEditor(); renderChrome(); renderResults();
+  queueWorkspaceSave();
+}
 
-function newTab(title, sql, cid) {
+function newTab(title, sql, cid, kind = "sql") {
   saveEditor();
   const id = ++S.seq;
-  const name = title || (typeof SafeSqlI18n === "undefined" ? `クエリ${id}` : SafeSqlI18n.translate("query_tab", {number: id}));
-  S.tabs.push({ id, title: name, sql: sql ?? "", savedText: sql ?? "", encoding: "utf8", bom: false, eol: "cr_lf", conn: cid ?? S.activeConn, outcomes: [], rtab: 0 });
+  const number = !title && kind !== "macro" ? nextQueryNumber() : null;
+  const name = title || (number === null ? nextQueryTitle() : queryTitle(number));
+  S.tabs.push({ id, kind, title: name, queryNumber:number, sql: sql ?? "", savedText: sql ?? "", encoding: "utf8", bom: false, eol: "cr_lf", conn: kind === "macro" ? null : (cid ?? S.activeConn), outcomes: [], rtab: 0 });
   S.cur = S.tabs.length - 1; loadEditor(); renderChrome(); renderResults();
 }
-function saveEditor() { const t = curTab(); if (t) t.sql = editor.value; }
-function syncEditorReadOnly() { editor.readOnly = false; }
-function loadEditor() { const t = curTab(); editor.value = t.sql; $("#fileEncoding").value = t.encoding || "utf8"; $("#fileEol").value = t.eol || "cr_lf"; paintEditor(); }
+function saveEditor() { const t = curTab(); if (t) { t.sql = editor.value; t.editorState = { start:editor.selectionStart, end:editor.selectionEnd, top:editor.scrollTop, left:editor.scrollLeft }; } }
+function syncEditorReadOnly() { editor.readOnly = typeof curTab === "function" && !!curTab()?.macroDebugRunning; }
+function loadEditor() { const t = curTab(); editor.value = t.sql; $("#fileEncoding").value = t.encoding || "utf8"; $("#fileEol").value = t.eol || "cr_lf"; const s=t.editorState || {}; if (typeof editor.setSelectionRange === "function") editor.setSelectionRange(s.start ?? 0, s.end ?? s.start ?? 0); editor.scrollTop=s.top ?? 0; editor.scrollLeft=s.left ?? 0; paintEditor(); }
 function selectTab(i) { saveEditor(); S.cur = i; loadEditor(); renderChrome(); renderResults(); }
 function closeTab(i) {
   if (runningTabs.has(S.tabs[i])) return setMsg("SQL実行中のタブは閉じられません", true);
+  if (S.tabs[i]?.macroDebugRunning) return setMsg(SafeSqlI18n.translate("macro_running"),true);
   if (savingTabs.has(S.tabs[i])) return setMsg("保存中のタブは閉じられません", true);
-  if (S.tabs.length === 1) { const id = ++S.seq; Object.assign(S.tabs[0], { id, title: typeof SafeSqlI18n === "undefined" ? `クエリ${id}` : SafeSqlI18n.translate("query_tab", {number:id}), sql: "", savedText: "", file: null, previewKey: undefined, encoding: "utf8", bom: false, eol: "cr_lf", outcomes: [] }); loadEditor(); renderChrome(); return renderResults(); }
+  if (S.tabs.length === 1) { const id = ++S.seq; S.tabs[0] = { id, kind:"sql", title: queryTitle(1), queryNumber:1, sql: "", savedText: "", encoding: "utf8", bom: false, eol: "cr_lf", conn: S.tabs[0].conn, outcomes: [], rtab: 0 }; loadEditor(); renderChrome(); return renderResults(); }
   saveEditor(); S.tabs.splice(i, 1); S.cur = Math.min(S.cur > i ? S.cur - 1 : S.cur, S.tabs.length - 1); loadEditor(); renderChrome(); renderResults();
 }
 function hasForeignResults(t) {
@@ -558,18 +979,47 @@ function hasForeignResults(t) {
 function updateResultSafety(t) {
   const sqlRunning = runActivity.has(t);
   $("#resultRunNotice").classList.toggle("hidden", !sqlRunning || !t.outcomes.length);
+  $("#resultRunNotice").title = $("#resultRunNotice").textContent;
   const foreign = hasForeignResults(t), notice = $("#resultSourceNotice");
-  notice.classList.toggle("hidden", !foreign);
-  if (foreign) {
+  const mismatched = foreign && t.outcomes.find(outcome => {
+    if (outcome.connectionId === t.conn && outcome.connectionId) return false;
+    return !(outcome.status === "ok" && outcome.federated && outcome.connectionId && outcome.sourceConnectionIds?.includes(t.conn));
+  });
+  notice.classList.toggle("hidden", !mismatched);
+  if (mismatched) {
     const unknown = typeof SafeSqlI18n === "undefined" ? "不明" : SafeSqlI18n.translate("result_source_unknown");
-    const source = t.outcomes.find((outcome) => !outcome.connectionId || outcome.connectionId !== t.conn)?.metadata?.connection || unknown;
+    const source = mismatched.metadata?.connection || unknown;
     notice.textContent = typeof SafeSqlI18n === "undefined" ? `表示中の結果の取得元は「${source}」です。現在の接続先とは異なるか、取得元を確認できません。` : SafeSqlI18n.translate("result_other_connection", {source});
+    notice.title = notice.textContent;
   }
-  const o = t.outcomes[t.rtab]; $("#btnCopy").disabled = sqlRunning || foreign || t.logActive || t.evidenceIndex != null || !(o?.status === "ok" && o.result.columns.length);
+  const o = t.outcomes[t.rtab];
+  $("#btnRefreshResult").disabled = sqlRunning || !canRefreshResult(t);
   $("#btnExcel").disabled = sqlRunning || foreign || (t.evidenceIndex != null ? !evidence.pairs[t.evidenceIndex] : t.logActive || !(o?.status === "ok" && o.result.columns.length));
-  const applyButton = $("#btnApplyResult");
-  if (applyButton) applyButton.disabled = sqlRunning || foreign || t.logActive || t.evidenceIndex != null || !(o?.status === "ok" && o.result.columns.length && o.result.rows.length && !o.result.truncated);
-  $("#btnExcelAll").disabled = S.tabs.some((tab) => runActivity.has(tab) || tab.outcomes.some((outcome) => outcome.status === "ok" && outcome.result.columns.length && (!outcome.connectionId || outcome.connectionId !== tab.conn))) || !S.tabs.some((tab) => tab.outcomes.some((outcome) => outcome.status === "ok" && outcome.result.columns.length));
+}
+function isBestEffortReadOnly(config) {
+  return config?.read_only && ["mssql", "odbc", "access", "oracle"].includes(config.kind);
+}
+function readOnlyProtectionNotice(config) {
+  if (!config?.read_only) return "";
+  const bestEffort = isBestEffortReadOnly(config);
+  const key = bestEffort ? "read_only_best_effort" : "read_only_db_guard";
+  if (typeof SafeSqlI18n !== "undefined") return `${SafeSqlI18n.translate(key)} ${SafeSqlI18n.translate("macro_db_readonly_notice")}`;
+  const protection = bestEffort ? "読み取り専用（ベストエフォート）：アプリのSQL判定による抑止です。DB側の書き込み禁止は保証しません。読み取り専用のDB権限を併用してください。" : "読み取り専用：DB側の設定とアプリで更新を抑止します。権限制御には読み取り専用のDBアカウントも使用してください。";
+  return `${protection} SELECTから呼ぶ関数が更新や外部操作を行う場合があります。SQLと関数を確認してください。`;
+}
+function updateReadOnlyProtectionNotice(config, selector = "#readOnlyProtectionNotice") {
+  const element = $(selector); if (!element) return;
+  const text = readOnlyProtectionNotice(config);
+  element.textContent = text;
+  element.title = text;
+  element.classList.toggle("hidden", !text);
+}
+function queryTabStatus(tab) {
+  if (runningTabs.has(tab)) return "running";
+  const outcomes = tab.outcomes || [];
+  if (outcomes.some(o => o.status === "err")) return "error";
+  if (outcomes.some(o => o.result?.truncated || o.result?.affected_unknown || o.result?.warnings?.length)) return "warning";
+  return "";
 }
 function renderChrome() {
   const tr = typeof SafeSqlI18n === "undefined" ? (s) => s : SafeSqlI18n.translateText;
@@ -578,48 +1028,87 @@ function renderChrome() {
     const id = curTab()?.conn;
     VeqSqlTls.show(conn(id), S.open.has(id), S.txUncertain?.has(id));
   }
-  updateParamBadge();
   const t = curTab(), el = $("#editorTabs"); el.innerHTML = "";
   syncEditorReadOnly(t);
   S.tabs.forEach((x, i) => {
-    const d = document.createElement("div"); d.className = "etab" + (i === S.cur ? " active" : "");
-    d.innerHTML = `<span class="cdot ${S.open.has(x.conn) ? "on" : ""}"></span><span>${esc(x.title)}${isTabDirty(x) ? " ●" : ""}</span><span class="x" title="${esc(tr("閉じる"))}">×</span>`;
+    if (i > 0 && S.tabs[i - 1].pinned === true && x.pinned !== true) {
+      const divider = document.createElement("span"); divider.className = "tab-pin-divider"; divider.setAttribute("aria-hidden", "true"); el.appendChild(divider);
+    }
+    const status = queryTabStatus(x);
+    const d = document.createElement("div"); d.className = "etab" + (i === S.cur ? " active" : "") + (status ? ` tab-${status}` : "");
+    const tabEnvironment = typeof VeqSqlConnectionColors === "undefined" ? null : VeqSqlConnectionColors.get(x.conn);
+    if (tabEnvironment) { d.className += " connection-colored"; d.style?.setProperty("--connection-tab-color", tabEnvironment.color); }
+    d.title = status ? tr({running:"実行中",warning:"警告あり",error:"エラーあり"}[status]) : "";
+    const defaultNumber = tabQueryNumber(x);
+    const displayTitle = defaultNumber !== null ? queryTitle(defaultNumber) : x.kind === "macro" && !x.file && !x.filePath && ["マクロ","Macro"].includes(x.title) && typeof SafeSqlI18n !== "undefined" ? SafeSqlI18n.translate("macro_new_tab") : x.title;
+    d.innerHTML = `<span class="cdot ${S.open.has(x.conn) ? "on" : ""}"></span>${x.kind === "macro" ? `<span class="macro-tab-mark" aria-label="${esc(SafeSqlI18n.translate("macro_new_tab"))}">M</span>` : ""}${x.pinned === true ? '<svg class="tab-pin" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 2h5l-1 4 2 2v1H4V8l2-2V2Zm2 7v5" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-linecap="round"/></svg>' : ""}<span>${esc(displayTitle)}${isTabDirty(x) ? " ●" : ""}</span><button type="button" class="tab-menu" aria-label="${esc(SafeSqlI18n.translate("query_tab_menu"))}">⋮</button><span class="x" title="${esc(tr("閉じる"))}">×</span>`;
+    bindQueryTab(d, x);
     d.onclick = (e) => (e.target.classList.contains("x") ? requestCloseTab(i) : selectTab(i)); el.appendChild(d);
   });
   const c = conn(t.conn), on = S.open.has(t.conn), inTx = S.tx.has(t.conn), unknown = S.txUncertain.has(t.conn);
-  $("#connChip").innerHTML = c ? `<span class="dotc ${on ? "on" : ""}"></span>${esc(c.name)}<span class="tag">${esc(KIND_LABEL[c.kind] ?? c.kind)}</span>${ICON.chev.replace('width="10" height="10"', 'width="10" height="10" style="transform:rotate(90deg)"')}` : `${esc(tr("接続先を選択"))}${ICON.chev.replace('width="10" height="10"', 'width="10" height="10" style="transform:rotate(90deg)"')}`;
+  if (typeof updateReadOnlyProtectionNotice === "function") updateReadOnlyProtectionNotice(c);
+  const selectedEnvironment = c && typeof VeqSqlConnectionColors !== "undefined" ? VeqSqlConnectionColors.get(c.id) : null;
+  const frameColor = selectedEnvironment && VeqSqlConnectionColors.color(selectedEnvironment.color);
+  if (frameColor) {
+    const rgb = [1, 3, 5].map(offset => parseInt(frameColor.slice(offset, offset + 2), 16)).join(", ");
+    document.documentElement?.style?.setProperty("--connection-frame-rgb", rgb);
+  } else document.documentElement?.style?.removeProperty("--connection-frame-rgb");
+  document.body?.classList?.toggle("connection-frame-colored", !!frameColor);
+  const selectedColorLabel = selectedEnvironment && typeof SafeSqlI18n !== "undefined" ? SafeSqlI18n.translate(`connection_color_${selectedEnvironment.category}`) : "";
+  const selectedSwatch = selectedEnvironment ? `<span class="connection-color-swatch" style="--connection-color:${selectedEnvironment.color}" title="${esc(selectedColorLabel)}" aria-label="${esc(selectedColorLabel)}"></span>` : "";
+  $("#connChip").innerHTML = c ? `${selectedSwatch}<span class="dotc ${on ? "on" : ""}"></span>${esc(c.name)}<span class="tag">${esc((/VeqSQL Access Direct/i.test(c.odbc_conn_str||"") ? "Access" : /VeqSQL Oracle Direct/i.test(c.odbc_conn_str||"") ? "Oracle" : KIND_LABEL[c.kind] ?? c.kind))}</span>${ICON.chev.replace('width="10" height="10"', 'width="10" height="10" style="transform:rotate(90deg)"')}` : `${esc(tr("接続先を選択"))}${ICON.chev.replace('width="10" height="10"', 'width="10" height="10" style="transform:rotate(90deg)"')}`;
   $("#connChip").disabled = runningTabs.has(t);
   $("#btnSaveFile").disabled = savingTabs.has(t);
   const federatedBusy = S.federatedBusy?.has(t.conn);
-  $("#btnRun").disabled = $("#btnRunCurrent").disabled = !c || runningTabs.has(t) || unknown || federatedBusy;
-  $("#btnBegin").disabled = !on || inTx || unknown || federatedBusy; $("#btnCommit").disabled = !on || !inTx || unknown || federatedBusy; $("#btnRollback").disabled = !on || (!inTx && !unknown) || federatedBusy;
+  $("#btnRun").disabled = !c || runningTabs.has(t) || unknown || federatedBusy;
+  $("#btnCommit").disabled = !on || !inTx || unknown || federatedBusy; $("#btnRollback").disabled = !on || (!inTx && !unknown) || federatedBusy;
   $("#toolbar").classList.toggle("tx", inTx || unknown); $("#txBadge").classList.toggle("hidden", !inTx && !unknown); $("#stTx").classList.toggle("hidden", !inTx && !unknown);
   $("#txBadge .lbl").textContent = typeof SafeSqlI18n === "undefined" ? (unknown ? "接続状態不明" : "未コミット") : SafeSqlI18n.translate(unknown ? "transaction_unknown" : "uncommitted");
-  $("#stTx").textContent = unknown ? (typeof SafeSqlI18n === "undefined" ? "● 接続状態不明" : `● ${SafeSqlI18n.translate("transaction_unknown")}`) : "● TRANSACTION";
+  $("#stTx").textContent = unknown ? (typeof SafeSqlI18n === "undefined" ? "● 接続状態不明" : `● ${SafeSqlI18n.translate("transaction_unknown")}`) : (typeof SafeSqlI18n === "undefined" ? "● トランザクション" : `● ${SafeSqlI18n.translate("transaction")}`);
   $("#stConn").innerHTML = `<i class="dot ${on ? "on" : ""}"></i>${c ? esc(c.name) + (on ? "" : esc(tr("（未接続）"))) : esc(tr("未接続"))}`;
   updateResultSafety(t);
+  globalThis.VeqSqlMacroTabs?.render?.(t);
   if (typeof updateRunProgress === "function") updateRunProgress();
 }
 $("#btnNewTab").onclick = () => newTab("", "", S.activeConn);
 $("#btnOpenFile").onclick = () => chooseAndOpenFiles();
 $("#btnSaveFile").onclick = () => saveTabFile(curTab());
+$("#btnProfileBackup").onclick = () => manageProfileBackup(false);
+$("#btnProfileRestore").onclick = () => manageProfileBackup(true);
+async function manageProfileBackup(restore) {
+  $("#fileMenu").open = false;
+  if (!T) return;
+  const controls = [$("#btnProfileBackup"), $("#btnProfileRestore")];
+  if (controls.some(button => button.disabled)) return;
+  controls.forEach(button => { button.disabled = true; });
+  try {
+    await flushWorkspace();
+    const english = SafeSqlI18n.getLanguage() === "en";
+    const finished = await invoke(restore ? "stage_profile_restore" : "export_profile_backup", { english, language:SafeSqlI18n.getLanguage() });
+    if (finished) { const key=restore ? "profile_restore_pending" : "profile_backup_done"; setMsg(SafeSqlI18n.translate(key), false, true, {key}); }
+  } catch (error) {
+    const detail = error?.message || String(error);
+    setMsg(`${SafeSqlI18n.translate("profile_backup_error")} ${languageAwareError(error)}`, true, true, {key:"profile_backup_error",detail});
+  } finally {
+    controls.forEach(button => { button.disabled = false; });
+  }
+}
+function languageAwareError(error) {
+  return SafeSqlI18n.translateText(error?.message || String(error));
+}
 for (const id of ["#btnOpenFile", "#btnSaveFile"]) $(id).addEventListener("click", () => { $("#fileMenu").open = false; });
 document.addEventListener("pointerdown", (event) => { const menu = $("#fileMenu"); if (menu.open && !menu.contains(event.target)) menu.open = false; });
 document.addEventListener("keydown", (event) => { if (event.key === "Escape") $("#fileMenu").open = false; });
 $("#btnRestoreTab").onclick = (event) => {
   const rect = event.currentTarget.getBoundingClientRect(); $("#fileMenu").open = false;
   const tabs = closedWorkspaceTabs.slice().reverse();
-  showMenu(rect.left, rect.bottom + 6, tabs.length ? tabs.map((tab, i) => ({ label: tab.title, raw: true, fn: () => {
-    const index = closedWorkspaceTabs.length - 1 - i; const restored = closedWorkspaceTabs.splice(index, 1)[0];
-    saveEditor(); S.tabs.push({ ...restored, id: ++S.seq, file: null, outcomes: [], rtab: 0 }); S.cur = S.tabs.length - 1;
-    loadEditor(); renderChrome(); renderResults();
-  } })) : [{ hd: "閉じたタブはありません" }]);
+  showMenu(rect.left, rect.bottom + 6, tabs.length ? tabs.map((tab) => ({ dataText: tab.title, fn: () => restoreClosedTab(tab) })) : [{ headingKey: "menu_no_closed_tabs" }]);
 };
 $("#btnRecentFiles").onclick = async (event) => {
   if (!T) return setMsg("ファイル操作はアプリ版で利用できます", true);
   try {
     const rect = event.currentTarget.getBoundingClientRect(); $("#fileMenu").open = false; const paths = await invoke("recent_files");
-    showMenu(rect.left, rect.bottom + 6, paths.length ? paths.map((path, index) => ({ label: path, raw: true, fn: async () => { try { await openSelectedFiles([await invoke("choose_recent_file", { index, expectedPath: path })]); } catch (error) { setMsg(error?.message || String(error), true); } } })) : [{ hd: "履歴はありません" }]);
+    showMenu(rect.left, rect.bottom + 6, paths.length ? paths.map((path, index) => ({ dataText: path, fn: async () => { try { await openSelectedFiles([await invoke("choose_recent_file", { index, expectedPath: path })]); } catch (error) { setMsg(error?.message || String(error), true); } } })) : [{ headingKey: "menu_no_recent_files" }]);
   } catch (error) { setMsg(error?.message || String(error), true); }
 };
 $("#fileEncoding").onchange = (event) => { const tab = curTab(); tab.encoding = event.target.value; tab.bom = tab.encoding.startsWith("utf16") ? true : tab.encoding === "shift_jis" ? false : !!tab.bom; renderChrome(); };
@@ -628,14 +1117,23 @@ $("#connChip").onclick = (e) => {
   const tab = curTab();
   if (runningTabs.has(tab)) return;
   const r = e.currentTarget.getBoundingClientRect();
-  showMenu(r.left, r.bottom + 6, [{ hd: "このクエリの接続先" }, ...S.conns.map((c) => ({ label: `${S.open.has(c.id) ? "● " : "○ "}${c.name}　${KIND_LABEL[c.kind]}`, fn: async () => { if (runningTabs.has(tab) || !S.tabs.includes(tab)) return; tab.conn = c.id; S.activeConn = c.id; if (tab === curTab() && typeof paintEditor === "function") paintEditor(); renderChrome(); await connectConn(c.id); S.exp.add(pk(c.id, [])); await loadKids(c.id, []); } }))]);
+  const entry = c => ({ dataText: `${S.open.has(c.id) ? "● " : "○ "}${c.name}　${/VeqSQL Access Direct/i.test(c.odbc_conn_str||"") ? "Access" : /VeqSQL Oracle Direct/i.test(c.odbc_conn_str||"") ? "Oracle" : KIND_LABEL[c.kind]}`, fn: async () => { if (runningTabs.has(tab) || !S.tabs.includes(tab)) return; tab.conn = c.id; S.activeConn = c.id; if (tab === curTab() && typeof paintEditor === "function") paintEditor(); renderChrome(); await connectConn(c.id); S.exp.add(pk(c.id, [])); await loadKids(c.id, []); } });
+  const folders=typeof connectionFolders === "undefined" ? [] : connectionFolders, assignments=typeof connectionFolderAssignments === "undefined" ? {} : connectionFolderAssignments;
+  const groups=folders.flatMap(folder=>{const entries=S.conns.filter(c=>assignments[c.id]===folder.id).map(entry);return entries.length?[{headingText:folder.name},...entries]:[];});
+  const ids=new Set(folders.map(f=>f.id));
+  const unfiled=S.conns.filter(c=>!ids.has(assignments[c.id])).map(entry);
+  showMenu(r.left, r.bottom + 6, [{ headingKey: "query_connection" }, ...groups, ...(groups.length && unfiled.length ? [{headingKey:"connection_folder_unfiled"}] : []), ...unfiled]);
 };
 
 // ---------------- SQL解析（文の範囲・パラメータ） ----------------
 // 文字列・コメントを空白に置換（文字数は保つ）。
-const maskSql = (src, postgres = false, mssql = false, mysql = false) => {
-  if (mysql) return src.replace(/#[^\n]*|--[^\n]*|\/\*[\s\S]*?(?:\*\/|$)|'(?:\\[\s\S]|''|[^'\\])*'?|"(?:\\[\s\S]|""|[^"\\])*"?|`(?:``|[^`])*`?/g, (m) => m.replace(/[^\n]/g, " "));
-  if (!postgres && !mssql) return src.replace(/--[^\n]*|\/\*[\s\S]*?(?:\*\/|$)|'(?:[^']|'')*'?|"(?:[^"]|"")*"?|`[^`]*`?/g, (m) => m.replace(/[^\n]/g, " "));
+const maskSql = (src, postgres = false, mssql = false, mysql = false, lineComment) => {
+  const maskToken = (token, offset) => {
+    if (token.startsWith("--")) lineComment?.(token, offset);
+    return token.replace(/[^\n]/g, " ");
+  };
+  if (mysql) return src.replace(/#[^\n]*|--[^\n]*|\/\*[\s\S]*?(?:\*\/|$)|'(?:\\[\s\S]|''|[^'\\])*'?|"(?:\\[\s\S]|""|[^"\\])*"?|`(?:``|[^`])*`?/g, maskToken);
+  if (!postgres && !mssql) return src.replace(/--[^\n]*|\/\*[\s\S]*?(?:\*\/|$)|'(?:[^']|'')*'?|"(?:[^"]|"")*"?|`[^`]*`?/g, maskToken);
   const out = src.split("");
   const tokens = postgres
     ? /(?<![\p{L}\p{N}_$])(\$(?:[\p{L}_][\p{L}\p{N}_]*)?\$)[\s\S]*?(?:\1|$)|--[^\n]*|\/\*|(?<![\p{L}\p{N}_$])[eE]'(?:\\[\s\S]|''|[^'\\])*'?|'(?:[^']|'')*'?|"(?:[^"]|"")*"?/gu
@@ -652,6 +1150,7 @@ const maskSql = (src, postgres = false, mssql = false, mysql = false) => {
       }
       tokens.lastIndex = end;
     }
+    if (match[0].startsWith("--")) lineComment?.(match[0], match.index);
     for (let i = match.index; i < end; i++) if (out[i] !== "\n") out[i] = " ";
   }
   return out.join("");
@@ -661,6 +1160,48 @@ function findParams(sql, postgres = false, mssql = false, mysql = false) {
   const m = maskSql(sql, postgres, mssql, mysql), re = /(?<![:\w]):([A-Za-z_\u0080-￿][\w\u0080-￿]*)/g, seen = []; let x;
   while ((x = re.exec(m))) if (!seen.includes(x[1])) seen.push(x[1]);
   return seen;
+}
+// Script-wide declarations are comments. Strip them from the SQL sent to the driver.
+function inlineParameters(editorSql, sql, start, postgres, mssql, mysql) {
+  const values = new Map(), ranges = [];
+  const invalid = (name) => {
+    throw new Error(typeof SafeSqlI18n === "undefined" ? "SQL内のパラメーター宣言が正しくありません (" + name + ")"
+      : SafeSqlI18n.translate("inline_parameter_invalid", {name}));
+  };
+  const comments = [];
+  const masked = maskSql(editorSql, postgres, mssql, mysql, (comment, offset) => comments.push([comment, offset]));
+  const firstCode = masked.search(/\S/);
+  for (const [comment, offset] of comments) {
+    if (firstCode >= 0 && offset > firstCode) break;
+    if (!/^--[ \t]*@param\b/i.test(comment)) continue;
+    const match = /^--[ \t]*@param[ \t]+([A-Za-z_\u0080-\uFFFF][\w\u0080-\uFFFF]*)(?:[ \t]+(text|int|float|bool|date|datetime|null))?[ \t]*=[ \t]*(.*)$/iu.exec(comment.trimEnd());
+    if (!match) return invalid("@param");
+    const [, name, explicit, literal] = match;
+    if (values.has(name)) return invalid(name);
+    let type = explicit?.toLowerCase(), value;
+    if (/^-?\d+(?:\.\d+)?(?:e[+-]?\d+)?$/i.test(literal)) {
+      const integer = /^-?\d+$/.test(literal);
+      type ||= integer ? "int" : "float";
+      if (type !== "float" && !(type === "int" && integer)) return invalid(name);
+      value = literal;
+    } else {
+      let parsed;
+      try { parsed = JSON.parse(literal); } catch { return invalid(name); }
+      if (parsed === null && (!type || type === "null")) [type, value] = ["null", null];
+      else if (typeof parsed === "boolean" && (!type || type === "bool")) [type, value] = ["bool", literal];
+      else if (typeof parsed === "string" && (!type || ["text", "date", "datetime"].includes(type))) {
+        type ||= "text"; value = parsed;
+      } else return invalid(name);
+    }
+    values.set(name, {name, type, value});
+    ranges.push([offset, offset + comment.length]);
+  }
+  let sanitized = sql;
+  for (const [a,b] of ranges.reverse()) {
+    const lo = Math.max(0, a - start), hi = Math.min(sql.length, b - start);
+    if (lo < hi) sanitized = sanitized.slice(0, lo) + " ".repeat(hi - lo) + sanitized.slice(hi);
+  }
+  return {sql:sanitized, values};
 }
 // カーソル位置の1文の範囲 [開始, 終了)。`;` は文字列・コメント外のものだけで区切る。
 function statementAt(src, pos, postgres = false, mssql = false, mysql = false) {
@@ -678,7 +1219,11 @@ function statementAt(src, pos, postgres = false, mssql = false, mysql = false) {
 }
 
 // ---------------- パラメータ入力 ----------------
-const PTYPES = [["text", "文字列"], ["int", "整数"], ["float", "小数"], ["date", "日付"], ["datetime", "日時"], ["bool", "真偽"], ["null", "NULL"]];
+function invalidParam(type, value) {
+  const v = value.trim();
+  return type === "int32" ? !/^-?\d+$/.test(v) || Number(v) < -2147483648 || Number(v) > 2147483647 : type === "int" ? !/^-?\d+$/.test(v) : type === "float" ? v === "" || isNaN(Number(v)) : type === "bool" ? !/^(true|false|1|0)$/i.test(v) : false;
+}
+const PTYPES = [["text", "文字列"], ["int", "整数"], ["int32", "整数（32bit）"], ["float", "小数"], ["date", "日付"], ["datetime", "日時"], ["bool", "真偽"], ["null", "NULL"]];
 const pdlg = $("#paramDlg"), pform = $("#paramForm");
 const asParams = (t, names) => names.map((n) => ({ name: n, type: t.params[n].type, value: t.params[n].type === "null" ? null : t.params[n].value }));
 // forRun=true: 実行前の確認。false: ツールバーから値だけ保存。キャンセル時は null。
@@ -689,7 +1234,7 @@ function askParams(t, names, forRun) {
   return new Promise((resolve) => {
     $("#paramRows").innerHTML = names.map((n) => {
       const p = t.params[n] || { type: "text", value: "" };
-      return `<div class="prow"><code title=":${esc(n)}">:${esc(n)}</code><select data-n="${esc(n)}">${PTYPES.map(([k, l]) => `<option value="${k}" ${k === p.type ? "selected" : ""}>${esc(tr(l))}</option>`).join("")}</select><input data-n="${esc(n)}" value="${esc(p.value ?? "")}" ${p.type === "null" ? "disabled" : ""} autocomplete="off" placeholder="${p.type === "date" ? "2026-11-19" : p.type === "datetime" ? "2026-11-19 10:00:00" : ""}"></div>`;
+      return `<div class="prow"><code dir="ltr" title=":${esc(n)}">:${esc(n)}</code><select data-n="${esc(n)}">${PTYPES.map(([k, l]) => `<option value="${k}" ${k === p.type ? "selected" : ""}>${esc(tr(l))}</option>`).join("")}</select><input dir="auto" data-n="${esc(n)}" value="${esc(p.value ?? "")}" ${p.type === "null" ? "disabled" : ""} autocomplete="off" placeholder="${p.type === "date" ? "2026-11-19" : p.type === "datetime" ? "2026-11-19 10:00:00" : ""}"></div>`;
     }).join("");
     $("#paramRows").querySelectorAll("select").forEach((sel) => (sel.onchange = () => { const i = sel.nextElementSibling; i.disabled = sel.value === "null"; if (sel.value === "null") i.value = ""; }));
     $("#paramAuto").checked = !!t.autoParams; $("#paramOk").textContent = tr(forRun ? "実行" : "保存"); $("#paramErr").textContent = "";
@@ -698,7 +1243,7 @@ function askParams(t, names, forRun) {
       e.preventDefault(); const next = {};
       for (const n of names) {
         const type = pform.querySelector(`select[data-n="${CSS.escape(n)}"]`).value, value = pform.querySelector(`input[data-n="${CSS.escape(n)}"]`).value;
-        const bad = type === "int" ? !/^-?\d+$/.test(value.trim()) : type === "float" ? value.trim() === "" || isNaN(Number(value)) : type === "bool" ? !/^(true|false|1|0)$/i.test(value.trim()) : false;
+        const bad = invalidParam(type, value);
         if (bad) {
           const label = tr(PTYPES.find((x) => x[0] === type)[1]);
           $("#paramErr").textContent = typeof SafeSqlI18n === "undefined" ? `:${n} の値が「${label}」として正しくありません` : SafeSqlI18n.translate("param_invalid", {name:n, type:label});
@@ -716,8 +1261,10 @@ const isPostgresTab = () => conn(curTab()?.conn)?.kind === "postgres";
 // AccessもSQL Serverと同じく角括弧で囲まれた識別子を使用する。
 const isMssqlTab = () => conn(curTab()?.conn)?.kind === "mssql" || identifierDialect(curTab()?.conn) === "access";
 const isMysqlTab = () => conn(curTab()?.conn)?.kind === "mysql";
-$("#btnParams").onclick = () => { const names = findParams(editor.value, isPostgresTab(), isMssqlTab(), isMysqlTab()); if (names.length) guard(() => askParams(curTab(), names, false)); };
-function updateParamBadge() { const n = findParams(editor.value, isPostgresTab(), isMssqlTab(), isMysqlTab()).length, b = $("#pCnt"); b.textContent = n; b.classList.toggle("hidden", !n); $("#btnParams").disabled = !n; }
+function openParamSettings() {
+  const names = findParams(editor.value, isPostgresTab(), isMssqlTab(), isMysqlTab());
+  if (names.length) return guard(() => askParams(curTab(), names, false));
+}
 
 // ---------------- 実行・結果 ----------------
 const runActivity = new WeakMap();
@@ -729,13 +1276,15 @@ function setRunPhase(tab, phase, executionId) {
 }
 function updateRunProgress() {
   const state = runActivity.get(curTab());
-  const english = typeof SafeSqlI18n !== "undefined" && SafeSqlI18n.getLanguage() === "en";
+  const translate = (key, fallback, values) => typeof SafeSqlI18n === "undefined" ? fallback : SafeSqlI18n.translate(key, values);
   const phase = state && typeof SafeSqlI18n !== "undefined" ? SafeSqlI18n.translateText(state.phase) : state?.phase;
-  const statement = state?.statementIndex ? `${english ? `Statement ${state.statementIndex}` : `${state.statementIndex}文目`}: ${state.statementKind || "SQL"}` : state?.kind ? `${english ? "First" : "先頭"}: ${state.kind}` : "";
-  const stages = english ? {loading:"Copying source data", indexing:"Building temporary indexes", querying:"Querying temporary SQLite", applying:"Applying to target database"} : {loading:"接続先からデータを取込中", indexing:"一時インデックスを作成中", querying:"一時SQLiteで検索中", applying:"更新先DBへ反映中"};
-  const stage = stages[state?.federatedStage] || "";
-  $("#runProgress").textContent = state ? `${statement ? `${statement} / ` : ""}${stage ? `${stage} / ` : ""}${phase}（${Math.floor((Date.now() - state.started) / 1000)}${english ? "s" : "秒"}）` : "";
-  $("#btnStop").disabled = !state || state.phase !== "SQL実行・結果待ち" || state.stopping;
+  const statement = state?.statementIndex ? translate("run_statement", `${state.statementIndex}文目: ${state.statementKind || "SQL"}`, {index:state.statementIndex, kind:state.statementKind || "SQL"}) : state?.kind ? translate("run_first", `先頭: ${state.kind}`, {kind:state.kind}) : "";
+  const stages = {loading:["run_loading","接続先からデータを取込中"], indexing:["run_indexing","一時インデックスを作成中"], querying:["run_querying","一時SQLiteで検索中"], applying:["run_applying","更新先DBへ反映中"]};
+  const stageInfo = stages[state?.federatedStage], stage = stageInfo ? translate(stageInfo[0], stageInfo[1]) : "";
+  const detail = `${statement ? `${statement} / ` : ""}${stage ? `${stage} / ` : ""}${phase}`;
+  const seconds = state ? Math.floor((Date.now() - state.started) / 1000) : 0;
+  $("#runProgress").textContent = state ? translate("run_elapsed", `${detail}（${seconds}秒）`, {phase:detail, seconds}) : "";
+  $("#btnStop").disabled = !state || (state.phase !== "SQL実行・結果待ち" && !(state.phase === "実行準備中" && state.cancelMetadataWait)) || state.stopping;
   $("#btnForceStop").hidden = !(state?.canForce && state.phase === "停止要求中");
   $("#btnForceStop").disabled = !state?.canForce || !!state.forcePending;
 }
@@ -779,6 +1328,9 @@ function finishRunPhase(tab) {
 }
 $("#btnStop").onclick = async () => {
   const tab = curTab(), state = runActivity.get(tab); if (!state || state.stopping) return;
+  if (state.phase === "実行準備中" && state.cancelMetadataWait) {
+    state.stopping = true; state.cancelMetadataWait(); updateRunProgress(); return;
+  }
   state.stopping = true; setRunPhase(tab, "停止要求中");
   try { const scope = await invoke("cancel_sql", { id: tab.conn, executionId: state.executionId }); if (runActivity.get(tab) === state && state.phase === "停止要求中") { if (scope === "database_failed") { const message = "停止要求に失敗しました。SQLの終了を待っています"; setRunPhase(tab, message); setMsg(message, true); } else if (scope === "after_statement") { const message = state.federated ? "停止を要求しました。処理中の呼び出しが終了するまで待っています" : "現在のSQLは停止できません。終了後に後続SQLを中止します"; setRunPhase(tab, message); setMsg(message, true); } else { setMsg("停止を要求しました。SQLの終了と接続状態の確認を待っています"); if (scope === "database") { if (state.federated) await refreshFederatedForce(tab, state); else { const available = await invoke("can_force_experimental_sql", {id:tab.conn, executionId:state.executionId}).catch(() => false); if (runActivity.get(tab) === state && state.phase === "停止要求中") { state.canForce = available === true; updateRunProgress(); } } } } } }
   catch (error) { if (runActivity.get(tab) !== state || state.phase !== "停止要求中") return; state.stopping = false; setRunPhase(tab, "SQL実行・結果待ち"); setMsg(error?.message || String(error), true); }
@@ -791,7 +1343,7 @@ $("#btnForceStop").onclick = () => {
   if (state.federated && !target) return;
   if (dlg.open) return;
   const targetLabel = $("#forceStopTarget");
-  if (targetLabel) { targetLabel.hidden = !target; if (target) { const name = typeof S !== "undefined" ? S.conns.find(c => c.id === target.source_id)?.name : null; const english = typeof SafeSqlI18n !== "undefined" && SafeSqlI18n.getLanguage() === "en"; targetLabel.textContent = `${english ? "Connection" : "対象接続"}: ${name || target.source_id}`; } }
+  if (targetLabel) { targetLabel.hidden = !target; if (target) { const name = (typeof S !== "undefined" ? S.conns.find(c => c.id === target.source_id)?.name : null) || target.source_id; targetLabel.textContent = typeof SafeSqlI18n === "undefined" ? `対象接続: ${name}` : SafeSqlI18n.translate("force_target_connection", {name}); } }
   state.forceDialog = true;
   const close = () => { state.forceDialog = false; if (dlg.open) dlg.close(); };
   $("#forceStopCancel").onclick = close;
@@ -831,11 +1383,29 @@ async function receiveResultChunks(result) {
 }
 // mode: "all" = すべて（▶ / F5） / "sel" = 選択範囲だけ（選択が無ければカーソル位置の1文） / "stmt" = カーソル位置の1文
 async function run(mode) {
-  const t = curTab(); if (!t.conn) return setMsg("接続先を選択してください", true);
-  const federated = !!$("#federatedMode")?.checked;
-  if (federated && mode === "explain") return setMsg("複数DB結合の実行計画には対応していません", true);
-  const compareAfterRun = mode !== "explain" && !!$("#autoCompare")?.checked;
+  const t = curTab();
+  if (t?.kind && t.kind !== "sql") {
+    if (t.kind === "macro" && globalThis.VeqSqlMacroTabs?.validate) return globalThis.VeqSqlMacroTabs.validate();
+    return setMsg(typeof SafeSqlI18n === "undefined" ? "マクロをSQLとして実行できません" : SafeSqlI18n.translate("macro_sql_blocked"), true, false, {key:"macro_sql_blocked"});
+  }
+  if (!t.conn) return setMsg("接続先を選択してください", true);
+  const compareAfterRun = mode === "compare";
   const cid = t.conn;
+  const protectFailedAutomaticComparison = async (result) => {
+    if (!result?.automatic_comparisons?.length) return;
+    S.txUncertain?.add(cid);
+    if (!result.comparison_session || !result.comparison_token) return;
+    try {
+      const remaining = await invoke("failed_comparison_requires_rollback", {id:cid, sessionInstance:result.comparison_session, token:result.comparison_token});
+      if (typeof remaining === "boolean") {
+        remaining ? S.tx.add(cid) : S.tx.delete(cid);
+        S.txUncertain?.delete(cid);
+        const outcome=t.outcomes?.[0];
+        if (outcome?.status === "err") outcome.message += ` / ${typeof SafeSqlI18n === "undefined" ? "ロールバックしました" : SafeSqlI18n.translateText("ロールバックしました")}`;
+      }
+    }
+    catch (error) { console.error("comparison protection could not be confirmed", error); }
+  };
   if (S.federatedBusy?.has(cid)) return setMsg("同じ接続で別のSQLが実行中です", true);
   if (S.txUncertain?.has(cid)) return setMsg("接続状態が不明です。SQLの結果を確認し、ロールバックまたは手動で切断してください", true);
   const executionId = `${Date.now()}-${Math.random()}`;
@@ -847,38 +1417,140 @@ async function run(mode) {
   let loadTreeAfterRun = false;
   let federatedSources = [], federatedReserved = false;
   if (typeof setRunPhase === "function") setRunPhase(t, "実行準備中", executionId);
-  if (federated && typeof setFederatedRun === "function") setFederatedRun(t);
   renderChrome();
   try {
-  const v = editor.value, postgres = !federated && isPostgresTab(), mssql = !federated && isMssqlTab(), mysql = !federated && isMysqlTab(); let sql = v, what = "すべて";
-  if ((mode === "sel" || mode === "explain") && editor.selectionStart !== editor.selectionEnd) { sql = v.slice(editor.selectionStart, editor.selectionEnd); what = "選択範囲"; }
-  else if (mode === "sel" || mode === "stmt" || mode === "explain") { const [a, b] = statementAt(v, editor.selectionStart, postgres, mssql, mysql); sql = v.slice(a, b); what = "カーソル位置の1文"; }
+  const v = editor.value;
+  let postgres = isPostgresTab(), mssql = isMssqlTab(), mysql = isMysqlTab();
+  let sql = v, start = 0, what = "すべて";
+  if ((mode === "sel" || mode === "explain") && editor.selectionStart !== editor.selectionEnd) { start = editor.selectionStart; sql = v.slice(start, editor.selectionEnd); what = "選択範囲"; }
+  else if (mode === "sel" || mode === "stmt" || mode === "explain") { const [a, b] = statementAt(v, editor.selectionStart, postgres, mssql, mysql); start = a; sql = v.slice(a, b); what = "カーソル位置の1文"; }
   if (!maskSql(sql, postgres, mssql, mysql).trim()) return setMsg("実行するSQLがありません", true);
+  const preparationError = (message) => {
+    if (t.conn !== cid) return setMsg("接続先が変更されたため実行を中止しました", true);
+    t.outcomes = [{status:"err", message, statement:sql, connectionId:cid}];
+    t.rtab = 0;
+    t.evidenceIndex = null;
+    t.gridSelection = null;
+    t.logActive = true;
+    setMsg(message, true);
+    if (curTab() === t && typeof renderResults === "function") renderResults();
+  };
+  const foldedSql = sql.toLowerCase();
+  if (S.conns?.some(c => {
+    const name = c.name?.toLowerCase();
+    return name && (foldedSql.includes(name) || foldedSql.includes(name.replaceAll('"', '""')));
+  })) {
+    try { federatedSources = await invoke("resolve_federated_sources", {id:cid, sql}); }
+    catch (error) { return preparationError(error?.message || String(error)); }
+  }
+  const federated = federatedSources.length > 0;
+  if (federated && mode === "explain") return preparationError("複数DB結合の実行計画には対応していません");
+  if (federated) {
+    postgres = mssql = mysql = false;
+    if (typeof setFederatedRun === "function") setFederatedRun(t);
+  }
   if (typeof setRunKind === "function") setRunKind(t, maskSql(sql, postgres, mssql, mysql));
   t.sql = v;
-  let params = []; const names = findParams(sql, postgres, mssql, mysql);
-  if (names.length) { params = await askParams(t, names, true); if (!params) return setMsg("実行をキャンセルしました"); }
-  const approvalParameters = JSON.stringify(names.map((name) => t.params?.[name] ?? null));
+  const inline = inlineParameters(v, sql, start, postgres, mssql, mysql);
+  sql = inline.sql;
+  const names = findParams(sql, postgres, mssql, mysql);
+  const missing = names.filter(name => !inline.values.has(name));
+  const manual = missing.length ? await askParams(t, missing, true) : [];
+  if (!manual) return setMsg("実行をキャンセルしました");
+  const entered = new Map(manual.map(param => [param.name, param]));
+  const params = names.map(name => inline.values.get(name) || entered.get(name));
+  const approvalParameters = JSON.stringify(missing.map((name) => t.params?.[name] ?? null));
+  const openSource = async (id) => {
+    const name = S.conns?.find(c => c.id === id)?.name || id;
+    if (typeof setRunPhase === "function") setRunPhase(t, "接続中");
+    if (typeof SafeSqlI18n !== "undefined") setMsg(SafeSqlI18n.translate("connecting_query_source", {name}), false, true, {key:"connecting_query_source",values:{name}});
+    try { await connectConn(id, false); return true; }
+    catch {
+      const message = typeof SafeSqlI18n === "undefined" ? `「${name}」に接続できなかったため、SQLを実行しませんでした。接続先の起動状態と設定を確認してください。` : SafeSqlI18n.translate("query_source_connect_failed", {name});
+      preparationError(message);
+      return false;
+    }
+  };
   await guard(async () => {
     if (t.conn !== cid) return setMsg("接続先が変更されたため実行を中止しました", true);
     if (federated) {
-      federatedSources = await invoke("resolve_federated_sources", {sql});
-      if (t.conn !== cid) return setMsg("接続先が変更されたため実行を中止しました", true);
-      if (!federatedSources.includes(cid)) return setMsg("選択中の接続をSQLに含めてください", true);
-      if (federatedSources.some((id) => !S.open.has(id))) return setMsg("複数DB結合の接続先をすべて接続してください", true);
-      if (federatedSources.some((id) => S.txUncertain?.has(id))) return setMsg("接続状態が不明の接続を含むため結合できません", true);
-      if (federatedSources.some((id) => S.federatedBusy?.has(id) || runningTransactions.has(id) || S.tabs?.some((item) => item !== t && item.conn === id && runningTabs.has(item)))) return setMsg("同じ接続で別のSQLが実行中です", true);
+      if (!federatedSources.includes(cid)) return preparationError("選択中の接続をSQLに含めてください");
+      if (federatedSources.some((id) => S.txUncertain?.has(id))) return preparationError("接続状態が不明の接続を含むため結合できません");
+      if (federatedSources.some((id) => S.busy?.has(id) || S.federatedBusy?.has(id) || runningTransactions.has(id) || S.tabs?.some((item) => item !== t && item.conn === id && runningTabs.has(item)))) return preparationError("同じ接続で別のSQLが実行中です");
       S.federatedBusy ||= new Set();
       federatedSources.forEach((id) => S.federatedBusy.add(id));
       federatedReserved = true;
       renderChrome();
-    } else if (!S.open.has(cid)) { if (typeof setRunPhase === "function") setRunPhase(t, "接続中"); await connectConn(cid); S.exp.add(pk(cid, [])); loadTreeAfterRun = true; }
+      for (const id of federatedSources) {
+        if (!S.open.has(id) && !await openSource(id)) return;
+        if (t.conn !== cid) return setMsg("接続先が変更されたため実行を中止しました", true);
+      }
+    } else if (!S.open.has(cid)) {
+      if (!await openSource(cid)) return;
+      S.exp.add(pk(cid, []));
+      loadTreeAfterRun = true;
+    }
     if (t.conn !== cid) return setMsg("接続先が変更されたため実行を中止しました", true);
+    const metadataState = typeof runActivity === "undefined" ? null : runActivity.get(t);
+    let cancelMetadataWait;
+    const metadataCancelled = new Promise(resolve => { cancelMetadataWait = resolve; });
+    if (metadataState) { metadataState.cancelMetadataWait = cancelMetadataWait; setRunPhase(t, "実行準備中"); }
+    const metadataReady = typeof waitForResultKeyLookup !== "function" || await waitForResultKeyLookup(cid, 5000, metadataCancelled);
+    if (metadataState) metadataState.cancelMetadataWait = null;
+    if (metadataState?.stopping) return setMsg("実行をキャンセルしました");
+    if (!metadataReady) {
+      return preparationError("接続が使用中のためSQLを実行できません。処理の完了後に再試行してください");
+    }
+    if (t.conn !== cid || (S.tabs && !S.tabs.includes(t))) return setMsg("接続先が変更されたため実行を中止しました", true);
     setMsg("実行中…"); $("#btnRun").disabled = true;
     if (typeof setRunPhase === "function") setRunPhase(t, "SQL実行・結果待ち");
     try {
       if (!federated && /\b(?:create|alter|drop|rename|truncate|attach|detach|reindex|vacuum|commit|rollback)\b/i.test(maskSql(sql, postgres, mssql, mysql))) invalidateSchema(cid);
-      let result = await invoke(federated ? "prepare_federated_sql" : mode === "explain" ? "explain_sql" : "run_sql", { id: cid, sql, params, executionId, ...(federated ? {sourceIds:federatedSources} : {}) });
+      const historyKind = federated ? "federated" : mode === "explain" ? "explain"
+        : what === "選択範囲" ? "selection" : what === "カーソル位置の1文" ? "statement" : "all";
+      globalThis.VeqSqlQueryHistory?.record({
+        connectionId: cid, connection: source?.name || "", kind: historyKind, sql,
+      });
+      const reviewChannel = !federated && mode !== "explain" && typeof T !== "undefined" && T?.core?.Channel ? new T.core.Channel() : null;
+      const productionReview = typeof VeqSqlConnectionColors !== "undefined" && VeqSqlConnectionColors.get(cid)?.category === "production";
+      let reviewToken = null, requestFinished = false;
+      if (reviewChannel) reviewChannel.onmessage = async (preview) => {
+        const valid = () => !requestFinished && t.conn === cid && S.tabs.includes(t) &&
+          (curTab() === t ? editor.value : t.sql) === v &&
+          JSON.stringify(missing.map(name => t.params?.[name] ?? null)) === approvalParameters;
+        let confirmed = false;
+        try {
+          if (valid()) {
+            reviewToken = preview.token;
+            setRunPhase(t, "更新内容の確認待ち");
+            confirmed = await confirmFederatedUpdate(preview, valid, cid, productionReview);
+          }
+          if (!requestFinished) {
+            setRunPhase(t, "SQL実行・結果待ち");
+            await invoke("answer_write_review", {
+              id: cid, executionId, token: preview.token,
+              confirmation: confirmed && valid() ? confirmed : null,
+            });
+          }
+        } catch (error) {
+          if (!requestFinished) setMsg(error?.message || String(error), true);
+        }
+      };
+      let result;
+      try {
+        const reviewLimit = reviewChannel && typeof currentReviewLimit !== "undefined" ? currentReviewLimit : null;
+        result = await invoke(federated ? "prepare_federated_sql" : mode === "explain" ? "explain_sql" : "run_sql", {
+          id: cid, sql, params, executionId, ...(!federated && mode !== "explain" ? {tabKind:"sql"} : {}), ...(federated ? {sourceIds:federatedSources} : {}),
+          ...(reviewChannel ? {reviewChannel} : {}),
+          ...(reviewChannel ? {rejectUnverified: storedUnverifiedWritePolicy()} : {}),
+          ...(reviewChannel ? {productionReview} : {}),
+          ...(!federated && mode !== "explain" && reviewChannel ? {automaticWrites: typeof storedAutomaticWriteComparison === "function" ? storedAutomaticWriteComparison() : true} : {}),
+          ...(reviewLimit === null ? {} : {reviewLimit}),
+        });
+      } finally {
+        requestFinished = true;
+        if (reviewToken !== null && $("#federatedConfirmDlg").dataset.nativeToken === reviewToken) $("#federatedConfirmDlg").close();
+      }
       if (federated && result.preview) {
         for (const state of result.connections) {
           state.in_transaction ? S.tx.add(state.id) : S.tx.delete(state.id);
@@ -886,10 +1558,10 @@ async function run(mode) {
         }
         const preview = result.preview;
         try {
-          const unchanged = () => editor.value === v && JSON.stringify(names.map((name) => t.params?.[name] ?? null)) === approvalParameters && t.conn === cid && S.tabs.includes(t);
+          const unchanged = () => editor.value === v && JSON.stringify(missing.map((name) => t.params?.[name] ?? null)) === approvalParameters && t.conn === cid && S.tabs.includes(t);
           if (!unchanged()) return setMsg("SQL・パラメーター・接続先が変わったため反映を中止しました。もう一度実行して確認してください", true);
           if (typeof setRunPhase === "function") setRunPhase(t, "更新内容の確認待ち");
-          const confirmed = await confirmFederatedUpdate(preview);
+          const confirmed = await confirmFederatedUpdate(preview, unchanged, preview.target_id);
           if (!confirmed) return setMsg(preview.rows ? "更新を取り消しました。DBへの反映は行っていません" : "対象は0件です。DBへの反映は行っていません");
           if (!unchanged()) return setMsg("SQL・パラメーター・接続先が変わったため反映を中止しました。もう一度実行して確認してください", true);
           const applyExecutionId = `${executionId}-apply`;
@@ -916,53 +1588,254 @@ async function run(mode) {
         try { await receiveResultChunks(result); }
         catch (error) {
           if (t.conn === cid) { t.outcomes = [{status:"err", message:error?.message || String(error), statement:""}]; t.rtab = 0; t.logActive = true; t.evidenceIndex = null; }
+          await protectFailedAutomaticComparison(result);
           throw error;
         }
       }
       if (typeof setRunPhase === "function") setRunPhase(t, "結果を表示中");
-      if (t.conn !== cid) return setMsg("元の接続先でSQLを実行しましたが、接続先が変更されたため結果を表示しません", true);
+      if (t.conn !== cid) { await protectFailedAutomaticComparison(result); return setMsg("元の接続先でSQLを実行しましたが、接続先が変更されたため結果を表示しません", true); }
+      let writeComparisons;
+      try {
+        writeComparisons = result.automatic_comparisons?.length
+          ? globalThis.VeqSqlAutomaticWriteResults.split(result) : {outcomes:result.outcomes, pairs:[]};
+      } catch (error) {
+        t.outcomes = [{status:"err", message:error?.message || String(error), statement:sql, connectionId:cid}];
+        t.rtab = 0; t.logActive = true; t.evidenceIndex = null; t.gridSelection = null;
+        await protectFailedAutomaticComparison(result);
+        throw error;
+      }
+      result.outcomes = writeComparisons.outcomes;
       const resultMetadata = federated ? {connection:federatedSources.map((id) => S.conns?.find((c) => c.id === id)?.name || id).join(", "), database:"SQLite", kind:"複数DB結合"} : sourceMetadata;
-      t.outcomes = result.outcomes.map((outcome) => ({ ...outcome, ...(mode === "explain" ? {executionPlan: true} : {}), metadata: resultMetadata, connectionId: cid }));
+      t.outcomes = result.outcomes.map((outcome) => ({ ...outcome, ...(mode === "explain" ? {executionPlan: true} : {}), ...(federated ? {federated: true, sourceConnectionIds:federatedSources} : {}), metadata: resultMetadata, connectionId: cid,
+        ...(!federated && mode !== "explain" && outcome.status === "ok" && outcome.result.columns.length ? {refresh: {params, source: resultConnectionKey(source)}} : {}) }));
+      const lastSelect = t.outcomes.findLast((outcome) => selectableResult(outcome, source));
+      if (lastSelect) t.lastSelect = lastSelect;
       t.evidenceIndex = null;
       t.gridSelection = null;
       const bad = t.outcomes.findIndex((o) => o.status === "err"), firstResult = t.outcomes.findIndex((o) => o.status === "ok" && o.result.columns.length); t.rtab = firstResult >= 0 ? firstResult : 0; t.logActive = bad >= 0 || result.transaction_state_uncertain || result.cancel_requested || firstResult < 0;
       if (mode === "explain" && !t.logActive) globalThis.VeqSqlPlanAdvisor?.remember(t.outcomes[firstResult].result, sql, conn(cid)?.kind);
       const postgresStop = result.transaction_state_uncertain && result.cancel_requested && (postgres || (federated && result.connections.some((state) => state.transaction_state_uncertain && S.conns?.some((c) => c.id === state.id && c.kind === "postgres"))));
       setMsg(postgresStop ? "PostgreSQLの停止後はSQLの結果を確認し、接続を切断して再接続してください" : result.transaction_state_uncertain ? "接続またはトランザクション状態を確認できず、後続のSQLを中止しました" : result.cancel_after_statement ? "DB側の停止には非対応です。各SQLの結果とトランザクション状態をログで確認してください" : result.cancel_requested && t.outcomes.some((o) => o.cancelled) ? "停止が完了しました。実行結果ログとトランザクション状態を確認してください" : result.cancel_requested ? "停止要求後にSQLが終了しました。実行結果ログとトランザクション状態を確認してください" : bad >= 0 ? "エラーが発生しました" : `${what}を実行しました（${t.outcomes.length}件${params.length ? `・パラメータ${params.length}個をバインド` : ""}）`, bad >= 0 || result.transaction_state_uncertain || result.cancel_requested);
-      if (compareAfterRun && bad < 0 && !result.transaction_state_uncertain && !result.cancel_requested) await captureComparison(t, cid, params, resultMetadata, postgres, mssql, mysql);
+      if (writeComparisons.pairs.length) {
+        let addedPairs = [];
+        try {
+          addedPairs = await recordAutomaticWriteComparisons(t, cid, writeComparisons.pairs, resultMetadata);
+          if (curTab() === t) renderResults();
+          if (!result.comparison_session || !result.comparison_token) throw new Error("比較結果を確認できません。更新と接続状態を確認してください");
+          await invoke("acknowledge_comparison_delivery", {id:cid, sessionInstance:result.comparison_session, token:result.comparison_token});
+        }
+        catch (error) {
+          removeFailedAutomaticEvidence(addedPairs);
+          if (t.conn === cid && S.tabs.includes(t)) {
+            t.outcomes = [{status:"err", message:error?.message || String(error), statement:sql, connectionId:cid}];
+            t.rtab = 0; t.logActive = true; t.evidenceIndex = null; t.gridSelection = null;
+          }
+          await protectFailedAutomaticComparison(result);
+          throw error;
+        }
+      }
+      if (compareAfterRun && !writeComparisons.pairs.length && bad < 0 && !result.transaction_state_uncertain && !result.cancel_requested) {
+        const accessBefore = !federated && result.in_transaction ? accessComparisonBefore(t.outcomes, source) : [];
+        if (accessBefore.length) await automaticCompare(t, cid, params, resultMetadata, postgres, mssql, mysql, accessBefore, resultLogEntries(t.outcomes));
+        else await captureComparison(t, cid, params, resultMetadata, postgres, mssql, mysql);
+      }
     } finally { renderChrome(); renderResults(); }
   });
+  } catch (error) {
+    setMsg(error?.message || String(error), true);
   } finally {
     if (federatedReserved) federatedSources.forEach((id) => S.federatedBusy?.delete(id));
     runningTabs.delete(t);
     if (typeof finishRunPhase === "function") finishRunPhase(t);
     renderChrome();
+    if (curTab() === t && typeof renderResults === "function") renderResults();
     if (loadTreeAfterRun && S.open.has(cid)) Promise.resolve().then(() => loadKids(cid, [])).catch((error) => setMsg(error?.message || String(error), true));
+  }
+}
+function resultConnectionKey(config) {
+  return JSON.stringify([config?.id, config?.kind, config?.host, config?.port, config?.database, config?.user, config?.odbc_conn_str, config?.read_only, config?.ssl_mode, config?.ssl_root_cert]);
+}
+function selectableResult(outcome, config) {
+  if (!outcome?.refresh || !outcome.statement || outcome.refresh.source !== resultConnectionKey(config)) return false;
+  const kind = config?.kind;
+  return comparisonSelectCandidate(maskSql(outcome.statement, kind === "postgres", kind === "mssql" || kind === "odbc", kind === "mysql"));
+}
+function resultToRefresh(tab) {
+  if (tab.evidenceIndex != null) return evidence.pairs[tab.evidenceIndex]?.refreshOutcome;
+  return tab.logActive ? tab.lastSelect : tab.outcomes[tab.rtab];
+}
+function canRefreshResult(tab) {
+  const id = tab.conn, outcome = resultToRefresh(tab);
+  return S.open.has(id) && !S.txUncertain?.has(id) && !S.federatedBusy?.has(id) && !runningTransactions.has(id)
+    && !S.tabs.some((item) => item.conn === id && runningTabs.has(item))
+    && outcome?.connectionId === id && selectableResult(outcome, conn(id));
+}
+function canFilterResult(outcome) {
+  return outcome?.status === "ok" && !outcome.executionPlan && Array.isArray(outcome.result?.columns)
+    && outcome.result.columns.length > 0 && Array.isArray(outcome.result.rows);
+}
+function applyResultWhere() {
+  const tab = curTab(), outcome = !tab.logActive && tab.evidenceIndex == null ? tab.outcomes[tab.rtab] : null;
+  if (!canFilterResult(outcome)) return;
+  const original = outcome.whereOriginalResult || outcome.result;
+  try {
+    const rows = globalThis.VeqSqlResultFilter.filterRows(original.columns, original.rows, outcome.whereDraft || "");
+    outcome.whereOriginalResult = original;
+    outcome.whereApplied = outcome.whereDraft || "";
+    outcome.result = { ...original, rows };
+    tab.gridSelection = null;
+    renderResults();
+  } catch (error) {
+    setMsg(`${SafeSqlI18n.translate("result_where_invalid")}: ${error.message}`, true);
+  }
+}
+async function refreshResult(options = {}) {
+  const tab = curTab();
+  if (!canRefreshResult(tab)) return;
+  const cid = tab.conn, previous = resultToRefresh(tab), original = tab.outcomes;
+  const where = "";
+  const kind = conn(cid)?.kind;
+  const baseStatement = previous.whereBaseStatement || previous.statement;
+  const masked = maskSql(baseStatement, kind === "postgres", kind === "mssql" || kind === "odbc", kind === "mysql");
+  const maskedWhere = maskSql(where, kind === "postgres", kind === "mssql" || kind === "odbc", kind === "mysql");
+  if (/[;]/.test(maskedWhere) || /\b(?:insert|update|delete|merge|replace|create|alter|drop|truncate|attach|detach|exec|execute|call|grant|revoke)\b/i.test(maskedWhere)) {
+    setMsg(SafeSqlI18n.translate("result_where_select_only"), true); return;
+  }
+  const statement = where.trim() ? globalThis.VeqSqlResultFilter.build(baseStatement, masked, where) : baseStatement;
+  const executionId = `${Date.now()}-${Math.random()}`;
+  runningTabs.add(tab);
+  setRunPhase(tab, "SQL実行・結果待ち", executionId);
+  renderChrome();
+  try {
+    await guard(async () => {
+      globalThis.VeqSqlQueryHistory?.record({
+        connectionId: cid, connection: conn(cid)?.name || "", kind: "refresh", sql: statement,
+      });
+      // Filtering is an explicit new query, not an automatic comparison replay.
+      // Any write review is rejected; no update approval can be granted here.
+      if (!T?.core?.Channel) throw new Error(SafeSqlI18n.translate("result_where_select_only"));
+      const reviewChannel = new T.core.Channel();
+      reviewChannel.onmessage = preview => invoke("answer_write_review", {id:cid, executionId, token:preview.token, confirmation:null});
+      const result = await invoke("run_sql", {id:cid, executionId, sql:statement, params:previous.refresh.params,
+        tabKind:"sql", reviewChannel, rejectUnverified:true});
+      result.in_transaction ? S.tx.add(cid) : S.tx.delete(cid);
+      result.transaction_state_uncertain ? S.txUncertain.add(cid) : S.txUncertain.delete(cid);
+      if (result.transfer_id) await receiveResultChunks(result);
+      const outcome = result.outcomes[0];
+      if (result.transaction_state_uncertain || result.cancel_requested || outcome?.status !== "ok" || !outcome.result.columns.length) {
+        throw new Error(outcome?.message || "SELECTの再実行が完了しませんでした");
+      }
+      if (tab.conn !== cid || tab.outcomes !== original || !S.tabs.includes(tab) || !selectableResult(previous, conn(cid))) return;
+      const refreshed = { ...previous, statement, result: outcome.result, whereBaseStatement:baseStatement, whereApplied:"", whereDraft:"", whereOriginalResult:null };
+      const index = original.indexOf(previous);
+      tab.outcomes = original.slice();
+      tab.rtab = index < 0 ? tab.outcomes.length : index;
+      tab.outcomes[tab.rtab] = refreshed;
+      tab.lastSelect = refreshed;
+      tab.logActive = false;
+      tab.evidenceIndex = null;
+      tab.gridSelection = null;
+      setMsg("SELECT結果を更新しました");
+    });
+  } finally {
+    runningTabs.delete(tab);
+    finishRunPhase(tab);
+    renderChrome();
+    if (curTab() === tab) renderResults();
   }
 }
 function fmtNum(n) { return String(n); }
 
-function confirmFederatedUpdate(preview) {
+let reviewDialogQueue = Promise.resolve();
+function confirmFederatedUpdate(preview, valid = () => true, connectionId = null, productionRequired = null) {
+  const result = reviewDialogQueue.then(() => valid() && showWriteReview(preview, connectionId, productionRequired));
+  reviewDialogQueue = result.catch(() => {});
+  return result;
+}
+
+function showWriteReview(preview, connectionId = null, productionRequired = null) {
   const dialog = $("#federatedConfirmDlg"), input = $("#federatedExpectedRows"), submit = $("#federatedConfirmApply");
   const tr = typeof SafeSqlI18n === "undefined" ? (s) => s : SafeSqlI18n.translateText;
   const operation = preview.operation.toUpperCase();
-  $("#federatedConfirmSummary").textContent = typeof SafeSqlI18n === "undefined" ? `反映先：${preview.target_name} / ${preview.table}　${operation}　対象：${preview.rows}件` : SafeSqlI18n.translate("preview_summary", {target:preview.target_name, table:preview.table, operation, rows:preview.rows});
-  $("#federatedAfterTitle").textContent = tr(preview.operation === "delete" ? "削除対象のキー（先頭50行・50列まで）" : "反映する内容（先頭50行・50列まで）");
+  const destructive = preview.native && preview.rows === null;
+  const unverified = preview.native && preview.unverified === true;
+  dialog.dataset.nativeToken = preview.native ? preview.token : "";
+  $("#federatedConfirmTitle").textContent = typeof SafeSqlI18n === "undefined" ? "実行前確認画面" : SafeSqlI18n.translate("execution_review_title");
+  const progress = $("#federatedStatementProgress");
+  if (progress) {
+    progress.hidden = !preview.native || !(preview.statement_count > 1);
+    progress.textContent = progress.hidden ? "" : (typeof SafeSqlI18n === "undefined"
+      ? "SQL " + preview.statement_index + " / " + preview.statement_count
+      : SafeSqlI18n.translate("execution_review_progress", {current:preview.statement_index, total:preview.statement_count}));
+  }
+  $("#federatedConfirmSummary").textContent = unverified
+    ? preview.target_name + " · " + tr("影響件数は確認できません。")
+    : destructive
+    ? preview.target_name + " / " + operation + " · " + preview.object_names
+    : typeof SafeSqlI18n === "undefined" ? "反映先：" + preview.target_name + " / " + preview.table + "　" + operation + "　対象：" + preview.rows + "件" : SafeSqlI18n.translate("preview_summary", {target:preview.target_name, table:preview.table, operation, rows:preview.rows});
+  const destination = unverified ? preview.target_name : preview.target_name + " / " + (destructive ? preview.object_names : preview.table);
+  $("#reviewDestination").textContent = destination;
+  $("#reviewDestination").title = destination;
+  $("#reviewOperation").textContent = unverified ? "SQL" : operation;
+  $("#reviewCount").textContent = preview.rows === null
+    ? (typeof SafeSqlI18n === "undefined" ? "不明" : SafeSqlI18n.translate("execution_review_unknown"))
+    : (typeof SafeSqlI18n === "undefined" ? String(preview.rows) + "件" : SafeSqlI18n.translate("execution_review_count_value", {rows:preview.rows}));
+  const reason = $("#reviewComparisonReason");
+  if (reason) { reason.hidden = !unverified || !preview.comparison_reason; reason.textContent = reason.hidden ? "" : tr(String(preview.comparison_reason)); reason.title = reason.textContent; }
+  $("#federatedAfterTitle").textContent = preview.native
+    ? (preview.operation === "delete" ? tr("削除後は対象行がなくなります") : tr("変更後の見込み（先頭50行・50列まで）"))
+    : tr(preview.operation === "delete" ? "削除対象のキー（先頭50行・50列まで）" : "反映する内容（先頭50行・50列まで）");
+  // Native UPDATE previews contain the complete old row but only changed
+  // columns in the prediction. Overlay those predictions on the old row so
+  // both tables have identical columns and the same order.
+  let afterResult = preview.native && preview.operation === "delete" ? preview.before : preview.after;
+  if (preview.native && preview.operation === "update" && preview.before && preview.after &&
+      preview.before.rows.length === preview.after.rows.length) {
+    const names = preview.before.columns.map(name => name.toLocaleLowerCase());
+    const positions = preview.after.columns.map(name => names.indexOf(name.toLocaleLowerCase()));
+    if (positions.every(index => index >= 0) && new Set(positions).size === positions.length &&
+        preview.before.rows.every(row => row.length === names.length) &&
+        preview.after.rows.every(row => row.length === positions.length)) {
+      afterResult = {...preview.after, columns: [...preview.before.columns], rows: preview.before.rows.map((row, index) => {
+        const next = [...row];
+        positions.forEach((position, column) => { next[position] = preview.after.rows[index][column]; });
+        return next;
+      })};
+    }
+  }
   const render = (element, result, after) => {
     element.replaceChildren();
-    if (!result || !result.rows.length) { element.textContent = tr(preview.operation === "insert" && !result ? "新規追加" : "対象行はありません"); return; }
+    if (!result || !Array.isArray(result.columns) || !result.columns.length) { element.textContent = tr(preview.operation === "insert" && !result ? "新規追加" : "対象行はありません"); return; }
     const table = document.createElement("table"), head = document.createElement("thead"), header = document.createElement("tr"), body = document.createElement("tbody");
-    for (const name of result.columns) { const cell = document.createElement("th"); cell.textContent = name; header.appendChild(cell); }
+    if (table.style) table.style.minWidth = `${result.columns.length * 160}px`;
+    for (const name of result.columns) { const cell = document.createElement("th"); cell.dir = "auto"; cell.textContent = name; header.appendChild(cell); }
     head.appendChild(header); table.appendChild(head);
+    const shown = (value) => value.t === "Null" ? "NULL" : String(value.v ?? "");
+    if (!result.rows.length) {
+      const row = document.createElement("tr"), cell = document.createElement("td");
+      row.className = "review-empty-row"; cell.colSpan = result.columns.length;
+      cell.textContent = tr("対象行はありません"); row.appendChild(cell); body.appendChild(row);
+    }
     for (const [rowIndex, row] of result.rows.entries()) {
       const tr = document.createElement("tr");
       for (const [columnIndex, value] of row.entries()) {
-        const cell = document.createElement("td"); cell.textContent = value.t === "Null" ? "NULL" : String(value.v ?? "");
-        if (after && preview.operation === "insert") cell.className = "inserted";
+        const cell = document.createElement("td"); cell.dir = "auto"; cell.textContent = shown(value); cell.title = shown(value);
+        if (after && preview.native && preview.operation === "delete") cell.className = "deleted-after";
+        else if (after && preview.operation === "insert") cell.className = "inserted";
         else if (!after && preview.operation === "delete") cell.className = "deleted";
         else if (after && preview.operation === "update" && preview.before) {
           const originalIndex = preview.before.columns.findIndex((column) => column.toLowerCase() === result.columns[columnIndex].toLowerCase());
-          if (originalIndex >= 0 && JSON.stringify(preview.before.rows[rowIndex]?.[originalIndex]) !== JSON.stringify(value)) cell.className = "changed";
+          if (originalIndex >= 0 && JSON.stringify(preview.before.rows[rowIndex]?.[originalIndex]) !== JSON.stringify(value)) {
+            cell.className = "changed";
+            const previous = preview.before.rows[rowIndex]?.[originalIndex];
+            if (previous) {
+              cell.title = shown(previous) + " \u2192 " + shown(value);
+              const oldValue = document.createElement("del"); oldValue.className = "cell-old"; oldValue.textContent = shown(previous);
+              const arrow = document.createElement("span"); arrow.className = "cell-arrow"; arrow.textContent = " \u2192 ";
+              const newValue = document.createElement("ins"); newValue.className = "cell-new"; newValue.textContent = shown(value);
+              cell.replaceChildren(oldValue, arrow, newValue);
+            }
+          }
         }
         tr.appendChild(cell);
       }
@@ -970,18 +1843,59 @@ function confirmFederatedUpdate(preview) {
     }
     table.appendChild(body); element.appendChild(table);
   };
-  render($("#federatedBefore"), preview.before, false); render($("#federatedAfter"), preview.after, true);
-  input.value = ""; input.disabled = preview.rows < 1; submit.disabled = true;
-  $("#federatedConfirmCancel").textContent = tr(preview.rows ? "キャンセル" : "閉じる");
-  input.oninput = () => { submit.disabled = preview.rows < 1 || input.value.trim() !== String(preview.rows); };
+  if (destructive) {
+    const sql = document.createElement("pre"); sql.dir = "ltr";
+    sql.textContent = preview.table;
+    $("#federatedBefore").replaceChildren(sql);
+    $("#federatedAfter").replaceChildren();
+  } else {
+    const beforeResult = preview.operation === "insert" && !preview.before?.rows?.length && afterResult?.columns?.length
+      ? {columns:afterResult.columns, rows:[]} : preview.before;
+    render($("#federatedBefore"), beforeResult, false);
+    render($("#federatedAfter"), afterResult, true);
+  }
+  const beforeGrid = $("#federatedBefore"), afterGrid = $("#federatedAfter");
+  beforeGrid.scrollLeft = afterGrid.scrollLeft = 0;
+  beforeGrid.scrollTop = afterGrid.scrollTop = 0;
+  const pairedRows = preview.native && ["update", "delete"].includes(preview.operation)
+    && preview.before?.rows?.length > 0 && preview.before.rows.length === afterResult?.rows?.length;
+  const syncGrid = (source, target) => {
+    if (target.scrollLeft !== source.scrollLeft) target.scrollLeft = source.scrollLeft;
+    if (pairedRows && target.scrollTop !== source.scrollTop) target.scrollTop = source.scrollTop;
+  };
+  beforeGrid.onscroll = () => syncGrid(beforeGrid, afterGrid);
+  afterGrid.onscroll = () => syncGrid(afterGrid, beforeGrid);
+  $("#federatedAfterDetails").hidden = destructive;
+  const copyTarget = $("#federatedCopyTarget");
+  copyTarget.hidden = !destructive || unverified;
+  copyTarget.onclick = destructive && !unverified ? () => clip(preview.object_names) : null;
+  $("#federatedCountLabel").textContent = unverified
+    ? tr("影響を確認できないことを了承し、RUN と入力して実行")
+    : destructive
+    ? tr("表示された対象名を入力して確認")
+    : tr("対象件数を入力して確認");
+  const expected = unverified ? preview.confirmation : destructive ? preview.object_names : String(preview.rows);
+  input.inputMode = destructive ? "text" : "numeric";
+  input.value = ""; input.disabled = !destructive && preview.rows < 1; submit.disabled = true;
+  $("#federatedConfirmCancel").textContent = tr(input.disabled ? "閉じる" : "キャンセル");
+  const productionRow = $("#productionWriteConfirmationRow"), productionCheck = $("#productionWriteConfirmation");
+  const production = productionRequired ?? (typeof VeqSqlConnectionColors !== "undefined" && VeqSqlConnectionColors.get(connectionId)?.category === "production");
+  if (productionRow) productionRow.hidden = !production;
+  if (productionCheck) productionCheck.checked = false;
+  const updateSubmit = () => { submit.disabled = input.disabled || input.value.trim() !== expected || (production && !productionCheck?.checked); };
+  input.oninput = updateSubmit;
+  if (productionCheck) productionCheck.onchange = updateSubmit;
   return new Promise((resolve) => {
     let done = false;
-    const finish = (confirmed) => { if (done) return; done = true; dialog.onclose = null; dialog.close(); resolve(confirmed); };
+    const finish = (confirmed) => { if (done) return; done = true; dialog.onclose = null; dialog.close(); resolve(confirmed && preview.native ? input.value.trim() : confirmed); };
     $("#federatedConfirmCancel").onclick = () => finish(false);
     $("#federatedConfirmForm").onsubmit = (event) => { event.preventDefault(); if (!submit.disabled) finish(true); };
     dialog.oncancel = (event) => { event.preventDefault(); finish(false); };
-    dialog.onclose = () => finish(false);
-    dialog.showModal(); input.focus();
+    // A close event from the previous review can arrive after this review opens.
+    dialog.onclose = () => { if (!dialog.open) finish(false); };
+    dialog.showModal();
+    if (dialog.querySelector) dialog.querySelector(".review-content").scrollTop = 0;
+    input.focus();
   });
 }
 const numericWarningCache = new WeakMap();
@@ -1010,15 +1924,139 @@ function cell(v, col) {
   const attr = col == null ? "" : ` data-col="${esc(col)}"`;
   switch (v.t) {
     case "Null": return `<td${attr} class="null">NULL</td>`;
-    case "Int": return `<td${attr} class="num">${esc(v.v)}</td>`;
-    case "Float": return v.v === null ? `<td${attr} class="null">${esc(typeof SafeSqlI18n === "undefined" ? "取得不可" : SafeSqlI18n.translateText("取得不可"))}</td>` : `<td${attr} class="num">${esc(fmtNum(v.v))}</td>`;
+    case "Int": return `<td${attr} class="num" dir="ltr">${esc(v.v)}</td>`;
+    case "Float": return v.v === null ? `<td${attr} class="null">${esc(typeof SafeSqlI18n === "undefined" ? "取得不可" : SafeSqlI18n.translate("legacy_bd9f3fddb71b"))}</td>` : `<td${attr} class="num" dir="ltr">${esc(fmtNum(v.v))}</td>`;
     case "Bool": return `<td${attr}>${esc(v.v ? "true" : "false")}</td>`;
-    case "Bytes": return `<td${attr} class="bin">${esc(`<BINARY ${v.v} bytes>`)}</td>`;
-    default: { const text = String(v.v ?? ""); return `<td${attr} title="${esc(text.slice(0, 1024))}">${esc(text.slice(0, 512))}</td>`; }
+    case "Bytes": return `<td${attr} class="bin" dir="auto">${esc(typeof SafeSqlI18n === "undefined" ? `<BINARY ${v.v} bytes>` : SafeSqlI18n.translate("binary_size", {count:v.v}))}</td>`;
+    default: {
+      const text=String(v.v ?? "");let preview="",count=0;for(const ch of text){if(++count>160)break;preview+=ch;}
+      const label=typeof SafeSqlI18n === "undefined" ? "全文を表示" : SafeSqlI18n.translate("cell_full_text");
+      return `<td${attr} class="long-value"><span class="cell-preview" dir="auto">${esc(preview.replace(/\r?\n/g," ↵ "))}</span><button type="button" class="cell-more" data-long-cell aria-label="${esc(label)}" ${text.length<=64&&!/[\r\n]/.test(text)?"hidden":""}>…</button></td>`;
+    }
   }
 }
 const GRID_ROW_HEIGHT = 26, GRID_OVERSCAN = 12;
 let gridFrame = 0, gridActive = null;
+const resultKeyLookups = new WeakMap();
+const pendingResultKeyLookups = new Map();
+async function waitForResultKeyLookup(cid, timeoutMs = 5000, cancelled = new Promise(() => {})) {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const pending = [...(pendingResultKeyLookups.get(cid) || []), ...(typeof pendingBackgroundMetadata === "undefined" ? [] : pendingBackgroundMetadata.get(cid) || [])];
+    if (!pending.length) return true;
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) return false;
+    let timer;
+    try {
+      if (!await Promise.race([
+        Promise.allSettled(pending).then(() => true),
+        cancelled.then(() => false),
+        new Promise(resolve => { timer = setTimeout(() => resolve(false), remaining); }),
+      ])) return false;
+    } finally { clearTimeout(timer); }
+  }
+}
+function paintResultKeys(grid, keys) {
+  for (const th of grid.table.querySelectorAll("th[data-col]")) {
+    const marks = keys[Number(th.dataset.col)] || [];
+    const titles = [];
+    for (const [selector, primary, labelKey] of [
+      [".grid-column-key", true, "grid_primary_key"], [".grid-column-index", false, "grid_index_key"],
+    ]) {
+      const badge = th.querySelector(selector);
+      const label = SafeSqlI18n.translate(labelKey);
+      const details = marks.filter(mark => mark.primary === primary).map(mark =>
+        `${label}: ${mark.table} · ${mark.name}${mark.position == null ? "" : ` (#${mark.position})`}`);
+      badge.hidden = details.length === 0;
+      badge.title = details.join("\n");
+      badge.setAttribute("aria-label", badge.title);
+      titles.push(...details);
+    }
+    if (titles.length) th.title = titles.join("\n");
+    else th.removeAttribute("title");
+  }
+}
+function loadResultKeys(grid, outcome) {
+  if (typeof T === "undefined" || !T || !outcome.statement || !outcome.connectionId || outcome.federated || hasForeignResults(grid.tab)) return;
+  let request = resultKeyLookups.get(outcome);
+  if (!request) {
+    if (S.tabs?.some(tab => tab.conn === outcome.connectionId && runningTabs.has(tab))) return;
+    request = invoke("result_key_metadata", {id:outcome.connectionId, statement:outcome.statement, columns:grid.result.columns}).catch(() => null);
+    resultKeyLookups.set(outcome, request);
+    let pending = pendingResultKeyLookups.get(outcome.connectionId);
+    if (!pending) pendingResultKeyLookups.set(outcome.connectionId, pending = new Set());
+    pending.add(request);
+    request.finally(() => { pending.delete(request); if (!pending.size && pendingResultKeyLookups.get(outcome.connectionId) === pending) pendingResultKeyLookups.delete(outcome.connectionId); });
+  }
+  request.then(keys => {
+    if (gridActive !== grid || !Array.isArray(keys) || keys.length !== grid.result.columns.length) return;
+    paintResultKeys(grid, keys);
+  });
+}
+function activeGridSelection(grid) {
+  const selection = grid.tab.gridSelection;
+  return selection?.result === grid.resultIndex ? selection : null;
+}
+function addGridRange(ranges, range) {
+  const merged = [];
+  for (const current of [...ranges, range].sort((a,b) => a.first - b.first)) {
+    const previous = merged.at(-1);
+    if (previous && current.first <= previous.end) previous.end = Math.max(previous.end, current.end);
+    else merged.push({...current});
+  }
+  return merged;
+}
+function gridRangeContains(ranges, index) {
+  return ranges?.some(({first, end}) => index >= first && index < end);
+}
+function selectGridAxis(grid, axis, index, extend, additive = false) {
+  const selection = {...activeGridSelection(grid), result:grid.resultIndex};
+  selection.cells = [];
+  if (axis === "row") {
+    const previous = selection.rows;
+    const anchor = extend ? previous?.anchor ?? index : index;
+    const range = {first:Math.min(anchor,index), end:Math.max(anchor,index)+1};
+    let ranges = [range];
+    if (additive && previous?.ranges.length) {
+      if (!extend && gridRangeContains(previous.ranges, index)) {
+        ranges = previous.ranges.flatMap(({first,end}) => index < first || index >= end
+          ? [{first,end}] : [{first,end:index}, {first:index+1,end}].filter(r => r.first < r.end));
+      } else {
+        ranges = addGridRange(previous.ranges, range);
+      }
+    }
+    selection.rows = {anchor, ranges};
+  } else {
+    const previous = selection.columnRange;
+    const anchor = extend && grid.columns.includes(previous?.anchor) ? previous.anchor : index;
+    const a = grid.columns.indexOf(anchor), b = grid.columns.indexOf(index);
+    const chosen = new Set(additive ? previous?.columns : []);
+    const visibleSelection = previous?.columns.filter(column => grid.columns.includes(column));
+    const toggle = additive ? chosen.has(index) : visibleSelection?.length === 1 && visibleSelection[0] === index;
+    if (!extend && toggle) chosen.delete(index);
+    else for (const column of grid.columns.slice(Math.min(a,b), Math.max(a,b)+1)) chosen.add(column);
+    selection.columnRange = {anchor, columns:grid.columns.filter(column => chosen.has(column))};
+  }
+  grid.tab.gridSelection = selection;
+  paintGridRows();
+}
+function selectGridCell(grid, row, column, additive = false) {
+  const previous = activeGridSelection(grid);
+  const cells = additive ? [...(previous?.cells || [])] : [];
+  const found = cells.findIndex(cell => cell.row === row && cell.column === column);
+  if (found >= 0) cells.splice(found, 1); else cells.push({row, column});
+  grid.tab.gridSelection = {result:grid.resultIndex, cells};
+  paintGridRows();
+}
+function selectedGridBounds(grid, row, headerColumn) {
+  const selection = activeGridSelection(grid);
+  const ranges = selection?.rows?.ranges;
+  const columns = grid.columns.filter(index => selection?.columnRange?.columns.includes(index));
+  return {
+    ranges:ranges?.length ? ranges : row == null ? [{first:0,end:grid.result.rows.length}] : [{first:row,end:row+1}],
+    columns:columns.length ? columns : headerColumn == null ? grid.columns : [headerColumn],
+  };
+}
 function gridWidths(result) {
   const canvas = document.createElement("canvas"), ctx = canvas.getContext("2d");
   if (ctx) ctx.font = `12.5px ${getComputedStyle(document.body).getPropertyValue("--mono")}`;
@@ -1026,7 +2064,7 @@ function gridWidths(result) {
   const samples = Math.min(result.rows.length, 1000, Math.max(1, Math.floor(50000 / Math.max(1, result.columns.length))));
   for (let i = 0; i < samples; i++) for (let j = 0; j < result.columns.length; j++) {
     const value = result.rows[i]?.[j]; if (!value) continue;
-    const text = value.t === "Null" ? "NULL" : value.t === "Bytes" ? `<BINARY ${value.v} bytes>` : String(value.v ?? "");
+    const text = value.t === "Null" ? "NULL" : value.t === "Bytes" ? (typeof SafeSqlI18n === "undefined" ? `<BINARY ${value.v} bytes>` : SafeSqlI18n.translate("binary_size", {count:value.v})) : String(value.v ?? "");
     widths[j] = Math.min(460, Math.max(widths[j], (ctx ? ctx.measureText(text.slice(0, 120)).width : text.length * 8) + 28));
   }
   return widths.map(Math.ceil);
@@ -1034,7 +2072,7 @@ function gridWidths(result) {
 function paintGridRows() {
   gridFrame = 0;
   if (!gridActive) return;
-  const { wrap, table, body, result, tab, resultIndex } = gridActive;
+  const { wrap, table, body, result } = gridActive;
   if (!table.isConnected) return;
   const headerHeight = table.tHead?.offsetHeight || 0;
   const tableTop = table.getBoundingClientRect().top - wrap.getBoundingClientRect().top + wrap.scrollTop;
@@ -1042,17 +2080,27 @@ function paintGridRows() {
   const start = Math.max(0, Math.floor(offset / GRID_ROW_HEIGHT) - GRID_OVERSCAN);
   const count = Math.ceil(wrap.clientHeight / GRID_ROW_HEIGHT) + 2 * GRID_OVERSCAN;
   const end = Math.min(result.rows.length, start + count);
-  const spacer = (height) => height ? `<tr class="virtual-spacer" aria-hidden="true"><td colspan="${result.columns.length + 1}" style="height:${height}px"></td></tr>` : "";
-  const selected = tab.gridSelection;
+  const spacer = (height) => height ? `<tr class="virtual-spacer" aria-hidden="true"><td colspan="${(gridActive.columns || result.columns).length + 1}" style="height:${height}px"></td></tr>` : "";
+  const selected = activeGridSelection(gridActive);
+  const rowRanges = selected?.rows?.ranges;
+  const selectedColumns = new Set(selected?.columnRange?.columns || []);
+  const selectedCells = new Set((selected?.cells || []).map(({row,column}) => `${row}:${column}`));
+  const columns = gridActive.columns || result.columns.map((_,i)=>i);
+  for (const header of table.tHead?.querySelectorAll?.("th[data-col]") || []) {
+    header.classList.toggle("grid-axis-selected", selectedColumns.has(Number(header.dataset.col)));
+  }
   body.innerHTML = spacer(start * GRID_ROW_HEIGHT) + result.rows.slice(start, end).map((row, i) => {
     const index = start + i;
-    const cells = row.map((v, j) => {
-      let html = cell(v, j);
-      if (selected?.result === resultIndex && selected.row === index && selected.col === j) html = html.includes(' class="') ? html.replace(' class="', ' class="sel ') : html.replace("<td", '<td class="sel"');
-      return html;
+    const rowSelected = gridRangeContains(rowRanges, index);
+    const cells = columns.map((j) => {
+      const html = cell(row[j], j);
+      const classes = [selectedColumns.has(j) ? "grid-axis-selected" : "", selectedCells.has(`${index}:${j}`) ? "grid-cell-selected" : ""].filter(Boolean).join(" ");
+      if (!classes) return html;
+      return html.includes(' class="') ? html.replace(' class="', ` class="${classes} `) : html.replace("<td", `<td class="${classes}"`);
     }).join("");
-    return `<tr data-row="${index}"><td class="rn">${index + 1}</td>${cells}</tr>`;
+    return `<tr data-row="${index}"${rowSelected ? ' class="grid-row-selected" aria-selected="true"' : ""}><td class="rn">${index + 1}</td>${cells}</tr>`;
   }).join("") + spacer((result.rows.length - end) * GRID_ROW_HEIGHT);
+  if(typeof updateCellOverflow === "function") updateCellOverflow(body);
 }
 function resultComment(statement) {
   let rest = String(statement || "").trimStart(), last = "";
@@ -1067,31 +2115,131 @@ function resultComment(statement) {
 }
 function resultTabLabel(outcome, number) {
   if (outcome.executionPlan) {
-    const label = typeof SafeSqlI18n === "undefined" ? "実行計画" : SafeSqlI18n.translateText("実行計画");
+    const label = typeof SafeSqlI18n === "undefined" ? "実行計画" : SafeSqlI18n.translate("plan_view_title");
     return {label, title:label};
   }
   const comment = resultComment(outcome.statement), chars = Array.from(comment), short = chars.length > 24 ? chars.slice(0, 24).join("") + "…" : comment;
   const fallback = typeof SafeSqlI18n === "undefined" ? `結果 ${number}` : SafeSqlI18n.translate("result", {number});
   return { label: short || fallback, title: comment || fallback };
 }
+function updateCellOverflow(body) {
+  body.querySelectorAll?.("td.long-value").forEach(td=>{
+    const preview=td.querySelector(".cell-preview"),button=td.querySelector(".cell-more");
+    if(button?.hidden && preview && preview.scrollWidth>preview.clientWidth)button.hidden=false;
+  });
+}
+function showCellText(value,title,result,direction="auto") {
+  const dlg=$("#cellTextDlg");if(!dlg)return;
+  $("#cellTextTitle").textContent=title;
+  $("#cellTextValue").dir=direction === "ltr" ? "ltr" : "auto";
+  $("#cellTextValue").textContent=String(value.v ?? "");
+  $("#cellTextNotice").textContent=result.truncated||result.warnings?.length ? (typeof SafeSqlI18n === "undefined" ? "取得結果に上限・警告があります。ここには取得できた値を表示します。" : SafeSqlI18n.translate("cell_result_warning")) : "";
+  if(!dlg.open)dlg.showModal();
+}
+function renderExecutionPlan(outcome,wrap,info) {
+  if(globalThis.VeqSqlExecutionPlan) {
+    const cid=outcome.connectionId || curTab()?.conn;
+    const config=typeof conn === "function"?conn(cid):null;
+    const openDraft=(title,sql)=>{newTab(title,sql,cid);return curTab();};
+    const display=VeqSqlExecutionPlan.render(outcome,wrap,info,VeqSqlExecutionPlan.kindOf(config),outcome.statement,openDraft);
+    const tab=curTab();if(outcome.connectionId===tab.conn)globalThis.VeqSqlPlanAdvisor?.render(display.advice,tab,outcome,S.tabs,openDraft);
+    return display;
+  }
+  wrap.classList.add("plan-view");
+  const r=outcome.result, size=100;let page=0;
+  const panel=document.createElement("section");panel.className="execution-plan-panel";
+  panel.innerHTML='<div class="plan-toolbar"><strong></strong><span class="plan-page"></span><button type="button" class="plan-prev soft">‹</button><button type="button" class="plan-next soft">›</button></div><pre class="execution-plan-text" tabindex="0"></pre>';
+  wrap.appendChild(panel);
+  panel.querySelector("strong").textContent=typeof SafeSqlI18n==="undefined"?"実行計画":SafeSqlI18n.translate("plan_view_title");
+  const text=panel.querySelector("pre"),prev=panel.querySelector(".plan-prev"),next=panel.querySelector(".plan-next"),label=panel.querySelector(".plan-page");
+  const format=value=>{
+    if(value.t==="Null")return "NULL";if(value.t==="Bytes")return typeof SafeSqlI18n === "undefined" ? `<BINARY ${value.v} bytes>` : SafeSqlI18n.translate("binary_size", {count:value.v});
+    const raw=String(value.v??"");
+    if(raw.length<=1000000 && /^[\s]*[\[{]/.test(raw)){try{return JSON.stringify(JSON.parse(raw),null,2);}catch{}}
+    return raw.replace(/>\s*</g,">\n<");
+  };
+  const paint=()=>{
+    const start=page*size,end=Math.min(r.rows.length,start+size);
+    text.textContent=r.rows.slice(start,end).map((row,n)=>r.columns.length===1?format(row[0]):`# ${start+n+1}\n`+r.columns.map((c,i)=>`${c}: ${format(row[i])}`).join("\n")).join("\n\n");
+    label.textContent=`${r.rows.length?start+1:0}–${end} / ${r.rows.length}`;prev.disabled=page===0;next.disabled=end>=r.rows.length;text.scrollTop=0;
+  };
+  prev.onclick=()=>{if(page>0){page--;paint();}};next.onclick=()=>{if((page+1)*size<r.rows.length){page++;paint();}};
+  info.textContent=typeof SafeSqlI18n==="undefined"?`実行計画 · ${r.rows.length} 行 · ${r.elapsed_ms||0} ms`:SafeSqlI18n.translate("plan_view_info",{count:r.rows.length,ms:r.elapsed_ms||0});paint();
+}
 function renderResults() {
   const t = curTab(), tabs = $("#resTabs"), wrap = $("#gridWrap"), info = $("#resInfo"); tabs.innerHTML = ""; info.innerHTML = ""; wrap.innerHTML = "";
-  wrap.classList.remove("evidence-view");
+  const whereBar = $("#resultWhereBar"), whereInput = $("#resultWhereInput");
+  const whereOutcome = !t.logActive && t.evidenceIndex == null ? t.outcomes[t.rtab] : null;
+  if (whereBar && whereInput) {
+    whereBar.hidden = !canFilterResult(whereOutcome);
+    whereInput.value = whereOutcome?.whereDraft || "";
+    whereInput.disabled = false;
+    $("#resultWhereApply").disabled = whereInput.disabled;
+    $("#resultWhereClear").disabled = !(whereOutcome?.whereDraft || whereOutcome?.whereApplied);
+  }
+  const locale = typeof SafeSqlI18n === "undefined" ? undefined : SafeSqlI18n.getLanguage();
+  const elapsed = $("#resElapsed");
+  if (elapsed) {
+    const compared = t.evidenceIndex != null ? evidence.pairs[t.evidenceIndex] : null;
+    const selected = !t.logActive ? t.outcomes[t.rtab] : null;
+    const result = compared?.tabId === t.id ? compared.after : selected?.status === "ok" ? selected.result : null;
+    const ms = result?.elapsed_ms;
+    const label = selected?.executionPlan && !compared
+      ? (typeof SafeSqlI18n === "undefined" ? "計画取得時間" : SafeSqlI18n.translate("plan_elapsed_time"))
+      : (typeof SafeSqlI18n === "undefined" ? "実行時間" : SafeSqlI18n.translate("elapsed_time"));
+    elapsed.hidden = typeof ms !== "number" || !Number.isFinite(ms) || ms < 0;
+    elapsed.textContent = elapsed.hidden ? "" : `${label}: ${ms.toLocaleString(locale)} ms`;
+  }
+  const totalElapsed = $("#resTotalElapsed");
+  if (totalElapsed) {
+    const measured = t.outcomes.filter(o => o.status === "ok" && typeof o.result?.elapsed_ms === "number" && Number.isFinite(o.result.elapsed_ms) && o.result.elapsed_ms >= 0);
+    const sum = measured.reduce((n,o) => n + o.result.elapsed_ms, 0);
+    const label = typeof SafeSqlI18n === "undefined" ? "合計" : SafeSqlI18n.translate("total_elapsed_time");
+    const unknown = typeof SafeSqlI18n === "undefined" ? "不明" : SafeSqlI18n.translate("result_source_unknown");
+    totalElapsed.hidden = !t.outcomes.length;
+    totalElapsed.textContent = !t.outcomes.length ? "" : measured.length === t.outcomes.length ? `${label}: ${sum.toLocaleString(locale)} ms` : `${label}: ${unknown}`;
+    totalElapsed.title = typeof SafeSqlI18n === "undefined" ? "今回実行したSQL群の計測時間の合計（更新系も含む）。計測されていない文がある場合は不明と表示します。" : SafeSqlI18n.translate("total_elapsed_tip");
+  }
+  wrap.classList.remove("evidence-view", "plan-view");
   if (gridFrame) cancelAnimationFrame(gridFrame); gridFrame = 0; gridActive = null; wrap.scrollTop = 0; wrap.scrollLeft = 0;
   if (!t.outcomes.length) { const title = typeof SafeSqlI18n === "undefined" ? "結果はまだありません" : SafeSqlI18n.translate("no_results_title"), help = typeof SafeSqlI18n === "undefined" ? "F5 で実行 / ツリーのテーブルをダブルクリック" : SafeSqlI18n.translate("no_results_help"); wrap.innerHTML = `<div class="empty"><div><b>${esc(title)}</b>${esc(help)}</div></div>`; return; }
-  const log = document.createElement("button"); log.className = `rtab ${t.logActive && t.evidenceIndex == null ? "active" : ""}`; log.textContent = typeof SafeSqlI18n === "undefined" ? "実行結果ログ" : SafeSqlI18n.translate("result_log"); log.onclick = () => { t.logActive = true; t.evidenceIndex = null; renderResults(); renderChrome(); }; tabs.appendChild(log);
+  const log = document.createElement("button"); log.className = `rtab rtab-log ${t.logActive && t.evidenceIndex == null ? "active" : ""}`; log.textContent = typeof SafeSqlI18n === "undefined" ? "実行結果ログ" : SafeSqlI18n.translate("result_log"); log.onclick = () => { t.logActive = true; t.evidenceIndex = null; renderResults(); renderChrome(); }; tabs.appendChild(log);
   let resultNumber = 0;
   t.outcomes.forEach((o, i) => {
     if (o.status !== "ok" || !o.result.columns.length) return;
     const b = document.createElement("button"), name = resultTabLabel(o, ++resultNumber); b.className = `rtab ${!t.logActive && t.evidenceIndex == null && i === t.rtab ? "active" : ""}`;
     b.textContent = name.label; b.title = name.title; b.onclick = () => { t.logActive = false; t.evidenceIndex = null; t.rtab = i; renderResults(); renderChrome(); }; tabs.appendChild(b);
+    if (!o.executionPlan && !globalThis.VeqSqlExecutionPlan?.isPlan(o)) globalThis.VeqSqlResultColumns?.attachMenu(tabs, b, {
+      result:o.result, onSelect:b.onclick, onChange:() => renderResults(),
+      canSave:() => resultForSaving(t) === o.result,
+      onSave:() => guard(() => globalThis.VeqSqlOpenSavedResult?.(t, i, o.result)),
+    });
   });
-  evidence.pairs.forEach((pair, i) => { if (pair.tabId !== t.id) return; const b = document.createElement("button"); b.className = `rtab ${t.evidenceIndex === i ? "active" : ""}`; b.textContent = typeof SafeSqlI18n === "undefined" ? `比較 ${i + 1}` : SafeSqlI18n.translate("comparison", {number:i + 1}); b.onclick = () => { t.evidenceIndex = i; renderResults(); renderChrome(); }; tabs.appendChild(b); });
-  if (t.evidenceIndex != null && evidence.pairs[t.evidenceIndex]?.tabId === t.id) return renderEvidence(evidence.pairs[t.evidenceIndex], wrap, info);
+  const comparisonIndices = [];
+  const selectComparison = (index) => {
+    t.evidenceIndex = index;
+    t.logActive = false;
+    renderResults();
+    renderChrome();
+  };
+  evidence.pairs.forEach((pair, index) => {
+    if (pair.tabId !== t.id) return;
+    const number = comparisonIndices.push(index);
+    const button = document.createElement("button");
+    button.className = `rtab ${t.evidenceIndex === index ? "active" : ""}`;
+    button.textContent = typeof SafeSqlI18n === "undefined" ? `比較 ${number}` : SafeSqlI18n.translate("comparison", {number});
+    button.title = pair.title;
+    button.onclick = () => selectComparison(index);
+    tabs.appendChild(button);
+    globalThis.VeqSqlResultColumns?.attachMenu(tabs, button, {result:pair.before, owner:pair, onSelect:button.onclick, onChange:renderResults});
+  });
+  const comparisonPosition = comparisonIndices.indexOf(t.evidenceIndex);
+  if (comparisonPosition >= 0) return renderEvidence(evidence.pairs[t.evidenceIndex], wrap, info,
+    {indices:comparisonIndices, position:comparisonPosition, select:selectComparison});
   if (t.logActive) {
     wrap.innerHTML = t.outcomes.map((o, i) => {
       const item = typeof SafeSqlI18n === "undefined" ? `${i + 1}件目` : SafeSqlI18n.translate("log_item", {number:i + 1});
-      if (o.status === "err") return `<div class="banner err">${esc(item)}: ${esc(typeof SafeSqlI18n === "undefined" ? o.message : SafeSqlI18n.translateText(o.message))}</div>`;
+      if (o.status === "err") return `<div class="banner err">${esc(item)}: ${errorMessageHtml(o.message)}</div>`;
       const count = o.result.columns.length ? o.result.rows.length : o.result.affected;
       const summary = !o.result.columns.length && o.result.affected_unknown ? (typeof SafeSqlI18n === "undefined" ? "影響行数を取得できません" : SafeSqlI18n.translate("affected_unknown")) : typeof SafeSqlI18n === "undefined" ? (o.result.columns.length ? `${count}行を取得` : `${count}行に影響`) : SafeSqlI18n.translate(o.result.columns.length ? "retrieved_rows" : "affected_rows", {count, suffix:count === 1 ? "" : "s"});
       return `<div class="banner ${o.result.warnings?.length ? "warn" : "ok"}">${esc(item)}: ${esc(summary)}（${esc(o.result.elapsed_ms)} ms）${o.result.warnings?.length ? `<br>${o.result.warnings.map((warning) => esc(typeof SafeSqlI18n === "undefined" ? warning : SafeSqlI18n.translateText(warning))).join("<br>")}` : ""}</div>`;
@@ -1099,67 +2247,192 @@ function renderResults() {
     return;
   }
   const o = t.outcomes[t.rtab];
-  if (o.status === "err") { wrap.innerHTML = `<div class="banner err">${esc(typeof SafeSqlI18n === "undefined" ? o.message : SafeSqlI18n.translateText(o.message))}</div>`; return; }
+  if (o.status === "err") { wrap.innerHTML = `<div class="banner err">${errorMessageHtml(o.message)}</div>`; return; }
   const r = o.result;
-  if (o.connectionId === t.conn) globalThis.VeqSqlPlanAdvisor?.render(wrap, t, o, S.tabs, (title, sql) => {
+  const isPlan=globalThis.VeqSqlExecutionPlan?.isPlan(o) || o.executionPlan || /^\s*EXPLAIN\b/i.test(o.statement || "");
+  if (!isPlan && o.connectionId === t.conn) globalThis.VeqSqlPlanAdvisor?.render(wrap, t, o, S.tabs, (title, sql) => {
     newTab(title, sql, t.conn);
     return curTab();
   });
   const count = r.columns.length ? r.rows.length : r.affected;
   const summary = !r.columns.length && r.affected_unknown ? (typeof SafeSqlI18n === "undefined" ? "影響行数を取得できません" : SafeSqlI18n.translate("affected_unknown")) : typeof SafeSqlI18n === "undefined" ? (r.columns.length ? `${count} 行` : `${count} 行に影響`) : SafeSqlI18n.translate(r.columns.length ? "result_rows" : "affected_rows", {count, suffix:count === 1 ? "" : "s"});
   const truncated = typeof SafeSqlI18n === "undefined" ? "上限で打ち切り" : SafeSqlI18n.translate("truncated");
-  info.innerHTML = `<span class="pill">${esc(summary)}</span>${r.truncated ? `<span class="pill warn">${esc(truncated)}</span>` : ""}<span class="pill">${esc(r.elapsed_ms)} ms</span>`;
+  info.innerHTML = `<span class="pill">${esc(summary)}</span>${r.truncated ? `<span class="pill warn">${esc(truncated)}</span>` : ""}`;
   const warnings = r.warnings || [];
   if (warnings.length) wrap.insertAdjacentHTML("beforeend", `<div class="banner warn">⚠ ${warnings.map((warning) => esc(typeof SafeSqlI18n === "undefined" ? warning : SafeSqlI18n.translateText(warning))).join("<br>")}</div>`);
   if (!r.columns.length) return wrap.insertAdjacentHTML("beforeend", `<div class="banner ok">${esc(summary)}</div>`);
-  const widths = gridWidths(r), tableWidth = 60 + widths.reduce((sum, width) => sum + width, 0);
-  wrap.insertAdjacentHTML("beforeend", `<table class="grid" style="width:${tableWidth}px"><colgroup><col style="width:60px">${widths.map((width) => `<col style="width:${width}px">`).join("")}</colgroup><thead><tr><th class="rn">#</th>${r.columns.map((c) => `<th>${esc(c)}</th>`).join("")}</tr></thead><tbody></tbody></table>`);
+  if (isPlan) return renderExecutionPlan(o, wrap, info);
+  const visibleColumns = globalThis.VeqSqlResultColumns?.indices(r) || r.columns.map((_,i)=>i);
+  const allWidths = gridWidths(r), widths = visibleColumns.map(i=>globalThis.VeqSqlResultColumns?.width?.(r, r, i, allWidths[i]) ?? allWidths[i]), tableWidth = 60 + widths.reduce((sum, width) => sum + width, 0);
+  const indexIcon = typeof sv === "function" ? sv('<path d="M5 4h9M5 8h9M5 12h9M2 4h.1M2 8h.1M2 12h.1"/>',11) : "";
+  wrap.insertAdjacentHTML("beforeend", `<table class="grid" style="width:${tableWidth}px"><colgroup><col style="width:60px">${widths.map((width) => `<col style="width:${width}px">`).join("")}</colgroup><thead><tr><th class="rn">#</th>${visibleColumns.map((i) => `<th data-col="${i}"><span class="grid-column-name"><span class="grid-column-key" hidden>PK</span><span class="grid-column-index" hidden>${indexIcon}</span>${esc(r.columns[i])}</span></th>`).join("")}</tr></thead><tbody></tbody></table>`);
   const table = wrap.querySelector("table.grid");
-  gridActive = { wrap, table, body: table.tBodies[0], result: r, tab: t, resultIndex: t.rtab };
+  globalThis.VeqSqlResultColumns?.bindHeader?.(table, r, r, renderResults);
+  gridActive = { wrap, table, body: table.tBodies[0], result: r, tab: t, resultIndex: t.rtab, columns:visibleColumns };
   const shownGrid = gridActive;
+  if (typeof loadResultKeys === "function") loadResultKeys(shownGrid, o);
   Promise.resolve(numericWarnings(r)).then((numbers) => {
-    if (gridActive === shownGrid && numbers.length) wrap.insertAdjacentHTML("afterbegin", `<div class="banner warn">⚠ ${numbers.map(esc).join("<br>")}</div>`);
+    if (gridActive === shownGrid && numbers.length) wrap.insertAdjacentHTML("afterbegin", `<div class="banner warn">⚠ ${numbers.map(warning => esc(typeof SafeSqlI18n === "undefined" ? warning : SafeSqlI18n.translateText(warning))).join("<br>")}</div>`);
   });
   paintGridRows();
 }
-function renderEvidence(pair, wrap, info) {
+function renderEvidencePager(pair, wrap, {indices, position, select}) {
+  if (indices.length < 2) return;
+  const tr = (key, fallback, values) => typeof SafeSqlI18n === "undefined" ? fallback : SafeSqlI18n.translate(key, values);
+  const pager = document.createElement("div");
+  pager.className = "evidence-pager";
+  const positionLabel = document.createElement("span");
+  positionLabel.className = "evidence-position";
+  positionLabel.setAttribute("aria-live", "polite");
+  const current = position + 1, total = indices.length;
+  positionLabel.textContent = `${tr("comparison_progress", `比較 ${current} / ${total}`, {current, total})} · ${pair.title}`;
+  positionLabel.title = pair.sql || pair.title;
+  const arrow = (step, direction, symbol, label) => {
+    const button = document.createElement("button");
+    const destination = position + step;
+    button.type = "button";
+    button.className = `soft evidence-page-${direction}`;
+    button.textContent = symbol;
+    button.title = label;
+    button.setAttribute("aria-label", label);
+    button.disabled = indices[destination] === undefined;
+    button.onclick = () => {
+      if (button.disabled) return;
+      select(indices[destination]);
+      const next = wrap.querySelector(`.evidence-page-${direction}:enabled`) || wrap.querySelector(".evidence-pager button:enabled");
+      next?.focus();
+    };
+    return button;
+  };
+  pager.append(
+    arrow(-1, "previous", "‹", tr("comparison_previous", "前の比較結果")),
+    positionLabel,
+    arrow(1, "next", "›", tr("comparison_next", "次の比較結果")),
+  );
+  wrap.appendChild(pager);
+}
+function renderEvidence(pair, wrap, info, navigation) {
   wrap.classList.add("evidence-view");
-  info.textContent = typeof SafeSqlI18n === "undefined" ? "黄色: 変更　赤: 削除　緑: 追加" : SafeSqlI18n.translate("diff_legend");
-  const beforeLabel = typeof SafeSqlI18n === "undefined" ? "変更前" : SafeSqlI18n.translate("before"), afterLabel = typeof SafeSqlI18n === "undefined" ? "変更後" : SafeSqlI18n.translate("after");
+  if (navigation) renderEvidencePager(pair, wrap, navigation);
+  const tr = (key, fallback) => typeof SafeSqlI18n === "undefined" ? fallback : SafeSqlI18n.translate(key) || fallback;
+  info.textContent = "";
   const pairs = pair.order || pair.before.rows.map((_, before) => ({ before, after: pair.comparison.before[before].counterpart }));
   if (!pair.order) pair.comparison.after.forEach((mark, after) => { if (mark.counterpart == null) pairs.push({ before: null, after }); });
+  const shown = [];
+  for (const group of pairs) {
+    if (group.before == null) shown.push({before:false,index:group.after,state:"added"});
+    else if (group.after == null) shown.push({before:true,index:group.before,state:"deleted"});
+    else if (pair.comparison.before[group.before].changed.some(Boolean)) {
+      shown.push({before:true,index:group.before,state:"before"}, {before:false,index:group.after,state:"after"});
+    } else if (!pair.differencesOnly) shown.push({before:true,index:group.before,state:"same"});
+  }
+  const labels = {same:tr("diff_same","同一"),before:`* ${tr("before","変更前")}`,after:`* ${tr("after","変更後")}`,added:`+ ${tr("diff_added","追加")}`,deleted:`− ${tr("diff_deleted","削除")}`};
   const pane = document.createElement("section"); pane.className = "evidence-pane";
   const beforeWidths = gridWidths(pair.before), afterWidths = gridWidths(pair.after);
-  const widths = beforeWidths.map((width, i) => Math.max(width, afterWidths[i]));
-  const tableWidth = 160 + widths.reduce((sum, width) => sum + width, 0);
-  pane.innerHTML = `<div class="evidence-scroll"><table class="grid" style="width:${tableWidth}px"><colgroup><col style="width:100px"><col style="width:60px">${widths.map((width) => `<col style="width:${width}px">`).join("")}</colgroup><thead><tr><th></th><th class="rn">#</th>${pair.before.columns.map((c) => `<th>${esc(c)}</th>`).join("")}</tr></thead><tbody></tbody></table></div>`;
+  const columns = globalThis.VeqSqlResultColumns?.indices(pair.before,pair) || pair.before.columns.map((_,i)=>i);
+  const widths = columns.map(i => {
+    const auto = Math.max(beforeWidths[i], afterWidths[i]);
+    return globalThis.VeqSqlResultColumns?.width?.(pair.before, pair, i, auto) ?? auto;
+  });
+  const tableWidth = 194 + widths.reduce((sum, width) => sum + width, 0);
+  pane.innerHTML = `<div class="evidence-tools"><label class="check"><input class="evidence-only" type="checkbox" ${pair.differencesOnly ? "checked" : ""}> ${esc(tr("diff_only","差分のある行のみ"))}</label><span class="hint">${esc(shown.length)} ${esc(tr("diff_display_rows","表示行"))}</span></div><div class="evidence-scroll"><table class="grid" style="width:${tableWidth}px"><colgroup><col style="width:134px"><col style="width:60px">${widths.map((width) => `<col style="width:${width}px">`).join("")}</colgroup><thead><tr><th>${esc(tr("diff_status","状態"))}</th><th class="rn">#</th>${columns.map((i) => `<th data-col="${i}">${esc(pair.before.columns[i])}</th>`).join("")}</tr></thead><tbody></tbody></table></div>`;
   wrap.appendChild(pane);
+  const toggle = pane.querySelector(".evidence-only");
+  if (toggle?.addEventListener) toggle.addEventListener("change", () => { pair.differencesOnly = toggle.checked; renderResults(); });
   const scroll = pane.querySelector(".evidence-scroll"), table = pane.querySelector("table"), body = table.tBodies[0];
-  const rowCount = pairs.length * 2;
+  globalThis.VeqSqlResultColumns?.bindHeader?.(table, pair.before, pair, renderResults);
+  const rowCount = shown.length;
   const paint = () => {
     const header = table.tHead?.offsetHeight || 0, start = Math.max(0, Math.floor(Math.max(0, scroll.scrollTop - header) / GRID_ROW_HEIGHT) - GRID_OVERSCAN);
     const end = Math.min(rowCount, start + Math.ceil(scroll.clientHeight / GRID_ROW_HEIGHT) + 2 * GRID_OVERSCAN);
-    const spacer = (height) => height ? `<tr class="virtual-spacer" aria-hidden="true"><td colspan="${pair.before.columns.length + 2}" style="height:${height}px"></td></tr>` : "";
+    const spacer = (height) => height ? `<tr class="virtual-spacer" aria-hidden="true"><td colspan="${columns.length + 2}" style="height:${height}px"></td></tr>` : "";
     const rows = [];
     for (let i = start; i < end; i++) {
-      const group = pairs[Math.floor(i / 2)], before = i % 2 === 0, index = before ? group.before : group.after;
-      const result = before ? pair.before : pair.after, label = before ? beforeLabel : afterLabel;
-      const mark = index == null ? null : (before ? pair.comparison.before[index] : pair.comparison.after[index]);
-      const cells = index == null ? result.columns.map(() => '<td class="evidence-missing">—</td>').join("") : result.rows[index].map((value, col) => {
-        const cls = mark.counterpart == null ? (before ? "diff-deleted" : "diff-added") : mark.changed[col] ? "diff-changed" : "";
-        const html = cell(value, col); return !cls ? html : html.includes(' class="') ? html.replace(' class="', ` class="${cls} `) : html.replace("<td", `<td class="${cls}"`);
+      const item=shown[i], result=item.before ? pair.before : pair.after;
+      const mark=item.before ? pair.comparison.before[item.index] : pair.comparison.after[item.index];
+      const cells=columns.map((col)=>{
+        const value=result.rows[item.index][col];
+        const cls=(item.state === "before" || item.state === "after") && mark.changed[col] ? "diff-changed" : item.state === "added" ? "diff-added" : item.state === "deleted" ? "diff-deleted" : "";
+        const html=cell(value,col);return !cls ? html : html.includes(' class="') ? html.replace(' class="',` class="${cls} `) : html.replace("<td",`<td class="${cls}"`);
       }).join("");
-      rows.push(`<tr><td class="evidence-side">${esc(label)}</td><td class="rn">${Math.floor(i / 2) + 1}</td>${cells}</tr>`);
+      rows.push(`<tr class="evidence-${item.state}" data-source-row="${item.index}" data-source-side="${item.before ? "before" : "after"}"><td class="evidence-side">${esc(labels[item.state])}</td><td class="rn">${i+1}</td>${cells}</tr>`);
     }
-    body.innerHTML = spacer(start * GRID_ROW_HEIGHT) + rows.join("") + spacer((rowCount - end) * GRID_ROW_HEIGHT);
+    body.innerHTML=spacer(start*GRID_ROW_HEIGHT)+rows.join("")+spacer((rowCount-end)*GRID_ROW_HEIGHT);
+    if(typeof updateCellOverflow === "function")updateCellOverflow(body);
   };
-  let frame = 0; scroll.addEventListener("scroll", () => { if (!frame) frame = requestAnimationFrame(() => { frame = 0; paint(); }); }); paint();
+  let frame=0;scroll.addEventListener("scroll",()=>{if(!frame)frame=requestAnimationFrame(()=>{frame=0;paint();});});paint();
 }
 $("#gridWrap").addEventListener("scroll", () => { if (gridActive && !gridFrame) gridFrame = requestAnimationFrame(paintGridRows); });
 $("#gridWrap").addEventListener("click", (e) => {
-  const td = e.target.closest("td[data-col]"), tr = td?.closest("tr[data-row]"); if (!td || !tr || !gridActive) return;
-  gridActive.tab.gridSelection = { result: gridActive.resultIndex, row: Number(tr.dataset.row), col: Number(td.dataset.col) };
-  $("#gridWrap td.sel")?.classList.remove("sel"); td.classList.add("sel");
+  if(e.target.closest("[data-long-cell]")) {
+    const td=e.target.closest("td[data-col]"),tr=td?.closest("tr"),col=Number(td?.dataset.col);if(!td||!tr||!Number.isInteger(col))return;
+    let result,row;
+    if(gridActive){result=gridActive.result;row=Number(tr.dataset.row);}
+    else {const tab=curTab(),pair=evidence.pairs[tab.evidenceIndex];if(!pair||pair.tabId!==tab.id)return;result=tr.dataset.sourceSide==="before"?pair.before:pair.after;row=Number(tr.dataset.sourceRow);}
+    const value=result?.rows[row]?.[col];if(value)showCellText(value,`${result.columns[col]} · #${row+1}`,result);return;
+  }
+  if (!gridActive || e.target.closest(".grid-column-resize")) return;
+  const header = e.target.closest("th[data-col]");
+  const additive = e.ctrlKey || e.metaKey;
+  if (header) return selectGridAxis(gridActive, "column", Number(header.dataset.col), e.shiftKey, additive);
+  const row = e.target.closest("tr[data-row]");
+  if (!row) return;
+  const rowIndex = Number(row.dataset.row), cell = e.target.closest("td[data-col]");
+  if (cell) return selectGridCell(gridActive, rowIndex, Number(cell.dataset.col), additive);
+  if (e.target.closest("td.rn")) selectGridAxis(gridActive, "row", rowIndex, e.shiftKey, additive);
+});
+$("#gridWrap").addEventListener("contextmenu", (event) => {
+  const grid = gridActive, tab = curTab();
+  if (!grid || grid.tab !== tab || !grid.table.contains(event.target) ||
+      runActivity.has(tab) || hasForeignResults(tab)) return;
+  const outcome = tab.outcomes[grid.resultIndex];
+  if (outcome?.status !== "ok" || outcome.result !== grid.result) return;
+  event.preventDefault();
+  const cell = event.target.closest("[data-col]");
+  const rowNode = event.target.closest("tr[data-row]");
+  const row = rowNode ? Number(rowNode.dataset.row) : null, col = cell ? Number(cell.dataset.col) : null;
+  const headerColumn = event.target.closest("th[data-col]") ? col : null;
+  const rowHeader = event.target.closest("td.rn");
+  if (row != null && col != null && !activeGridSelection(grid)?.cells?.some(cell => cell.row === row && cell.column === col)) {
+    selectGridCell(grid, row, col, false);
+  } else if (row != null && rowHeader && !gridRangeContains(activeGridSelection(grid)?.rows?.ranges, row)) {
+    selectGridAxis(grid, "row", row, false);
+  } else if (headerColumn != null && !activeGridSelection(grid)?.columnRange?.columns.includes(headerColumn)) {
+    selectGridAxis(grid, "column", headerColumn, false);
+  }
+  const selection = typeof activeGridSelection === "function" ? activeGridSelection(grid) : null;
+  const copy = (scope) => () => copyResult(tab, scope, row, col, grid.columns, outcome, selection);
+  const bounds = typeof selectedGridBounds === "function"
+    ? selectedGridBounds(grid, row, headerColumn) : null;
+  const sqlItems = ["INSERT", "UPDATE", "DELETE"].map(operation => ({
+    menuKey:"result_copy_dml", params:{operation},
+    disabled:!bounds?.ranges.some(({first,end}) => first < end) || grid.result.truncated || !outcome.statement || outcome.federated,
+    fn:() => copyGridSql(grid, outcome, bounds, operation),
+  }));
+  showMenu(event.clientX, event.clientY, [
+    {menuKey:"result_where_add", disabled:row == null || col == null || !canFilterResult(outcome) || grid.result.columns.filter(name => name.toLowerCase() === grid.result.columns[col]?.toLowerCase()).length !== 1,
+      fn:() => guard(async () => {
+        let clause;
+        try { clause = globalThis.VeqSqlResultFilter.predicate(grid.result.columns[col], grid.result.rows[row][col], identifierDialect(tab.conn)); }
+        catch { throw new Error(SafeSqlI18n.translate("result_where_unsupported")); }
+        outcome.whereDraft = globalThis.VeqSqlResultFilter.append(outcome.whereDraft || "", clause);
+        setResultWhereOpen(true);
+        renderResults();
+        applyResultWhere();
+      })},
+    "-",
+    {menuKey:"result_copy_cell", disabled:row == null || col == null, fn:copy("cell")},
+    {menuKey:"result_copy_row", disabled:row == null && !selection?.rows?.ranges.length, fn:copy("row")},
+    {menuKey:"result_copy_column", disabled:col == null && !selection?.columnRange?.columns.length, fn:copy("column")},
+    {menuKey:"result_copy_table", fn:copy("all")},
+    "-",
+    ...sqlItems,
+    "-",
+    {menuKey:"result_register_veqsql", disabled:resultForSaving(tab) !== grid.result,
+      fn:() => globalThis.VeqSqlOpenSavedResult?.(tab, grid.resultIndex, grid.result)},
+    {menuKey:"result_save_sql", disabled:grid.result.truncated, fn:() => saveResultSql(grid, outcome)},
+    {menuKey:"result_save_html", fn:() => exportCurrentResult("html", tab, grid.resultIndex, outcome)},
+  ]);
 });
 
 // ---------------- トランザクション・Excel ----------------
@@ -1226,8 +2499,20 @@ async function makeEvidenceOrder(before, after, comparison, sort) {
     if (comparison.after[i].counterpart == null) groups.push({ before:null, after:i });
     if (i && i % 8192 === 0) await sleep(0);
   }
-  const getValue = (group) => (group.after == null ? before.rows[group.before] : after.rows[group.after])[sort.column];
-  const compare = (a, b) => compareEvidenceValues(getValue(a), getValue(b)) * (sort.descending ? -1 : 1);
+  const columns = Array.isArray(sort) ? sort : [sort];
+  const getRow = (group) => group.after == null ? before.rows[group.before] : after.rows[group.after];
+  const compare = (a, b) => {
+    const left = getRow(a), right = getRow(b);
+    for (const {column, descending, nulls_first} of columns) {
+      const a = left[column], b = right[column];
+      if (typeof nulls_first === "boolean" && (a.t === "Null") !== (b.t === "Null")) {
+        return (a.t === "Null") === nulls_first ? -1 : 1;
+      }
+      const order = compareEvidenceValues(a, b);
+      if (order) return descending ? -order : order;
+    }
+    return 0;
+  };
   // Small sorted runs and yielding merges keep large comparisons responsive.
   const run = 4096;
   for (let start = 0; start < groups.length; start += run) {
@@ -1271,97 +2556,162 @@ function comparisonSelectCandidate(masked) {
 function checkComparisonWarning(result) {
   if (result.warnings?.includes(ORACLE_COMPARISON_WARNING)) throw new Error(ORACLE_COMPARISON_WARNING);
 }
-// Result application: immutable server preview, one target, explicit transaction completion.
-function setupResultApply() {
-let applyPlan = null, applySource = null, applyBusy = false;
-async function clearApplyPlan() {
-  const plan = applyPlan; applyPlan = null;
-  $("#applyConfirm").hidden = true; $("#applyPreview").hidden = false;
-  $("#applyPreviewText").textContent = ""; $("#applyPreviewSql").textContent = "";
-  $("#applyExpectedRowsLabel").hidden = true; $("#applyExpectedRows").value = "";
-  if (plan) await invoke("discard_result_apply", {token:plan.token}).catch(() => {});
+function resultForSaving(tab) {
+  const outcome = tab.outcomes[tab.rtab];
+  if (runActivity.has(tab) || tab.logActive || tab.evidenceIndex != null || hasForeignResults(tab) ||
+      outcome?.status !== "ok" || !outcome.result.columns.length || outcome.result.truncated) return null;
+  return outcome.result;
 }
-$("#btnClearComparison").onclick = () => {
-  const tab = curTab();
-  if (runningTabs.has(tab)) return setMsg("実行中は比較前をクリアできません", true);
-  tab.comparisonBaselines = []; setMsg("このタブの比較前をクリアしました");
-};
-$("#btnApplyResult").onclick = () => guard(async () => {
-  const tab = curTab(), outcome = tab.outcomes[tab.rtab];
-  if (applyBusy || runningTabs.has(tab) || hasForeignResults(tab) || tab.logActive || tab.evidenceIndex != null || outcome?.status !== "ok" || !outcome.result.columns.length) return;
-  if (outcome.result.truncated || !outcome.result.rows.length || outcome.result.rows.length > 5000 || (await numericWarnings(outcome.result)).length) return setMsg("反映には切り詰め・精度不明のない1～5,000行の結果を使用してください", true);
-  checkComparisonWarning(outcome.result);
-  if (curTab() !== tab || tab.outcomes[tab.rtab] !== outcome || hasForeignResults(tab) || runningTabs.has(tab)) return setMsg("結果が変更されたため反映を中止しました", true);
-  await clearApplyPlan();
-  applySource = JSON.parse(JSON.stringify(outcome.result));
-  const targets = S.conns.filter(c => S.open.has(c.id) && !c.read_only && !S.tx.has(c.id) && !S.txUncertain?.has(c.id) && (c.kind !== "odbc" || /microsoft access driver|driver\s*=\s*\{?oracle/i.test(c.odbc_conn_str)));
-  if (!targets.length) return setMsg("書き込み可能でトランザクション未開始の接続を開いてください", true);
-  $("#applyTarget").innerHTML = targets.map(c => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join("");
-  $("#applyTable").value = "";
-  $("#applyKeys").innerHTML = applySource.columns.map((c,i) => `<label><input type="checkbox" value="${i}">${esc(c)}</label>`).join("");
-  $("#applyResultDlg").showModal();
-});
-$("#applyExpectedRows").oninput = () => { $("#applyConfirm").disabled = !applyPlan || $("#applyExpectedRows").value.trim() !== String(applyPlan.rows); };
-$("#applyResultForm").oninput = (event) => { if (event?.target?.id !== "applyExpectedRows" && !applyBusy) clearApplyPlan(); };
-async function closeApplyDialog() { if (applyBusy) return; await clearApplyPlan(); applySource = null; $("#applyResultDlg").close(); }
-$("#applyCancel").onclick = closeApplyDialog;
-$("#applyResultDlg").oncancel = e => { e.preventDefault(); closeApplyDialog(); };
-$("#applyResultForm").onsubmit = async e => {
-  e.preventDefault(); if (applyBusy || !applySource) return;
-  applyBusy = true;
-  const controls = [...$("#applyResultForm").querySelectorAll("input, select, button")];
-  controls.forEach(c => c.disabled = true);
-  try {
-    await clearApplyPlan();
-    const request = {target_id:$("#applyTarget").value, table:$("#applyTable").value.trim(), operation:$("#applyOperation").value,
-      keys:[...$("#applyKeys").querySelectorAll("input:checked")].map(e => Number(e.value)), result:applySource};
-    const preview = await invoke("prepare_result_apply", {request});
-    applyPlan = {...preview, targetId:request.target_id};
-    $("#applyPreviewText").textContent = typeof SafeSqlI18n === "undefined" ? `${preview.target_name} / ${request.table} / ${request.operation.toUpperCase()} / 入力${preview.rows}行。キー一致のないUPDATE・DELETEは0件になります。実行後は未コミットです。` :
-      SafeSqlI18n.translate("apply_preview_summary", {target:preview.target_name, table:request.table, operation:request.operation.toUpperCase(), rows:preview.rows});
-    $("#applyPreviewSql").textContent = preview.sql;
-    $("#applyConfirm").hidden = false; $("#applyPreview").hidden = true;
-    $("#applyExpectedRowsLabel").hidden = false; $("#applyExpectedRows").focus();
-  } catch (error) { setMsg(error?.message || String(error), true); }
-  finally { applyBusy = false; controls.forEach(c => c.disabled = false); if (applyPlan) $("#applyConfirm").disabled = $("#applyExpectedRows").value.trim() !== String(applyPlan.rows); }
-};
-$("#applyConfirm").onclick = async () => {
-  if (applyBusy || !applyPlan || $("#applyExpectedRows").value.trim() !== String(applyPlan.rows)) return;
-  const plan = applyPlan, cid = plan.targetId;
-  if (S.federatedBusy?.has(cid) || runningTransactions.has(cid) || S.tabs.some(t => t.conn === cid && runningTabs.has(t))) return setMsg("反映先で別の処理が実行中です", true);
-  applyBusy = true; applyPlan = null;
-  $("#applyResultDlg").close();
-  const english = typeof SafeSqlI18n !== "undefined" && SafeSqlI18n.getLanguage() === "en";
-  newTab(english ? "Database change results" : "DB反映結果", english ? "-- Review the applied changes, then commit or roll back." : "-- 結果反映。内容を確認し、コミットまたはロールバックしてください。", cid);
-  const tab = curTab(), executionId = `${Date.now()}-${Math.random()}`;
-  runningTabs.add(tab); setRunPhase(tab, "SQL実行・結果待ち", executionId); setRunKind(tab, "UPDATE"); renderChrome();
-  try {
-    const result = await invoke("apply_result_plan", {token:plan.token, expectedRows:plan.rows, executionId});
-    result.in_transaction ? S.tx.add(cid) : S.tx.delete(cid);
-    result.transaction_state_uncertain ? S.txUncertain.add(cid) : S.txUncertain.delete(cid);
-    tab.outcomes = result.outcomes.map(o => ({...o, connectionId:cid, metadata:metadataForConfig(S.conns.find(c => c.id === cid))}));
-    tab.logActive = true; tab.evidenceIndex = null;
-    const failed = result.outcomes.some(o => o.status === "err");
-    setMsg(failed ? "反映を中止しました。実行ログとトランザクション状態を確認してください" : "反映は未コミットです。確認後、コミットまたはロールバックしてください", failed || result.transaction_state_uncertain);
-  } catch (error) {
-    // A lost response may follow a completed write. Prevent further SQL until state is checked.
-    if (!(error?.message || String(error)).startsWith("反映前に中止: ")) S.txUncertain.add(cid);
-    tab.outcomes = [{status:"err", message:error?.message || String(error), statement:plan.sql, connectionId:cid}]; tab.logActive = true;
-    setMsg("反映結果を確認できません。接続とDBの内容を確認してください", true);
-  } finally {
-    applyBusy = false; applySource = null; runningTabs.delete(tab); finishRunPhase(tab); renderChrome(); renderResults();
+
+async function refreshSavedResultTree() {
+  const cid = SAVED_RESULTS_ID, base = pk(cid, SAVED_RESULTS_TABLES);
+  for (const key of S.kids.keys()) if (key.startsWith(base + "/")) S.kids.delete(key);
+  invalidateSchema(cid);
+  await connectConn(cid);
+  S.exp.add(pk(cid, []));
+  await loadKids(cid, SAVED_RESULTS_TABLES, true);
+}
+
+async function removeSavedResult(path) {
+  const name = path.at(-1).slice("table:".length);
+  const message = SafeSqlI18n.translate("saved_result_delete_detail", {name});
+  if (await fileChoice("保存したテーブルを削除…", message, [[null, "キャンセル"], ["delete", "削除"]]) !== "delete") return;
+  await invoke("delete_saved_result", {name});
+  const key = pk(SAVED_RESULTS_ID, path);
+  S.exp.delete(key);
+  for (const tab of S.tabs) {
+    if ([key, key + ":federated"].includes(tab.previewKey)) tab.previewKey = undefined;
   }
-};
+  await refreshSavedResultTree();
+  setMsg(SafeSqlI18n.translate("saved_result_deleted", {name}), false, true, {key:"saved_result_deleted",values:{name}});
 }
-// Compare only captured results. Never execute SQL implicitly.
-async function captureComparison(tab, cid, params, metadata, postgres, mssql, mysql) {
+
+async function showSavedResultInfo(path) {
+  const name = path.at(-1).slice("table:".length);
+  const stored = await invoke("saved_result_info", {name});
+  const tr = SafeSqlI18n.translate;
+  const text = stored?.sql || tr("saved_result_sql_unavailable");
+  showCellText({v:text}, tr("saved_result_sql_title", {name}), {}, stored?.sql ? "ltr" : "auto");
+  if (!stored) return;
+  const date = new Date(stored.saved_at).toLocaleString(SafeSqlI18n.getLanguage());
+  $("#cellTextNotice").textContent = tr("saved_result_saved_time", {date}) +
+    (stored.elapsed_ms == null ? "" : " · " + tr("saved_result_execution_time", {ms:stored.elapsed_ms}));
+}
+
+function setupSavedResults() {
+  const dialog = $("#saveResultDlg"), form = $("#saveResultForm");
+  const input = $("#saveResultName"), cancel = $("#saveResultCancel"), submit = $("#saveResultSubmit");
+  const errorText = $("#saveResultError");
+  let source = null, busy = false;
+  globalThis.VeqSqlOpenSavedResult = async (tab, index, expected) => {
+    if (curTab() !== tab || tab.rtab !== index) return;
+    const result = resultForSaving(tab);
+    if (!result || (expected && result !== expected) || busy || dialog.open) return;
+    if ((await numericWarnings(result)).length || result.warnings?.includes(ORACLE_COMPARISON_WARNING))
+      throw new Error(SafeSqlI18n.translate("saved_result_incomplete"));
+    if (curTab() !== tab || tab.rtab !== index || resultForSaving(tab) !== result || dialog.open) return;
+    source = result;
+    const indexes = $("#saveResultIndexes");
+    indexes.replaceChildren();
+    result.columns.forEach((column, index) => {
+      const label = document.createElement("label");
+      const checkbox = document.createElement("input");
+      checkbox.type = "checkbox";
+      checkbox.value = String(index);
+      label.append(checkbox, document.createTextNode(" " + column));
+      indexes.appendChild(label);
+    });
+    input.value = ""; errorText.textContent = "";
+    dialog.showModal(); input.focus();
+  };
+  const close = () => {
+    if (busy) return;
+    source = null;
+    dialog.close();
+  };
+  cancel.onclick = close;
+  dialog.oncancel = (event) => { event.preventDefault(); close(); };
+  form.onsubmit = async (event) => {
+    event.preventDefault();
+    const name = input.value.trim();
+    if (busy || !name || !source || source !== resultForSaving(curTab())) return;
+    busy = true;
+    input.disabled = cancel.disabled = submit.disabled = true;
+    errorText.textContent = "";
+    try {
+      const statement = curTab().outcomes[curTab().rtab]?.statement;
+      const indexes = Array.from($("#saveResultIndexes").querySelectorAll("input:checked"), item => Number(item.value));
+      await invoke("save_query_result", {name, result:source, statement:statement || null, indexes});
+    } catch (error) {
+      errorText.textContent = SafeSqlI18n.translateText(error?.message || String(error));
+      return;
+    } finally {
+      busy = false;
+      input.disabled = cancel.disabled = submit.disabled = false;
+    }
+    close();
+    await guard(async () => {
+      await refreshSavedResultTree();
+      setMsg(SafeSqlI18n.translate("saved_result_saved", {name}), false, true, {key:"saved_result_saved",values:{name}});
+    });
+  };
+}
+function accessComparisonBefore(outcomes, source) {
+  if (source?.kind !== "odbc" || !/\bDriver\s*=\s*\{?VeqSQL Access Direct\}?(?:\s*;|\s*$)/i.test(source.odbc_conn_str || "")) return [];
+  const lastWrite = outcomes.findLastIndex(outcome =>
+    outcome.status === "ok" && /^\s*(?:insert|update|delete)\b/i.test(maskSql(outcome.statement || "", false, true, false)));
+  if (lastWrite < 1) return [];
+  const after = new Set(outcomes.slice(lastWrite + 1)
+    .filter(outcome => outcome.status === "ok" && outcome.result.columns.length)
+    .map(outcome => outcome.statement.trim()));
+  return outcomes.slice(0, lastWrite).filter(outcome => outcome.status === "ok" && outcome.result.columns.length &&
+    !after.has(outcome.statement.trim()) && comparisonSelectCandidate(maskSql(outcome.statement, false, true, false)));
+}
+// Consume only results already compared by the backend in the write transaction.
+// This function never reruns SQL or commits the transaction.
+async function recordAutomaticWriteComparisons(tab, cid, pairs, metadata) {
+  if (!pairs.length) return [];
+  const original = tab.outcomes, pending = [];
+  const ensureOriginal = () => {
+    if (tab.outcomes !== original || tab.conn !== cid || !S.tabs.includes(tab) || !S.tx.has(cid) || S.txUncertain?.has(cid)) throw new Error("結果または接続先が変更されたため比較を中止しました");
+  };
+  for (const pair of pairs) {
+    ensureOriginal();
+    const count = [...evidence.pairs, ...pending].reduce((sum, item) => sum + item.before.rows.length + item.after.rows.length, 0) + pair.before.rows.length + pair.after.rows.length;
+    if (count > 1_000_000) throw new Error("比較結果は合計100万行までです");
+    const order = await makeEvidenceOrder(pair.before, pair.after, pair.comparison, null);
+    ensureOriginal();
+    pending.push({title:resultComment(pair.statement) || pair.statement, before:pair.before, after:pair.after,
+      keys:pair.keys, comparison:pair.comparison, order, tabId:tab.id, metadata, sql:pair.statement,
+      executionLog:resultLogEntries(original), refreshOutcome:null});
+  }
+  ensureOriginal();
+  tab.evidenceIndex = evidence.pairs.length;
+  evidence.pairs.push(...pending);
+  tab.logActive = false;
+  return pending;
+}
+function removeFailedAutomaticEvidence(pairs) {
+  if (!Array.isArray(pairs) || !pairs.length) return;
+  for (let index = evidence.pairs.length - 1; index >= 0; index--) {
+    if (!pairs.includes(evidence.pairs[index])) continue;
+    evidence.pairs.splice(index, 1);
+    for (const tab of S.tabs) {
+      if (tab.evidenceIndex === index) tab.evidenceIndex = null;
+      else if (tab.evidenceIndex > index) tab.evidenceIndex--;
+    }
+  }
+}
+// Compare results that have already been captured.
+async function captureComparison(tab, cid, params, metadata, postgres, mssql, mysql, candidates = tab.outcomes) {
   const original = tab.outcomes;
-  if (!original.some(o => o.status === "ok" && o.result.columns.length)) return;
+  if (!candidates.some(o => o.status === "ok" && o.result.columns.length)) return;
+  const executionLog = resultLogEntries(original);
   const baseline = new Map(tab.comparisonBaselines || []);
   const pendingPairs = [];
   const signature = JSON.stringify((S.conns || []).map((c) => [c.id,c.name,c.kind,c.host,c.port,c.database,c.odbc_conn_str,c.read_only,c.ssl_mode,c.ssl_root_cert]));
   const ensureOriginal = () => { if (tab.outcomes !== original || tab.conn !== cid || !S.tabs.includes(tab)) throw new Error("結果または接続先が変更されたため比較を中止しました"); };
-  for (const outcome of original) {
+  for (const outcome of candidates) {
     if (outcome.status !== "ok" || !outcome.result.columns.length) continue;
     const after = outcome.result;
     checkComparisonWarning(after);
@@ -1371,14 +2721,14 @@ async function captureComparison(tab, cid, params, metadata, postgres, mssql, my
     if (before) {
       if (JSON.stringify(before.columns) !== JSON.stringify(after.columns)) throw new Error("比較前後の列が異なります。比較前をクリアしてください");
       const ordered = hasTopLevelOrderBy(maskSql(outcome.statement || "", postgres, mssql, mysql));
-      const selected = await chooseAutomaticComparisonKeys(before, after, ordered);
+      const selected = await chooseAutomaticComparisonKeys(before, after, ordered, outcome);
       if (!selected) { setMsg("比較キーの選択をキャンセルしました", true); return; }
       ensureOriginal();
       const total = [...evidence.pairs,...pendingPairs].reduce((n,p)=>n+p.before.rows.length+p.after.rows.length,0)+before.rows.length+after.rows.length;
       if (total > 1_000_000) throw new Error("比較結果は合計100万行までです");
       const order = await makeEvidenceOrder(before, after, selected.comparison, selected.sort);
       ensureOriginal();
-      pendingPairs.push({title: resultTabLabel(outcome,pendingPairs.length+1).label, before, after, keys:selected.keys, comparison:selected.comparison, order, tabId:tab.id, metadata});
+      pendingPairs.push({title: resultTabLabel(outcome,pendingPairs.length+1).label, before, after, keys:selected.keys, comparison:selected.comparison, order, tabId:tab.id, metadata, sql:outcome.statement, executionLog, refreshOutcome: outcome});
     }
     baseline.set(key, after);
     if (baseline.size > 10 || [...baseline.values()].reduce((n,r)=>n+r.rows.length,0)>100_000) throw new Error("比較前の記録が上限を超えました。比較前をクリアしてください");
@@ -1386,14 +2736,14 @@ async function captureComparison(tab, cid, params, metadata, postgres, mssql, my
   ensureOriginal();
   tab.comparisonBaselines = [...baseline];
   if (!pendingPairs.length) { setMsg("比較前を記録しました。同じSQLを次回実行したときに比較します"); return; }
+  tab.evidenceIndex = evidence.pairs.length;
   evidence.pairs.push(...pendingPairs);
-  tab.evidenceIndex = evidence.pairs.length-1;
   tab.logActive = false;
   renderResults(); renderChrome(); setMsg("実行した結果の前回値と今回値を比較しました");
 }
-async function automaticCompare(tab, cid, params, metadata, postgres, mssql, mysql) {
+async function automaticCompare(tab, cid, params, metadata, postgres, mssql, mysql, candidates = tab.outcomes, executionLog) {
   const original = tab.outcomes;
-  const before = original.filter((o) => o.status === "ok" && o.result.columns.length && comparisonSelectCandidate(maskSql(o.statement || "", postgres, mssql, mysql)));
+  const before = candidates.filter((o) => o.status === "ok" && o.result.columns.length && comparisonSelectCandidate(maskSql(o.statement || "", postgres, mssql, mysql)));
   if (!before.length) return setMsg("比較できるSELECT結果がありません", true);
   for (const outcome of before) {
     checkComparisonWarning(outcome.result);
@@ -1416,7 +2766,7 @@ async function automaticCompare(tab, cid, params, metadata, postgres, mssql, mys
     if (second.truncated || (await numericWarnings(second)).length || JSON.stringify(first.columns) !== JSON.stringify(second.columns)) throw new Error("比較前後の列または結果を確認できません");
     ensureOriginal();
     const ordered = hasTopLevelOrderBy(maskSql(before[i].statement || "", postgres, mssql, mysql));
-    const selected = await chooseAutomaticComparisonKeys(first, second, ordered);
+    const selected = await chooseAutomaticComparisonKeys(first, second, ordered, before[i]);
     if (!selected) { setMsg("比較キーの選択をキャンセルしました", true); return; }
     ensureOriginal();
     const total = [...evidence.pairs, ...pendingPairs].reduce((n, pair) => n + pair.before.rows.length + pair.after.rows.length, 0) + first.rows.length + second.rows.length;
@@ -1424,20 +2774,35 @@ async function automaticCompare(tab, cid, params, metadata, postgres, mssql, mys
     setMsg("比較結果を並べ替え中…");
     const order = await makeEvidenceOrder(first, second, selected.comparison, selected.sort);
     ensureOriginal();
-    pendingPairs.push({ title: resultTabLabel(before[i], i + 1).label, before: first, after: second, keys: selected.keys, comparison: selected.comparison, order, tabId: tab.id, metadata });
+    pendingPairs.push({ title: resultTabLabel(before[i], i + 1).label, before: first, after: second, keys: selected.keys, comparison: selected.comparison, order, tabId: tab.id, metadata, sql:before[i].statement, executionLog, refreshOutcome:{...before[i], result:second} });
   }
   ensureOriginal();
-  for (const pair of pendingPairs) evidence.pairs.push(pair);
-  tab.evidenceIndex = evidence.pairs.length - 1;
+  tab.evidenceIndex = evidence.pairs.length;
+  evidence.pairs.push(...pendingPairs);
   tab.logActive = false; renderResults(); renderChrome(); setMsg("比較結果を作成しました");
 }
-function chooseAutomaticComparisonKeys(before, after, ordered) {
+async function chooseAutomaticComparisonKeys(before, after, ordered, outcome) {
+  const metadata = outcome?.statement && outcome.connectionId && !outcome.federated
+    ? await invoke("comparison_order_metadata", {id:outcome.connectionId, statement:outcome.statement, columns:before.columns}).catch(() => null)
+    : null;
+  const select = async (keys) => {
+    const comparison = await invoke("compare_evidence", {before, after, keys});
+    if (ordered && !evidenceOrderAmbiguous(comparison)) return {keys, comparison, sort:null};
+    const sort = [...(metadata?.order_by || [])];
+    for (const column of keys) {
+      if (!sort.some(item => item.column === column)) sort.push({column, descending:false});
+    }
+    return {keys, comparison, sort};
+  };
+  const primary = metadata?.primary_key;
+  if (primary?.length && [before,after].every(result => result.rows.every(row => primary.every(column => row[column] && row[column].t !== "Null")))) {
+    try { return await select(primary); }
+    catch (error) {
+      if (!(error?.message || String(error)).includes("比較キーが重複しています")) throw error;
+    }
+  }
   const dlg = $("#evidenceDlg"), form = $("#evidenceForm");
   $("#evidenceKeys").innerHTML = before.columns.map((name, i) => `<label class="check"><input type="checkbox" value="${i}"> ${esc(name)}${esc(typeof SafeSqlI18n === "undefined" ? `（${i + 1}列目）` : SafeSqlI18n.translate("compare_column_number", {number:i + 1}))}</label>`).join("");
-  const tr = (key, fallback) => typeof SafeSqlI18n === "undefined" ? fallback : SafeSqlI18n.translate(key);
-  let needsSort = !ordered;
-  const showSort = () => { $("#evidenceSortOptions").innerHTML = needsSort ? `<label>${esc(tr("sort_column", "並べ替え列"))}<select id="evidenceSort"><option value="">${esc(tr("sort_choose", "選択してください"))}</option>${before.columns.map((name, i) => `<option value="${i}">${esc(name)}（${i + 1}）</option>`).join("")}</select></label><label><select id="evidenceSortDirection"><option value="asc">${esc(tr("sort_ascending", "昇順"))}</option><option value="desc">${esc(tr("sort_descending", "降順"))}</option></select></label><p class="hint">${esc(tr("sort_local_help", "画面上で並べ替えます。文字列は文字コード順で、DBの照合順序とは異なる場合があります。"))}</p>` : ""; };
-  showSort();
   $("#evidenceErr").textContent = "";
   return new Promise((resolve) => {
     let done = false;
@@ -1447,16 +2812,9 @@ function chooseAutomaticComparisonKeys(before, after, ordered) {
     form.onsubmit = async (event) => {
       event.preventDefault();
       const keys = Array.from(form.querySelectorAll('#evidenceKeys input:checked'), (input) => Number(input.value));
-      if (!keys.length) { $("#evidenceErr").textContent = typeof SafeSqlI18n === "undefined" ? "比較キーを1列以上選択してください" : SafeSqlI18n.translateText("比較キーを1列以上選択してください"); return; }
-      const sortColumn = needsSort ? form.querySelector('#evidenceSort')?.value : null;
-      if (needsSort && (sortColumn == null || sortColumn === "")) { $("#evidenceErr").textContent = tr("sort_choose", "選択してください"); return; }
-      const sort = needsSort ? { column: Number(sortColumn), descending: form.querySelector('#evidenceSortDirection')?.value === "desc" } : null;
+      if (!keys.length) { $("#evidenceErr").textContent = typeof SafeSqlI18n === "undefined" ? "比較キーを1列以上選択してください" : SafeSqlI18n.translate("legacy_9f4d62feeb46"); return; }
       try {
-        const comparison = await invoke("compare_evidence", { before, after, keys });
-        if (!needsSort && evidenceOrderAmbiguous(comparison)) {
-          needsSort = true; showSort(); $("#evidenceErr").textContent = tr("sort_ambiguous", "追加・削除などで前後の順序を一意に決められません。並べ替え列を選択してください。"); return;
-        }
-        finish({ keys, comparison, sort });
+        finish(await select(keys));
       }
       catch (error) { const message = error?.message || String(error); $("#evidenceErr").textContent = typeof SafeSqlI18n === "undefined" ? message : SafeSqlI18n.translateText(message); }
     };
@@ -1466,15 +2824,23 @@ function chooseAutomaticComparisonKeys(before, after, ordered) {
 function openEvidenceExport() { return guard(async () => {
   if (!evidence.pairs.length) throw new Error("先に比較前と比較後の結果を記録してください");
   const dlg = $("#evidenceExportDlg"), form = $("#evidenceExportForm");
-  $("#evidenceCount").textContent = typeof SafeSqlI18n === "undefined" ? `${evidence.pairs.length}件の比較結果を出力します。黄色: 変更、赤: 削除、緑: 追加` : SafeSqlI18n.translate("evidence_count", {count:evidence.pairs.length});
+  $("#evidenceCount").textContent = typeof SafeSqlI18n === "undefined" ? `${evidence.pairs.length}件の比較結果を、画面と同じ行順と差分強調で出力します。` : SafeSqlI18n.translate("evidence_count", {count:evidence.pairs.length});
+  const only=form.querySelector?.('input[name="differencesOnly"]');if(only && "checked" in only)only.checked=!!evidence.pairs[curTab()?.evidenceIndex]?.differencesOnly;
   $("#evidenceExportCancel").onclick = () => dlg.close();
   $("#evidenceClear").onclick = () => { evidence.pairs = []; evidence.before = null; S.tabs.forEach((tab) => { tab.evidenceIndex = null; }); dlg.close(); renderResults(); renderChrome(); setMsg("比較結果の記録を消去しました"); };
   form.onsubmit = (event) => { event.preventDefault(); guard(async () => {
     const separateSheets = form.querySelector('input[name="layout"]:checked').value === "separate";
-    const path = await pickSavePath(); if (!path) return;
+    const format=form.querySelector('select[name="format"]')?.value === "html" ? "html" : "xlsx";
+    const differencesOnly=!!form.querySelector('input[name="differencesOnly"]')?.checked;
+    const snapshots=evidence.pairs.slice();
+    const path = format === "html" ? (T ? await T.dialog.save({filters:[{name:"HTML",extensions:["html"]}],defaultPath:"comparison.html"}) : "comparison.html") : await pickSavePath(); if (!path) return;
+    if(evidence.pairs.length!==snapshots.length || snapshots.some((p,i)=>evidence.pairs[i]!==p))throw new Error("比較結果が変わったため出力を中止しました");
     const language = typeof SafeSqlI18n === "undefined" ? undefined : SafeSqlI18n.getLanguage();
-    await invoke("export_evidence", { pairs: evidence.pairs.map(({ title, before, after, keys }) => ({ title, before, after, keys })), metadata: evidence.pairs.map((pair) => pair.metadata), separateSheets, path, ...(language ? {language} : {}) });
-    dlg.close(); setMsg(`比較エビデンスをExcelに出力しました: ${path}`);
+    const executionLog = [...new Set(snapshots.map(pair => pair.executionLog).filter(Boolean))].flat();
+    await invoke("export_evidence_document", { pairs: snapshots.map(({ title, before, after, keys }, index) => ({
+      title: (language ? SafeSqlI18n.translate("comparison", {number:index + 1}) : "比較 " + (index + 1)) + " · " + title, before, after, keys,
+    })), metadata: snapshots.map((pair) => ({...pair.metadata, sql:pair.sql})), executionLog, options:snapshots.map(pair=>({order:pair.order || null,differences_only:differencesOnly})), separateSheets, format, path, ...(language ? {language} : {}) });
+    dlg.close(); setMsg(typeof SafeSqlI18n === "undefined" ? `比較結果を${format === "html" ? "HTML" : "Excel"}に出力しました: ${path}` : SafeSqlI18n.translate("comparison_exported",{format:format==="html"?"HTML":"Excel",path}), false, true, {key:"comparison_exported",values:{format:format==="html"?"HTML":"Excel",path}});
   }); };
   dlg.showModal();
 }); }
@@ -1491,7 +2857,6 @@ async function tx(cmd, label) {
     finally { if (cmd === "tx_commit" || cmd === "tx_rollback") invalidateSchema(cid); renderChrome(); }
   }); } finally { runningTransactions.delete(cid); runningTabs.delete(tab); renderChrome(); }
 }
-$("#btnBegin").onclick = () => tx("tx_begin", "トランザクションを開始しました");
 $("#btnCommit").onclick = () => tx("tx_commit", "コミットしました");
 $("#btnRollback").onclick = () => tx("tx_rollback", "ロールバックしました");
 function odbcDatabaseName(input) {
@@ -1546,6 +2911,51 @@ async function excelTextWillBeClipped(sheets) {
   }
   return false;
 }
+function resultLogEntries(outcomes) {
+  let resultNumber = 0;
+  return outcomes.map((outcome, index) => {
+    const result = outcome.result;
+    const table = outcome.status === "ok" && result.columns.length > 0;
+    const tr = (key, fallback, values) => typeof SafeSqlI18n === "undefined" ? fallback : SafeSqlI18n.translate(key, values);
+    const logTitle = tr("log_item", (index + 1) + "件目", {number:index + 1});
+    const title = table ? resultTabLabel(outcome, ++resultNumber).label : resultComment(outcome.statement) || logTitle;
+    const count = table ? result.rows.length : result?.affected ?? 0;
+    let message;
+    if (outcome.status === "err") {
+      const raw = String(outcome.message ?? "");
+      message = typeof SafeSqlI18n === "undefined" ? raw : SafeSqlI18n.translateText(raw);
+    }
+    else if (result.affected_unknown && !table) message = tr("affected_unknown", "影響行数を取得できません");
+    else message = tr(table ? "retrieved_rows" : "affected_rows", table ? count + "行を取得" : count + "行に影響", {count, suffix:count === 1 ? "" : "s"});
+    if (result?.elapsed_ms != null) message += " (" + result.elapsed_ms + " ms)";
+    const warnings = (result?.warnings || []).map(value => typeof SafeSqlI18n === "undefined" ? value : SafeSqlI18n.translateText(value));
+    if (warnings.length) message += "\n" + warnings.join("\n");
+    return {title, message, sql:outcome.statement || ""};
+  });
+}
+async function exportCurrentResult(format, tab, resultIndex, expected) {
+  const outcomes = tab.outcomes, connection = tab.conn;
+  const o = outcomes[resultIndex];
+  if (o?.status !== "ok" || (expected && expected !== o)) return;
+  const executionLog = resultLogEntries(outcomes);
+  const title = executionLog[resultIndex].title;
+  const metadata = [{...(o.metadata || connectionMetadata(connection)), sql:o.statement || undefined}];
+  if (exceedsExcelRowLimit([[title, o.result]])) return setMsg("出力できる行数の合計は100万行までです", true);
+  const path = format === "html" ? (T ? await T.dialog.save({filters:[{name:"HTML",extensions:["html"]}],defaultPath:"result.html"}) : "result.html") : await pickSavePath();
+  if (!path) return;
+  if (!resultSnapshotValid(tab, outcomes, connection) || outcomes[resultIndex] !== o) return setMsg(typeof SafeSqlI18n === "undefined" ? "結果または接続先が変わったためExcel出力を中止しました" : SafeSqlI18n.translate("export_changed"), true, false, {key:"export_changed"});
+  const language = typeof SafeSqlI18n === "undefined" ? null : SafeSqlI18n.getLanguage();
+  const result = language && language !== "ja" && o.result.warnings?.length ? {...o.result, warnings:o.result.warnings.map(SafeSqlI18n.translateText)} : o.result;
+  await invoke("export_xlsx", {sheets:[[title, result]], metadata, path, format, executionLog, ...(language ? {language} : {})});
+  const warnings = await numericWarnings(o.result);
+  const resultWarning = !!o.result.truncated || !!o.result.warnings?.length;
+  if (format === "html") {
+    setMsg(typeof SafeSqlI18n === "undefined" ? "HTMLに出力しました: " + path : SafeSqlI18n.translate("export_html_done", {path}), resultWarning || warnings.length > 0, true, {key:"export_html_done",values:{path}});
+    return;
+  }
+  const clipped = await excelTextWillBeClipped([["", o.result]]);
+  setMsg(clipped ? excelClippedMessage(path, resultWarning || warnings.length > 0) : resultWarning ? (typeof SafeSqlI18n === "undefined" ? "Excelに出力しましたが、結果の警告を確認してください: " + path : SafeSqlI18n.translate("export_result_warning", {path})) : warnings.length ? "Excelに出力しましたが、数値の精度を確認してください: " + path : "Excelに出力しました: " + path, clipped || resultWarning || warnings.length > 0, true, clipped ? {key:resultWarning || warnings.length > 0 ? "export_text_clipped_with_warnings" : "export_text_clipped",values:{path}} : resultWarning ? {key:"export_result_warning",values:{path}} : null);
+}
 function excelClippedMessage(path, otherWarnings) {
   if (typeof SafeSqlI18n !== "undefined") return SafeSqlI18n.translate(otherWarnings ? "export_text_clipped_with_warnings" : "export_text_clipped", {path});
   return `Excelに出力しましたが、長い値または列名を切り詰めました${otherWarnings ? "。結果・数値の警告も確認してください" : ""}: ${path}`;
@@ -1556,62 +2966,182 @@ function resultSnapshotValid(tab, outcomes, connection) {
     (typeof runActivity === "undefined" || !runActivity.has(tab)) &&
     (typeof hasForeignResults !== "function" || !hasForeignResults(tab));
 }
-$("#btnExcel").onclick = () => guard(async () => {
-  const t = curTab(); if (t.evidenceIndex != null) return openEvidenceExport();
-  const outcomes = t.outcomes, connection = t.conn;
-  const resultIndex = t.rtab, o = t.outcomes[resultIndex]; if (o?.status !== "ok") return;
-  const metadata = [o.metadata || connectionMetadata(t.conn)];
-  if (exceedsExcelRowLimit([["", o.result]])) return setMsg("Excelに出力できる行数の合計は100万行までです", true);
+async function chooseResultSheetLayout() {
+  const tr = (key, fallback) => typeof SafeSqlI18n === "undefined" ? fallback : SafeSqlI18n.translate(key);
+  return fileChoice(tr("excel_current", "Excelに出力"), tr("excel_current", "Excelに出力"), [
+    ["combined", tr("combined_sheet", "1シートに縦に並べる")],
+    ["separate", tr("separate_sheets", "SELECTごとにシートを分ける")],
+    [null, tr("cancel", "キャンセル")],
+  ]);
+}
+async function exportTabResults(tab) {
+  const outcomes = tab.outcomes, connection = tab.conn;
+  const log = resultLogEntries(outcomes), sheets = [], metadata = [];
+  outcomes.forEach((outcome, index) => {
+    if (outcome.status === "ok" && outcome.result.columns.length) {
+      sheets.push([log[index].title, outcome.result]);
+      metadata.push({...(outcome.metadata || connectionMetadata(connection)), sql:outcome.statement || undefined});
+    }
+  });
+  if (sheets.length < 2) return exportCurrentResult("xlsx", tab, tab.rtab);
+  if (exceedsExcelRowLimit(sheets)) return setMsg("Excelに出力できる行数の合計は100万行までです", true);
+  const layout = await chooseResultSheetLayout(); if (!layout) return;
   const path = await pickSavePath(); if (!path) return;
-  if (!resultSnapshotValid(t, outcomes, connection) || t.outcomes[resultIndex] !== o) return setMsg(typeof SafeSqlI18n === "undefined" ? "結果または接続先が変わったためExcel出力を中止しました" : SafeSqlI18n.translate("export_changed"), true);
+  if (!resultSnapshotValid(tab, outcomes, connection) || sheets.some(([, result]) => !outcomes.some(o => o.result === result)))
+    return setMsg(typeof SafeSqlI18n === "undefined" ? "結果または接続先が変わったためExcel出力を中止しました" : SafeSqlI18n.translate("export_changed"), true, false, {key:"export_changed"});
   const language = typeof SafeSqlI18n === "undefined" ? null : SafeSqlI18n.getLanguage();
-  const title = language ? SafeSqlI18n.translate("sheet_result", {number:resultIndex + 1}) : `結果${resultIndex + 1}`;
-  const result = language === "en" && o.result.warnings?.length ? {...o.result, warnings:o.result.warnings.map(SafeSqlI18n.translateText)} : o.result;
-  await invoke("export_xlsx", { sheets: [[title, result]], metadata, path, ...(language ? {language} : {}) });
-  const warnings = await numericWarnings(o.result);
-  const clipped = await excelTextWillBeClipped([["", o.result]]);
-  const resultWarning = !!o.result.truncated || !!o.result.warnings?.length;
-  setMsg(clipped ? excelClippedMessage(path, resultWarning || warnings.length > 0) : resultWarning ? (typeof SafeSqlI18n === "undefined" ? `Excelに出力しましたが、結果の警告を確認してください: ${path}` : SafeSqlI18n.translate("export_result_warning", {path})) : warnings.length ? `Excelに出力しましたが、数値の精度を確認してください: ${path}` : `Excelに出力しました: ${path}`, clipped || resultWarning || warnings.length > 0, true);
+  const exportSheets = language && language !== "ja" ? sheets.map(([title, result]) => [title, result.warnings?.length ? {...result, warnings:result.warnings.map(SafeSqlI18n.translateText)} : result]) : sheets;
+  await invoke("export_xlsx", {sheets:exportSheets, metadata, executionLog:log, path, separateSheets:layout === "separate", ...(language ? {language} : {})});
+  const hasWarnings = (await Promise.all(sheets.map(([, result]) => numericWarnings(result)))).some(warnings => warnings.length);
+  const clipped = await excelTextWillBeClipped(sheets), resultWarning = sheets.some(([, result]) => result.truncated || result.warnings?.length);
+  setMsg(clipped ? excelClippedMessage(path, resultWarning || hasWarnings) : resultWarning ? (typeof SafeSqlI18n === "undefined" ? "Excelに出力しましたが、結果の警告を確認してください: " + path : SafeSqlI18n.translate("export_result_warning", {path})) : hasWarnings ? "Excelに出力しましたが、数値の精度を確認してください: " + path : "Excelに出力しました: " + path, clipped || resultWarning || hasWarnings, true);
+}
+$("#btnExcel").onclick = () => guard(async () => {
+  const tab = curTab();
+  if (tab.evidenceIndex != null) return openEvidenceExport();
+  const tabs = typeof S !== "undefined" && Array.isArray(S.tabs) ? S.tabs : [tab];
+  const withResults = tabs.filter(item => item.outcomes?.some(outcome => outcome.status === "ok" && outcome.result?.columns?.length));
+  if (withResults.length > 1) {
+    const snapshots = tabs.map(item => ({tab:item, outcomes:item.outcomes, connection:item.conn,
+      results:item.outcomes.map(outcome => [outcome, outcome.result])}));
+    const evidenceIndex = tab.evidenceIndex;
+    const tr = (key, fallback) => typeof SafeSqlI18n === "undefined" ? fallback : SafeSqlI18n.translate(key);
+    const scope = await fileChoice(tr("excel_scope_title", "Excelに出力"), tr("excel_scope_prompt", "出力する結果を選択してください"), [
+      ["current", tr("excel_scope_current", "このクエリタブ")],
+      ["all", tr("excel_scope_all", "すべてのクエリタブ")],
+      [null, tr("cancel", "キャンセル")],
+    ]);
+    if (!scope) return;
+    const unchanged = ({tab:item, outcomes, connection, results}) => resultSnapshotValid(item,outcomes,connection)
+      && outcomes.length === results.length && results.every(([outcome,result],index) => outcomes[index] === outcome && outcome.result === result);
+    const scopeChanged = scope === "all"
+      ? S.tabs !== tabs || tabs.length !== snapshots.length || snapshots.some((snapshot,index) => tabs[index] !== snapshot.tab || !unchanged(snapshot))
+      : !unchanged(snapshots.find(snapshot => snapshot.tab === tab));
+    if (curTab() !== tab || tab.evidenceIndex !== evidenceIndex || scopeChanged)
+      return setMsg(typeof SafeSqlI18n === "undefined" ? "結果または接続先が変わったためExcel出力を中止しました" : SafeSqlI18n.translate("export_changed"), true, false, {key:"export_changed"});
+    if (scope === "all") return exportAllTabResults();
+    if (scope !== "current") return;
+  }
+  return exportTabResults(tab);
 });
-$("#btnExcelAll").onclick = () => guard(async () => {
+async function exportAllTabResults() {
   const language = typeof SafeSqlI18n === "undefined" ? null : SafeSqlI18n.getLanguage();
   const snapshots = S.tabs.map((tab) => ({tab, outcomes:tab.outcomes, connection:tab.conn}));
-  const sheets = [], metadata = [];
-  S.tabs.forEach((tab, tabIndex) => tab.outcomes.forEach((outcome, resultIndex) => {
-    if (outcome.status === "ok") {
-      const title = typeof SafeSqlI18n === "undefined" ? `タブ${tabIndex + 1}_結果${resultIndex + 1}` : SafeSqlI18n.translate("sheet_tab_result", {tab:tabIndex + 1, number:resultIndex + 1});
-      sheets.push([title, outcome.result]); metadata.push(outcome.metadata || connectionMetadata(tab.conn));
-    }
-  }));
-  if (!sheets.length) return;
+  const sheets = [], metadata = [], executionLog = [], resultSnapshots = [];
+  for (const {tab, outcomes} of snapshots) {
+    const log = resultLogEntries(outcomes);
+    executionLog.push(...log);
+    outcomes.forEach((outcome, index) => {
+      if (outcome.status === "ok" && outcome.result.columns.length) {
+        sheets.push([log[index].title, outcome.result]);
+        resultSnapshots.push([outcome, outcome.result]);
+        metadata.push({...(outcome.metadata || connectionMetadata(tab.conn)), sql:outcome.statement || undefined});
+      }
+    });
+  }
+  if (!executionLog.length) return;
   if (exceedsExcelRowLimit(sheets)) return setMsg("Excelに出力できる行数の合計は100万行までです", true);
+  const layout = sheets.length > 1 ? await chooseResultSheetLayout() : "separate"; if (!layout) return;
   const path = await pickSavePath(); if (!path) return;
-  if (S.tabs.length !== snapshots.length || snapshots.some(({tab, outcomes, connection}, i) => S.tabs[i] !== tab || !resultSnapshotValid(tab, outcomes, connection))) return setMsg(typeof SafeSqlI18n === "undefined" ? "結果または接続先が変わったためExcel出力を中止しました" : SafeSqlI18n.translate("export_changed"), true);
-  const exportSheets = language === "en" ? sheets.map(([title, result]) => [title, result.warnings?.length ?
+  if (S.tabs.length !== snapshots.length || snapshots.some(({tab, outcomes, connection}, i) => S.tabs[i] !== tab || !resultSnapshotValid(tab, outcomes, connection)) || resultSnapshots.some(([outcome, result]) => outcome.result !== result)) return setMsg(typeof SafeSqlI18n === "undefined" ? "結果または接続先が変わったためExcel出力を中止しました" : SafeSqlI18n.translate("export_changed"), true, false, {key:"export_changed"});
+  const exportSheets = language && language !== "ja" ? sheets.map(([title, result]) => [title, result.warnings?.length ?
     {...result, warnings:result.warnings.map(SafeSqlI18n.translateText)} : result]) : sheets;
-  await invoke("export_xlsx", { sheets:exportSheets, metadata, path, ...(language ? {language} : {}) });
+  await invoke("export_xlsx", { sheets:exportSheets, metadata, executionLog, path, separateSheets:layout === "separate", ...(language ? {language} : {}) });
   const hasWarnings = (await Promise.all(sheets.map(([, result]) => numericWarnings(result)))).some((warnings) => warnings.length);
   const clipped = await excelTextWillBeClipped(sheets);
   const resultWarning = sheets.some(([, result]) => result.truncated || result.warnings?.length);
-  setMsg(clipped ? excelClippedMessage(path, resultWarning || hasWarnings) : resultWarning ? (typeof SafeSqlI18n === "undefined" ? `Excelに出力しましたが、結果の警告を確認してください: ${path}` : SafeSqlI18n.translate("export_result_warning", {path})) : hasWarnings ? `Excelに出力しましたが、数値の精度を確認してください: ${path}` : `全タブの結果をExcelに出力しました: ${path}`, clipped || !!resultWarning || hasWarnings, true);
-});
-$("#btnCopy").onclick = async () => {
-  const t = curTab(), o = t.outcomes[t.rtab]; if (o?.status !== "ok") return;
+  setMsg(clipped ? excelClippedMessage(path, resultWarning || hasWarnings) : resultWarning ? (typeof SafeSqlI18n === "undefined" ? `Excelに出力しましたが、結果の警告を確認してください: ${path}` : SafeSqlI18n.translate("export_result_warning", {path})) : hasWarnings ? `Excelに出力しましたが、数値の精度を確認してください: ${path}` : `全タブの結果をExcelに出力しました: ${path}`, clipped || !!resultWarning || hasWarnings, true, clipped ? {key:resultWarning || hasWarnings ? "export_text_clipped_with_warnings" : "export_text_clipped",values:{path}} : resultWarning ? {key:"export_result_warning",values:{path}} : null);
+}
+
+async function copyResult(t = curTab(), scope = "all", row = null, col = null, columns = null, expected = null, selection = null) {
+  const o = t.outcomes[t.rtab]; if (o?.status !== "ok" || (expected && o !== expected)) return;
   const outcomes = t.outcomes, connection = t.conn, resultIndex = t.rtab;
-  const lines = [o.result.columns.join("\t")], rows = o.result.rows, chunkSize = 256;
-  if (rows.length > chunkSize) setMsg("コピー用データを作成中…");
-  for (let start = 0; start < rows.length; start += chunkSize) {
-    const end = Math.min(start + chunkSize, rows.length);
-    for (let i = start; i < end; i++) lines.push(rows[i].map((v) => (v.t === "Null" ? "" : v.t === "Bytes" ? `<BINARY ${v.v}>` : v.t === "Float" && v.v === null ? "取得不可" : v.v)).join("\t"));
-    if (end < rows.length) await new Promise((resolve) => setTimeout(resolve, 0));
+  if (typeof resultSnapshotValid === "function" && !resultSnapshotValid(t, outcomes, connection)) return;
+  columns ||= o.result.columns.map((_, index) => index);
+  const ranges = scope === "row" ? selection?.rows?.ranges : null;
+  const selectedColumns = scope === "column" && selection?.columnRange
+    ? columns.filter(i => selection.columnRange.columns.includes(i)) : [];
+  if ((scope === "cell" || (scope === "row" && !ranges?.length)) && !o.result.rows[row]) return;
+  if ((scope === "cell" || (scope === "column" && !selectedColumns.length)) && !columns.includes(col)) return;
+  const valueText = (v) => String(v.t === "Null" ? "" : v.t === "Bytes" ? `<BINARY ${v.v}>` : v.t === "Float" && v.v === null ? (typeof SafeSqlI18n === "undefined" ? "取得不可" : SafeSqlI18n.translate("legacy_bd9f3fddb71b")) : v.v);
+  const field = (v) => /[\t\r\n"]/.test(v) ? '"' + v.replaceAll('"', '""') + '"' : v;
+  const lines = scope === "all" ? [columns.map(i => field(o.result.columns[i])).join("\t")] : [];
+  if (scope === "cell") lines.push(valueText(o.result.rows[row][col]));
+  else {
+    const indices = scope === "column" ? (selectedColumns.length ? selectedColumns : [col]) : columns;
+    const rows = scope === "row" ? (ranges?.length ? ranges.flatMap(({first,end}) => o.result.rows.slice(first,end)) : [o.result.rows[row]]) : o.result.rows, chunkSize = 256;
+    if (rows.length > chunkSize) setMsg("コピー用データを作成中…");
+    for (let start = 0; start < rows.length; start += chunkSize) {
+      const end = Math.min(start + chunkSize, rows.length);
+      for (let i = start; i < end; i++) lines.push(indices.map(j => field(valueText(rows[i][j]))).join("\t"));
+      if (end < rows.length) await new Promise((resolve) => setTimeout(resolve, 0));
+    }
   }
   const tsv = lines.join("\n");
-  if (typeof resultSnapshotValid === "function" && (!resultSnapshotValid(t, outcomes, connection) || t.outcomes[resultIndex] !== o)) return setMsg(typeof SafeSqlI18n === "undefined" ? "結果または接続先が変わったためコピーを中止しました" : SafeSqlI18n.translate("copy_changed"), true);
+  if (typeof resultSnapshotValid === "function" && (!resultSnapshotValid(t, outcomes, connection) || t.outcomes[resultIndex] !== o)) return setMsg(typeof SafeSqlI18n === "undefined" ? "結果または接続先が変わったためコピーを中止しました" : SafeSqlI18n.translate("copy_changed"), true, false, {key:"copy_changed"});
   if ((await clip(tsv)) === false) return;
   const warnings = await numericWarnings(o.result);
   const resultWarning = !!o.result.truncated || !!o.result.warnings?.length;
-  setMsg(resultWarning ? (typeof SafeSqlI18n === "undefined" ? "結果をコピーしましたが、結果の警告を確認してください" : SafeSqlI18n.translate("copy_result_warning")) : warnings.length ? "結果をコピーしましたが、数値の精度を確認してください" : "結果をコピーしました（TSV）", resultWarning || warnings.length > 0);
-};
+  setMsg(resultWarning ? (typeof SafeSqlI18n === "undefined" ? "結果をコピーしましたが、結果の警告を確認してください" : SafeSqlI18n.translate("copy_result_warning")) : warnings.length ? "結果をコピーしましたが、数値の精度を確認してください" : scope === "cell" ? "コピーしました" : "結果をコピーしました（TSV）", resultWarning || warnings.length > 0, undefined, resultWarning ? {key:"copy_result_warning"} : null);
+}
+
+async function copyGridSql(grid, outcome, bounds, operation) {
+  if (!T || !bounds) return;
+  const {tab, result, resultIndex} = grid, outcomes = tab.outcomes, connection = tab.conn;
+  const current = () => gridActive === grid && resultSnapshotValid(tab, outcomes, connection) &&
+    tab.outcomes[resultIndex] === outcome && !runActivity.has(tab);
+  if (!current()) return;
+  const count = bounds.ranges.reduce((sum, {first,end}) => sum + end - first, 0);
+  const message = (text) => setMsg(text, true, true);
+  if (count < 1 || count > 1000 || count * result.columns.length > 100000)
+    return message("コピー範囲が大きすぎます。行・列の選択を絞ってください");
+  const rows = bounds.ranges.flatMap(({first,end}) => result.rows.slice(first,end));
+  if (result.truncated || result.warnings?.length || (await numericWarnings({...result, rows})).length)
+    return setMsg(SafeSqlI18n.translate("saved_result_incomplete"), true, false, {key:"saved_result_incomplete"});
+  if (!current()) return;
+  const payload = {id:outcome.connectionId, statement:outcome.statement, columns:result.columns,
+    rows, selected:bounds.columns, operation:operation.toLowerCase()};
+  if (JSON.stringify(payload).length > 5 * 1024 * 1024)
+    return message("コピー範囲が大きすぎます。行・列の選択を絞ってください");
+  const sql = await invoke("format_result_dml", payload);
+  if (!current()) return setMsg(SafeSqlI18n.translate("copy_changed"), true, false, {key:"copy_changed"});
+  if ((await clip(sql)) !== false) {
+    const message = sql.startsWith("INSERT INTO {{target_table}} ") ? "copy_insert_template_done" : "copy_dml_done";
+    setMsg(SafeSqlI18n.translate(message, {operation, count}), false, true, {key:message,values:{operation,count}});
+  }
+}
+
+async function saveResultSql(grid, outcome) {
+  if (!T) return setMsg("ファイル操作はアプリ版で利用できます", true);
+  const {tab, result, resultIndex, columns} = grid, outcomes = tab.outcomes, connection = tab.conn;
+  const current = () => gridActive === grid && resultSnapshotValid(tab, outcomes, connection) && tab.outcomes[resultIndex] === outcome;
+  if (!current()) return;
+  const selected = columns.length === result.columns.length ? result : {
+    ...result,
+    columns:columns.map(i => result.columns[i]),
+    rows:result.rows.map(row => columns.map(i => row[i])),
+  };
+  if (result.truncated || (await numericWarnings(selected)).length || result.warnings?.includes(ORACLE_COMPARISON_WARNING))
+    return setMsg(SafeSqlI18n.translate("saved_result_incomplete"), true, false, {key:"saved_result_incomplete"});
+  if (!current()) return;
+  const target = await invoke("choose_text_save_path", {english:SafeSqlI18n.getLanguage() === "en", labels:SafeSqlI18n.fileDialogLabels?.(), resultSql:true});
+  if (!target || !current()) return;
+  if (S.tabs.some(tab => tab.file?.id === target.id)) return setMsg("保存先は別のタブですでに開かれています", true);
+  if (openingPaths.has(target.id)) return setMsg("読み込み中のファイルには保存できません", true);
+  if (savingPaths.has(target.id)) return setMsg("保存先のファイルは別のタブで保存中です", true);
+  const filename = target.path.split(/[\\/]/).pop();
+  if (!/\.sql$/i.test(filename)) return setMsg(SafeSqlI18n.translate("result_sql_extension"), true, false, {key:"result_sql_extension"});
+  const name = filename.replace(/\.sql$/i, "") || "result";
+  savingPaths.add(target.id);
+  try {
+    const text = await invoke("format_result_sql", {name, result:selected});
+    if (!current()) return setMsg(SafeSqlI18n.translate("export_changed"), true, false, {key:"export_changed"});
+    const written = await invoke("write_text_file", {id:target.id, text, encoding:"utf8", bom:false, eol:"lf", expected:null});
+    setMsg(`${filename} を保存しました${written.history_warning ? "（履歴を保存できませんでした）" : ""}`, written.history_warning, true);
+  } catch (error) {
+    setMsg(error?.message || String(error), true);
+  } finally { savingPaths.delete(target.id); }
+}
 
 // ---------------- エディタ（ハイライト・行番号・補完） ----------------
 const KW = new Set("select from where and or not in is null like between join left right inner outer full cross on as group by order having limit offset top distinct union all insert into values update set delete create alter drop table view index begin commit rollback case when then else end exists asc desc with primary key using returning over partition natural true false default unique references constraint truncate any some cast".split(" "));
@@ -1627,13 +3157,43 @@ function highlight(src, postgres = false) {
   }
   return out + esc(src.slice(last)) + "\n";
 }
-function paintEditor() {
-  $("#hl").innerHTML = highlight(editor.value, isPostgresTab());
-  const n = editor.value.split("\n").length; $("#gutter").textContent = Array.from({ length: n }, (_, i) => i + 1).join("\n");
-  syncScroll(); updatePos(); updateParamBadge(); if (S.tabs.length) renderChrome();
+const MACRO_KW = new Set("veqsql-macro macro use connection run query with insert into add column compare key previous if differences else end try catch command log internal file on error stop import csv excel sheet range headers types replace export today now true false for in and or save from null decimal date datetime".split(" "));
+function highlightMacro(src) {
+  const re = /("(?:\\.|[^"\\\n])*"?)|(--[^\n]*|\/\/[^\n]*|\/\*[\s\S]*?(?:\*\/|$))|(veqsql-macro|[A-Za-z_][A-Za-z0-9_-]*)|(\b\d+\b)/g;
+  let out="", last=0, m;
+  while ((m=re.exec(src))) {
+    out+=esc(src.slice(last,m.index));
+    out+=m[1] ? `<span class="t-str">${esc(m[0])}</span>` : m[2] ? `<span class="t-com">${esc(m[0])}</span>` : m[4] ? `<span class="t-num">${esc(m[0])}</span>` : MACRO_KW.has(m[3].toLowerCase()) ? `<span class="t-kw">${esc(m[0])}</span>` : esc(m[0]);
+    last=re.lastIndex;
+  }
+  return out+esc(src.slice(last))+"\n";
 }
-function syncScroll() { const h = $("#hl"); h.scrollTop = editor.scrollTop; h.scrollLeft = editor.scrollLeft; $("#gutter").scrollTop = editor.scrollTop; }
-function updatePos() { const b = editor.value.slice(0, editor.selectionStart).split("\n"); $("#stPos").textContent = `Ln ${b.length}, Col ${b.at(-1).length + 1}`; }
+function paintEditor() {
+  const tab=curTab();
+  $("#gutter").title=tab?.kind==="macro" ? SafeSqlI18n.translate("macro_debug_breakpoint_tip") : "";
+  $("#hl").innerHTML = tab?.kind === "macro" ? highlightMacro(editor.value) : highlight(editor.value, isPostgresTab());
+  const n = editor.value.split("\n").length;
+  if (tab?.kind === "macro")
+    $("#gutter").innerHTML=Array.from({length:n},(_,i)=>{const line=i+1,classes=[line===tab.macroErrorLine?'macro-error-line':'',tab.macroBreakpoints?.includes(line)?'macro-breakpoint':'',line===tab.macroDebugLine?'macro-debug-line':''].filter(Boolean);return classes.length?`<span class="${classes.join(' ')}">${line}</span>`:String(line);}).join("\n");
+  else $("#gutter").textContent = Array.from({ length: n }, (_, i) => i + 1).join("\n");
+  syncScroll(); updatePos(); if (S.tabs.length) renderChrome();
+}
+$("#gutter").addEventListener("click",event=>{
+  const tab=curTab(); if(tab?.kind!=="macro" || tab.macroBusy)return;
+  const y=event.clientY-$("#gutter").getBoundingClientRect().top+$("#gutter").scrollTop-12;
+  const line=Math.floor(y/20)+1,total=editor.value.split("\n").length;
+  if(line<1||line>total)return;
+  const points=new Set(tab.macroBreakpoints||[]);points.has(line)?points.delete(line):points.add(line);
+  tab.macroBreakpoints=[...points].sort((a,b)=>a-b);paintEditor();
+});
+function syncScroll() {
+  const h = $("#hl"), gutter=$("#gutter"), tab=curTab(), line=tab?.kind==="macro" && tab.macroDebugPaused ? tab.macroDebugLine : null;
+  h.scrollTop = editor.scrollTop; h.scrollLeft = editor.scrollLeft; gutter.scrollTop = editor.scrollTop;
+  const overlay=$("#macroDebugLineHighlight");
+  if (overlay) { overlay.hidden=!Number.isInteger(line); if (!overlay.hidden) overlay.style.top=`${12+(line-1)*20-editor.scrollTop}px`; }
+  if (gutter.style) gutter.style.backgroundImage=Number.isInteger(line) ? `linear-gradient(to bottom, transparent ${12+(line-1)*20-editor.scrollTop}px, color-mix(in srgb, var(--accent) 35%, var(--panel)) ${12+(line-1)*20-editor.scrollTop}px, color-mix(in srgb, var(--accent) 35%, var(--panel)) ${32+(line-1)*20-editor.scrollTop}px, transparent ${32+(line-1)*20-editor.scrollTop}px)` : "";
+}
+function updatePos() { const b = editor.value.slice(0, editor.selectionStart).split("\n"); $("#stPos").textContent = SafeSqlI18n.translate("editor_position", {line:b.length, column:b.at(-1).length + 1}); }
 editor.addEventListener("scroll", syncScroll);
 ["keyup", "click"].forEach((ev) => editor.addEventListener(ev, updatePos));
 // ---- SQL整形（簡易版。本実装は Rust 側で行う想定。HANDOFF参照） ----
@@ -1723,10 +3283,13 @@ function replaceRange(a, b, text, selA, selB) {
   if (editor.readOnly) { setMsg("読み取り専用です。編集するには別名で保存してください", true); return; }
   editor.focus(); editor.setSelectionRange(a, b);
   if (!document.execCommand("insertText", false, text)) editor.setRangeText(text, a, b, "end");
-  editor.setSelectionRange(selA ?? a + text.length, selB ?? selA ?? a + text.length); paintEditor(); hideSuggest();
+  editor.setSelectionRange(selA ?? a + text.length, selB ?? selA ?? a + text.length);
+  if (curTab()?.kind === "macro") editor.dispatchEvent(new Event("input", {bubbles:true}));
+  paintEditor(); hideSuggest();
 }
 async function formatAction() {
   if (editor.readOnly) return setMsg("読み取り専用です。編集するには別名で保存してください", true);
+  if (curTab()?.kind && curTab().kind !== "sql") return setMsg(typeof SafeSqlI18n === "undefined" ? "マクロをSQLとして整形できません" : SafeSqlI18n.translate("macro_format_blocked"), true, false, {key:"macro_format_blocked"});
   const a = editor.selectionStart, b = editor.selectionEnd;
   const original = editor.value, tab = curTab();
   const sql = a !== b ? original.slice(a, b) : original;
@@ -1758,7 +3321,9 @@ function toggleBlockComment() {
 function insertAtCursor(text) {
   if (editor.readOnly) return setMsg("読み取り専用です。編集するには別名で保存してください", true);
   const { selectionStart: s, selectionEnd: e, value: v } = editor;
-  editor.value = v.slice(0, s) + text + v.slice(e); editor.focus(); editor.selectionStart = editor.selectionEnd = s + text.length; paintEditor();
+  editor.value = v.slice(0, s) + text + v.slice(e); editor.focus(); editor.selectionStart = editor.selectionEnd = s + text.length;
+  if (curTab()?.kind === "macro") editor.dispatchEvent(new Event("input", {bubbles:true}));
+  paintEditor();
 }
 
 const sug = $("#suggest"); let cands = [], sel = 0, busyN = 0;
@@ -1767,26 +3332,44 @@ meas.style.cssText = "position:absolute;visibility:hidden;white-space:pre;font:1
 const wordBefore = () => (/[A-Za-z0-9_$\u0080-\uFFFF.]*$/.exec(editor.value.slice(0, editor.selectionStart)) || [""])[0];
 const completionCursor = () => Array.from(editor.value.slice(0, editor.selectionStart)).length;
 async function showSuggest(force) {
-  if (editor.readOnly) return hideSuggest();
-  const tab = curTab(), cid = tab.conn; if (!cid || !S.open.has(cid)) return hideSuggest();
-  if (!force && wordBefore().length < 1) return hideSuggest();
-  const my = ++busyN, sql = editor.value, cursor = completionCursor();
-  let sch;
-  try { sch = await schemaForCompletion(cid); }
-  catch { if (my === busyN) { hideSuggest(); setMsg("補完用のスキーマを更新できませんでした", true); } return; }
-  if (my !== busyN || !sch || curTab() !== tab || editor.value !== sql || completionCursor() !== cursor) return;
   let r;
-  try { r = await invoke("complete_sql", { sql, cursor, schema: sch }); }
-  catch {
-    if (my === busyN && curTab() === tab && editor.value === sql && completionCursor() === cursor) {
-      hideSuggest(); setMsg("補完候補を取得できませんでした", true);
+  if (editor.readOnly) return hideSuggest();
+  const tab = curTab(), sql = editor.value, cursor = completionCursor(), my = ++busyN;
+  if (tab?.kind === "macro") {
+    if (!globalThis.VeqSqlMacroTabs?.enabled || !globalThis.VeqSqlMacroCompletion) return hideSuggest();
+    const offset = editor.selectionStart, context = VeqSqlMacroCompletion.context(sql, offset);
+    if (!context || (!force && !context.prefix)) return hideSuggest();
+    let queries=[];
+    if (context.type === "query" && T) {
+      try { queries=(await invoke("list_macro_queries")).map(q=>{
+        if (!q.connection_id) return {name:q.name,detail:VeqSqlMacroCompletion.defaultConnection(sql)};
+        const matches=S.conns.filter(c=>c.id===q.connection_id);
+        return {name:q.name,detail:matches.length===1 ? matches[0].name : q.connection_id};
+      }); }
+      catch { if (my === busyN) hideSuggest(); return; }
     }
-    return;
+    if (my !== busyN || curTab() !== tab || editor.value !== sql || editor.selectionStart !== offset) return;
+    r=VeqSqlMacroCompletion.candidates(sql, offset, {queries,connections:S.conns.map(c=>c.name),force});
+  } else {
+    if (tab?.kind && tab.kind !== "sql") return hideSuggest();
+    const cid = tab.conn; if (!cid || !S.open.has(cid)) return hideSuggest();
+    if (!force && wordBefore().length < 1) return hideSuggest();
+    let sch;
+    try { sch = await schemaForCompletion(cid); }
+    catch { if (my === busyN) { hideSuggest(); setMsg("補完用のスキーマを更新できませんでした", true); } return; }
+    if (my !== busyN || !sch || curTab() !== tab || editor.value !== sql || completionCursor() !== cursor) return;
+    try { r = await invoke("complete_sql", { sql, cursor, schema: sch }); }
+    catch {
+      if (my === busyN && curTab() === tab && editor.value === sql && completionCursor() === cursor) {
+        hideSuggest(); setMsg("補完候補を取得できませんでした", true);
+      }
+      return;
+    }
   }
   if (my !== busyN || curTab() !== tab || editor.value !== sql || completionCursor() !== cursor) return;
   if (!r.length) return hideSuggest();
   cands = r; sel = 0; sug.innerHTML = "";
-  r.forEach((c, i) => { const li = document.createElement("li"); const type = { keyword: "キーワード", table: "テーブル", column: "列" }[c.kind] || ""; li.innerHTML = `<span>${esc(c.label)}</span><small>${esc(typeof SafeSqlI18n === "undefined" ? type : SafeSqlI18n.translateText(type))}</small>`; li.onmousedown = (e) => { e.preventDefault(); accept(i); }; sug.appendChild(li); });
+  r.forEach((c, i) => { const li = document.createElement("li"); const type = c.detail || { keyword: "キーワード", table: "テーブル", column: "列" }[c.kind] || ""; li.innerHTML = `<span>${esc(c.label)}</span><small>${esc(typeof SafeSqlI18n === "undefined" ? type : SafeSqlI18n.translateText(type))}</small>`; li.onmousedown = (e) => { e.preventDefault(); accept(i); }; sug.appendChild(li); });
   paintSel();
   const cw = meas.getBoundingClientRect().width / 100, ln = editor.value.slice(0, editor.selectionStart).split("\n"), code = $(".code");
   sug.style.top = Math.min(12 + ln.length * 20 - editor.scrollTop + 2, code.clientHeight - 30) + "px";
@@ -1796,10 +3379,12 @@ function hideSuggest() { busyN++; sug.classList.add("hidden"); cands = []; }
 function paintSel() { [...sug.children].forEach((li, i) => li.classList.toggle("sel", i === sel)); sug.children[sel]?.scrollIntoView({ block: "nearest" }); }
 function accept(i) {
   if (editor.readOnly) return hideSuggest();
-  const c = cands[i]; if (!c) return; const w = wordBefore(), len = w.length - (w.lastIndexOf(".") + 1), s = editor.selectionStart;
-  editor.value = editor.value.slice(0, s - len) + c.label + editor.value.slice(s); editor.selectionStart = editor.selectionEnd = s - len + c.label.length; hideSuggest(); paintEditor();
+  const c = cands[i]; if (!c) return; const w = wordBefore(), len = c.replaceLength ?? (w.length - (w.lastIndexOf(".") + 1)), s = editor.selectionStart;
+  const value=c.insertText ?? c.label;
+  if (c.replaceLength != null) { hideSuggest(); replaceRange(s-len,s,value,s-len+value.length); return; }
+  editor.value=editor.value.slice(0,s-len)+value+editor.value.slice(s);editor.selectionStart=editor.selectionEnd=s-len+value.length;hideSuggest();paintEditor();
 }
-editor.addEventListener("input", () => { saveEditor(); queueWorkspaceSave(); paintEditor(); showSuggest(false); });
+editor.addEventListener("input", () => { const tab=curTab(); if (tab?.kind === "macro") { tab.macroErrorLine=null; tab.macroRequest=(tab.macroRequest || 0)+1; globalThis.VeqSqlMacroTabs?.render?.(tab); } saveEditor(); queueWorkspaceSave(); paintEditor(); showSuggest(false); });
 editor.addEventListener("blur", () => setTimeout(() => { if (document.activeElement !== editor) hideSuggest(); }, 120));
 editor.addEventListener("keydown", (e) => {
   if (!sug.classList.contains("hidden")) {
@@ -1826,27 +3411,68 @@ async function cutSelectionSafely() {
 }
 editor.addEventListener("contextmenu", (e) => {
   e.preventDefault(); const hasSel = editor.selectionStart !== editor.selectionEnd, t = curTab(), cur = () => editor.value.slice(editor.selectionStart, editor.selectionEnd);
+  if (t.kind === "macro") {
+    showMenu(e.clientX, e.clientY, [
+      { menuKey:"macro_validate", kbd:"F5", fn:()=>globalThis.VeqSqlMacroTabs?.validate() }, "-",
+      { menuKey:"menu_toggle_line_comment", kbd:"Ctrl+/", fn:toggleLineComment },
+      { menuKey:"menu_toggle_block_comment", kbd:"Ctrl+Shift+/", disabled:!hasSel, fn:toggleBlockComment }, "-",
+      { menuKey:"menu_cut", kbd:"Ctrl+X", disabled:!hasSel, fn:cutSelectionSafely },
+      { menuKey:"copy", kbd:"Ctrl+C", disabled:!hasSel, fn:()=>clip(cur()) },
+      { menuKey:"menu_paste", kbd:"Ctrl+V", fn:async()=>{ try { insertAtCursor(await navigator.clipboard.readText()); } catch { const values={shortcut:globalThis.VeqSqlPlatform?.shortcut("Ctrl+V") ?? "Ctrl+V"}; setMsg(SafeSqlI18n.translate("paste_shortcut", values), true, false, {key:"paste_shortcut",values}); } } },
+      { menuKey:"menu_select_all", kbd:"Ctrl+A", fn:()=>{editor.focus(); editor.select();} },
+    ]);
+    return;
+  }
   showMenu(e.clientX, e.clientY, [
-    ...(hasSel ? [{ label: "選択範囲のSQLだけを実行", kbd: "Ctrl+Enter", disabled: !t.conn, fn: () => run("sel") }] : []),
-    { label: "カーソル位置の1文だけを実行", kbd: hasSel ? "" : "Ctrl+Enter", disabled: !t.conn, fn: () => run("stmt") },
-    { label: "実行計画を表示", disabled: !t.conn, fn: () => run("explain") },
-    { label: "すべて実行", kbd: "F5", disabled: !t.conn, fn: () => run("all") },
+    ...(hasSel ? [{ menuKey: "menu_run_selected", kbd: "Ctrl+Enter", disabled: !t.conn, fn: () => run("sel") }] : []),
+    { menuKey: "menu_run_at_cursor", kbd: hasSel ? "" : "Ctrl+Enter", disabled: !t.conn, fn: () => run("stmt") },
+    { menuKey: "menu_show_plan", disabled: !t.conn, fn: () => run("explain") },
+    { menuKey: "run_all", kbd: "F5", disabled: !t.conn, fn: () => run("all") },
+    { menuKey: "auto_compare", disabled: !t.conn, fn: () => run("compare") },
     "-",
-    { label: hasSel ? "選択範囲を整形" : "SQLを整形", kbd: "Ctrl+Shift+F", fn: formatAction },
-    { label: "行コメントの切替  --", kbd: "Ctrl+/", fn: toggleLineComment },
-    { label: "ブロックコメントの切替  /* */", kbd: "Ctrl+Shift+/", disabled: !hasSel, fn: toggleBlockComment },
+    { menuKey: hasSel ? "menu_format_selection" : "menu_format_sql", kbd: "Ctrl+Shift+F", fn: formatAction },
+    { menuKey: "menu_set_parameters", disabled: !findParams(editor.value, isPostgresTab(), isMssqlTab(), isMysqlTab()).length, fn: () => openParamSettings() },
+    { menuKey: "menu_toggle_line_comment", kbd: "Ctrl+/", fn: toggleLineComment },
+    { menuKey: "menu_toggle_block_comment", kbd: "Ctrl+Shift+/", disabled: !hasSel, fn: toggleBlockComment },
     "-",
-    { label: "切り取り", kbd: "Ctrl+X", disabled: !hasSel, fn: cutSelectionSafely },
-    { label: "コピー", kbd: "Ctrl+C", disabled: !hasSel, fn: () => clip(cur()) },
-    { label: "貼り付け", kbd: "Ctrl+V", fn: async () => { try { insertAtCursor(await navigator.clipboard.readText()); } catch { setMsg(globalThis.VeqSqlPlatform?.mac ? "貼り付けはCmd+Vを使ってください" : "貼り付けはCtrl+Vを使ってください", true); } } },
-    { label: "すべて選択", kbd: "Ctrl+A", fn: () => { editor.focus(); editor.select(); } },
+    { menuKey: "menu_cut", kbd: "Ctrl+X", disabled: !hasSel, fn: cutSelectionSafely },
+    { menuKey: "copy", kbd: "Ctrl+C", disabled: !hasSel, fn: () => clip(cur()) },
+    { menuKey: "menu_paste", kbd: "Ctrl+V", fn: async () => { try { insertAtCursor(await navigator.clipboard.readText()); } catch { const values={shortcut:globalThis.VeqSqlPlatform?.shortcut("Ctrl+V") ?? "Ctrl+V"}; setMsg(SafeSqlI18n.translate("paste_shortcut", values), true, false, {key:"paste_shortcut",values}); } } },
+    { menuKey: "menu_select_all", kbd: "Ctrl+A", fn: () => { editor.focus(); editor.select(); } },
   ]);
 });
 $("#btnRun").onclick = () => run("all");
-$("#btnRunCurrent").onclick = () => run("sel");
-$("#btnFormat").onclick = formatAction;
+$("#btnRefreshResult").onclick = refreshResult;
+$("#resultWhereInput").addEventListener("input", (event) => {
+  const tab = curTab(), outcome = !tab.logActive && tab.evidenceIndex == null ? tab.outcomes[tab.rtab] : null;
+  if (!outcome) return;
+  outcome.whereDraft = event.target.value;
+  $("#resultWhereClear").disabled = !(outcome.whereDraft || outcome.whereApplied);
+});
+$("#resultWhereInput").addEventListener("keydown", (event) => {
+  if (event.key === "Enter" && !event.isComposing) { event.preventDefault(); applyResultWhere(); }
+});
+$("#resultWhereApply").onclick = applyResultWhere;
+$("#resultWhereClear").onclick = () => {
+  const tab=curTab(), outcome=tab.outcomes[tab.rtab];
+  if (!outcome) return;
+  outcome.whereDraft="";
+  $("#resultWhereInput").value="";
+  applyResultWhere();
+};
+function setResultWhereOpen(open) {
+  const editor = $("#resultWhereEditor"), toggle = $("#resultWhereToggle");
+  editor.hidden = !open;
+  $("#resultWhereBar").classList.toggle("is-open", open);
+  toggle.textContent = open ? "\u25b4" : "\u25be";
+  toggle.setAttribute("aria-expanded", String(open));
+}
+$("#resultWhereToggle").onclick = () => setResultWhereOpen($("#resultWhereEditor").hidden);
 
 addEventListener("keydown", (e) => {
+  if ((e.key === "F10" || e.key === "F8") && !e.defaultPrevented && !e.ctrlKey && !e.shiftKey && !e.altKey && !e.metaKey && !document.querySelector("dialog[open]") && curTab()?.kind === "macro" && curTab()?.macroDebugPaused) {
+    e.preventDefault(); $(e.key === "F10" ? "#macroDebugStep" : "#macroDebugContinue").click(); return;
+  }
   const modifier = globalThis.VeqSqlPlatform?.modifier(e) ?? (e.ctrlKey && !e.altKey && !e.metaKey);
   if (modifier && e.key.toLowerCase() === "o") { e.preventDefault(); if (!document.querySelector("dialog[open]")) chooseAndOpenFiles(); return; }
   if (modifier && e.key.toLowerCase() === "s") { e.preventDefault(); if (!document.querySelector("dialog[open]")) saveTabFile(curTab(), e.shiftKey); return; }
@@ -1888,40 +3514,57 @@ function connectionValidation(message) { const error = new Error(message); error
 function syncKind() {
   if (typeof VeqSqlTls !== "undefined") VeqSqlTls.refreshForm(form);
   const k = form.kind.value;
+  $(".f-default-schema")?.classList.toggle("hidden", !["postgres", "oracle"].includes(k));
   $(".net").classList.toggle("hidden", ["sqlite", "odbc", "access", "oracle"].includes(k)); $(".f-db").classList.toggle("hidden", ["sqlite", "odbc", "access", "oracle"].includes(k));
   $(".f-file").classList.toggle("hidden", k !== "sqlite"); $(".f-odbc").classList.toggle("hidden", k !== "odbc"); $(".auth").classList.toggle("hidden", k === "sqlite");
+  $("#directAdapterHint")?.classList.toggle("hidden", k !== "access" || form.connection_backend?.value !== "direct");
+  $(".f-direct-backend")?.classList.toggle("hidden", !["access", "oracle"].includes(k));
+  if (form.connection_backend?.value === "direct") { form.oracle_method.value = "direct"; }
+  if (form.oracle_driver) form.oracle_driver.closest("label")?.classList.toggle("hidden", form.connection_backend?.value === "direct");
+  if (form.oracle_method?.options) for (const option of form.oracle_method.options) if(option.value === "tns") option.disabled = form.connection_backend?.value === "direct";
   $(".f-access").classList.toggle("hidden", k !== "access"); $(".f-oracle").classList.toggle("hidden", k !== "oracle");
   $(".oracle-direct").classList.toggle("hidden", form.oracle_method.value !== "direct"); $(".oracle-tns").classList.toggle("hidden", form.oracle_method.value !== "tns");
   form.port.placeholder = { mysql: "3306", postgres: "5432", mssql: "1433" }[k] || "";
+  if (typeof updateReadOnlyProtectionNotice === "function") updateReadOnlyProtectionNotice({kind:k, read_only:!!form.read_only?.checked}, "#readOnlyConnectionHint");
 }
 form.kind.onchange = syncKind;
+if (form.connection_backend) form.connection_backend.onchange = syncKind;
 if (form.ssl_mode) form.ssl_mode.onchange = syncKind;
 form.oracle_method.onchange = syncKind;
+if (form.read_only) form.read_only.onchange = syncKind;
 async function chooseConnectionFile(kind, input) {
   if (!T) return setMsg("ファイル選択はアプリ版で利用できます", true);
   const epoch = connDialogEpoch;
-  await guard(async () => { const path = await invoke("choose_connection_file", { kind }); if (path && epoch === connDialogEpoch && dlg.open) { input.value = path; connFormRevision++; $("#connTestResult").textContent = ""; } });
+  await guard(async () => { const allFiles = typeof SafeSqlI18n === "undefined" ? undefined : SafeSqlI18n.translate("file_filter_all"); const path = await invoke("choose_connection_file", { kind, allFiles }); if (path && epoch === connDialogEpoch && dlg.open) { input.value = path; connFormRevision++; $("#connTestResult").textContent = ""; delete $("#connTestResult").dataset?.i18n; delete $("#connTestResult").dataset?.i18nError; } });
 }
 $("#chooseSqliteFile").onclick = () => chooseConnectionFile("sqlite", form.database_file);
 $("#chooseAccessFile").onclick = () => chooseConnectionFile("access", form.access_file);
 $("#chooseOracleFile").onclick = () => chooseConnectionFile("oracle-tns", form.oracle_tns_file);
 function openDialog(c) {
   if (savingConnection) return setMsg("接続設定の保存中です", true);
-  if (globalThis.VeqSqlPlatform?.mac && c?.kind === "odbc") return setMsg("この版のAccess・Oracle・ODBC接続にはWindows版が必要です", true);
-  connDialogEpoch++; connFormRevision = 0; $("#connTest").disabled = false; $("#connTestResult").textContent = ""; $("#connTestResult").classList.remove("err");
+
+  connDialogEpoch++; connFormRevision = 0; $("#connTest").disabled = false; $("#connTestResult").textContent = ""; delete $("#connTestResult").dataset?.i18n; delete $("#connTestResult").dataset?.i18nError; $("#connTestResult").classList.remove("err");
   form.reset(); form.dataset.id = c?.id || "";
+  if (form.color_category && typeof VeqSqlConnectionColors !== "undefined") {
+    const selected = c ? VeqSqlConnectionColors.get(c.id) : null;
+    form.color_category.value = selected?.category || "";
+    form.custom_color.value = selected?.category === "custom" ? selected.color : "#748eea";
+    $("#connectionCustomColorRow").hidden = form.color_category.value !== "custom";
+  }
+  if (form.connection_backend) form.connection_backend.value = globalThis.VeqSqlPlatform?.mac || /driver\s*=\s*\{?VeqSQL (Access|Oracle) Direct/i.test(c?.odbc_conn_str || "") ? "direct" : "native";
   if (typeof VeqSqlTls !== "undefined") VeqSqlTls.configure(form, c);
   delete form.dataset.connectAfterSave;
   const saveButton = $("#connSave"); saveButton.dataset.i18n = "save";
   saveButton.textContent = typeof SafeSqlI18n === "undefined" ? "保存" : SafeSqlI18n.translate("save");
   if (c) {
+    if (form.default_schema) form.default_schema.value = c.default_schema || "";
     form.name.value = c.name; form.kind.value = c.kind; form.host.value = c.host || ""; form.port.value = c.port || "";
     form.database.value = c.kind === "sqlite" ? "" : c.database; form.database_file.value = c.kind === "sqlite" ? c.database : "";
     form.user.value = c.user || ""; form.odbc_conn_str.value = c.odbc_conn_str || ""; form.read_only.checked = !!c.read_only;
     if (c.kind === "odbc") {
       const a = connectionAttributes(c.odbc_conn_str || ""), mode = a?.get("safesql_mode"), driver = a?.get("driver") || "", dbq = a?.get("dbq") || "";
       const only = (keys) => a && [...a.keys()].every((key) => keys.includes(key));
-      if ((mode === "access" || !mode) && /^microsoft access driver\b/i.test(driver) && dbq && only(["driver", "dbq", "safesql_mode"])) { form.kind.value = "access"; form.access_file.value = dbq; }
+      if ((mode === "access" || !mode) && /^(microsoft access driver\b|veqsql access direct$)/i.test(driver) && dbq && only(["driver", "dbq", "safesql_mode"])) { form.kind.value = "access"; form.access_file.value = dbq; }
       else if (mode === "oracle-tns" && only(["driver", "dbq", "safesql_mode", "safesql_tns_file"])) { form.kind.value = "oracle"; form.oracle_method.value = "tns"; form.oracle_driver.value = driver; form.oracle_alias.value = dbq; form.oracle_tns_file.value = a.get("safesql_tns_file") || ""; }
       else if (mode === "oracle-direct" && only(["driver", "dbq", "safesql_mode"])) {
         const match = /^\/\/(\[[0-9a-f:]+\]|[^:/]+):(\d+)\/([a-z0-9_.-]+)$/i.exec(dbq);
@@ -1937,7 +3580,7 @@ function openDroppedDatabase(files) {
   if (!Array.isArray(files) || files.length !== 1) return setMsg("DBファイルは1つずつドロップしてください", true);
   const file = files[0];
   if (!file || !["access", "sqlite"].includes(file.kind) || typeof file.path !== "string" || !file.path) return;
-  if (globalThis.VeqSqlPlatform?.mac && file.kind === "access") return setMsg("この版のAccess・Oracle・ODBC接続にはWindows版が必要です", true);
+
   if (savingConnection || document.querySelector("dialog[open]")) return setMsg("開いている画面を閉じてからドロップしてください", true);
   openDialog(null);
   form.kind.value = file.kind;
@@ -1957,29 +3600,33 @@ async function delConn(c) {
   if (S.federatedBusy?.has(c.id)) return setMsg("SQL実行中の接続は削除できません", true);
   if (S.tabs.some((t) => t.conn === c.id && runningTabs.has(t))) return setMsg("SQL実行中の接続は削除できません", true);
   try { await invoke("delete_connection", { id: c.id }); }
-  catch (error) { S.txUncertain?.add(c.id); setMsg(`${typeof SafeSqlI18n === "undefined" ? "接続の削除を確認できません。状態を確認してください" : SafeSqlI18n.translate("delete_unknown_error")}: ${error}`, true); return; }
+  catch (error) { S.txUncertain?.add(c.id); setMsg(`${typeof SafeSqlI18n === "undefined" ? "接続の削除を確認できません。状態を確認してください" : SafeSqlI18n.translate("delete_unknown_error")}: ${error}`, true, false, {key:"delete_unknown_error",raw:String(error)}); return; }
+  if (typeof VeqSqlConnectionColors !== "undefined") { VeqSqlConnectionColors.set(c.id, ""); void flushWorkspace().catch(() => {}); }
   S.open.delete(c.id); S.tx.delete(c.id); S.txUncertain?.delete(c.id);
   if (typeof VeqSqlTls !== "undefined") VeqSqlTls.disconnected(c.id);
   S.tabs.forEach((t) => { if (t.conn === c.id) t.conn = null; }); if (S.activeConn === c.id) S.activeConn = null;
   await refreshConns(); renderChrome();
 }
+if (typeof form !== "undefined" && form.color_category) form.color_category.addEventListener("change", () => { $("#connectionCustomColorRow").hidden = form.color_category.value !== "custom"; });
 $("#btnNewConn").onclick = () => openDialog(null);
 $("#connCancel").onclick = () => dlg.close();
 function connectionFormConfig() {
   const k = form.kind.value;
+  const direct = form.connection_backend?.value === "direct" || !!globalThis.VeqSqlPlatform?.mac;
   const config = {
     id: form.dataset.id || crypto.randomUUID(), name: form.name.value.trim(), kind: ["access", "oracle"].includes(k) ? "odbc" : k, host: form.host.value.trim(), port: form.port.value ? Number(form.port.value) : null,
     database: k === "sqlite" ? form.database_file.value.trim() : form.database.value.trim(), user: form.user.value.trim(), odbc_conn_str: form.odbc_conn_str.value.trim(), read_only: form.read_only.checked,
+    default_schema: ["postgres", "oracle"].includes(k) ? (form.default_schema?.value.trim() || null) : null,
     ...(typeof VeqSqlTls === "undefined" ? {} : VeqSqlTls.fields(form)),
   };
   if (k === "access") {
     const file = form.access_file.value.trim(); if (!/\.(accdb|mdb)$/i.test(file)) connectionValidation("Accessの .accdb または .mdb ファイルを指定してください");
     if (/[;{}]/.test(file)) connectionValidation("このAccessドライバーではファイルパスにセミコロン、波括弧、前後の空白を使用できません");
-    config.host = ""; config.port = null; config.database = ""; config.odbc_conn_str = `Driver={Microsoft Access Driver (*.mdb, *.accdb)};DBQ=${odbcValue(file)};SAFESQL_MODE={access};`;
+    config.host = ""; config.port = null; config.database = ""; config.odbc_conn_str = `Driver=${direct ? "{VeqSQL Access Direct}" : "{Microsoft Access Driver (*.mdb, *.accdb)}"};DBQ=${odbcValue(file)};SAFESQL_MODE={access};`;
   } else if (k === "oracle") {
-    const driver = form.oracle_driver.value.trim(); if (!/^oracle\b/i.test(driver)) connectionValidation("Oracle ODBCドライバーを指定してください");
+    const driver = direct ? "VeqSQL Oracle Direct" : form.oracle_driver.value.trim(); if (!direct && !/^oracle\b/i.test(driver)) connectionValidation("Oracle ODBCドライバーを指定してください");
     let dbq, extra = "";
-    if (form.oracle_method.value === "tns") {
+    if (!direct && form.oracle_method.value === "tns") {
       const file = form.oracle_tns_file.value.trim(), alias = form.oracle_alias.value.trim();
       if (!/(?:^|[\\/])tnsnames\.ora$/i.test(file) || !/^[a-z0-9_.-]+$/i.test(alias)) connectionValidation("tnsnames.oraと接続名を指定してください");
       dbq = alias; extra = `SAFESQL_MODE={oracle-tns};SAFESQL_TNS_FILE=${odbcValue(file)};`;
@@ -1995,26 +3642,29 @@ function connectionFormConfig() {
   }
   return config;
 }
-form.addEventListener("input", () => { connFormRevision++; $("#connTestResult").textContent = ""; });
-form.addEventListener("change", () => { connFormRevision++; $("#connTestResult").textContent = ""; });
+form.addEventListener("input", () => { connFormRevision++; $("#connTestResult").textContent = ""; delete $("#connTestResult").dataset?.i18n; delete $("#connTestResult").dataset?.i18nError; });
+form.addEventListener("change", () => { connFormRevision++; $("#connTestResult").textContent = ""; delete $("#connTestResult").dataset?.i18n; delete $("#connTestResult").dataset?.i18nError; });
 $("#connTest").onclick = async () => {
   const button = $("#connTest"), result = $("#connTestResult"), epoch = connDialogEpoch, revision = connFormRevision;
   if (button.disabled) return;
   if (!form.reportValidity()) return;
-  if (!T) { result.textContent = typeof SafeSqlI18n === "undefined" ? "接続テストはアプリ版で利用できます" : SafeSqlI18n.translateText("接続テストはアプリ版で利用できます"); return; }
-  button.disabled = true; result.classList.remove("err"); result.textContent = typeof SafeSqlI18n === "undefined" ? "接続を確認しています…" : SafeSqlI18n.translateText("接続を確認しています…");
+  delete result.dataset?.i18nError;
+  if (!T) { if(result.dataset)result.dataset.i18n="legacy_b6f811cf2f8f"; result.textContent = typeof SafeSqlI18n === "undefined" ? "接続テストはアプリ版で利用できます" : SafeSqlI18n.translate("legacy_b6f811cf2f8f"); return; }
+  button.disabled = true; result.classList.remove("err"); if(result.dataset)result.dataset.i18n="legacy_c1822046d14a"; result.textContent = typeof SafeSqlI18n === "undefined" ? "接続を確認しています…" : SafeSqlI18n.translate("legacy_c1822046d14a");
   try {
     await invoke("test_connection", { config: connectionFormConfig(), password: form.password.value || null });
-    if (epoch === connDialogEpoch && revision === connFormRevision && dlg.open) result.textContent = typeof SafeSqlI18n === "undefined" ? "接続できました" : SafeSqlI18n.translateText("接続できました");
+    if (epoch === connDialogEpoch && revision === connFormRevision && dlg.open) {if(result.dataset)result.dataset.i18n="legacy_d9c8f568aa47";result.textContent = typeof SafeSqlI18n === "undefined" ? "接続できました" : SafeSqlI18n.translate("legacy_d9c8f568aa47");}
   } catch (error) {
     if (typeof VeqSqlTls !== "undefined" && VeqSqlTls.safeDiagnostic(error)) {
       if (epoch === connDialogEpoch && revision === connFormRevision && dlg.open) {
+        delete result.dataset?.i18n;
+        if(result.dataset) result.dataset.i18nError=error;
         result.textContent = SafeSqlI18n.translateText(error);
         result.classList.add("err");
       }
       return;
     }
-    if (epoch === connDialogEpoch && revision === connFormRevision && dlg.open) { const message = error?.validation ? error.message : typeof error === "string" && (error.startsWith("tnsnames.ora:") || error === "このAccessドライバーではファイルパスにセミコロン、波括弧、前後の空白を使用できません") ? error : "接続できませんでした。接続先と認証情報を確認してください"; result.textContent = typeof SafeSqlI18n === "undefined" ? message : SafeSqlI18n.translateText(message); result.classList.add("err"); }
+    if (epoch === connDialogEpoch && revision === connFormRevision && dlg.open) { delete result.dataset?.i18n; const message = error?.validation ? error.message : typeof error === "string" && (error.startsWith("tnsnames.ora:") || error === "このAccessドライバーではファイルパスにセミコロン、波括弧、前後の空白を使用できません") ? error : "接続できませんでした。接続先と認証情報を確認してください"; if(result.dataset)result.dataset.i18nError=message; result.textContent = typeof SafeSqlI18n === "undefined" ? message : SafeSqlI18n.translateText(message); result.classList.add("err"); }
   } finally { if (epoch === connDialogEpoch) button.disabled = false; }
 };
 form.onsubmit = (e) => {
@@ -2026,7 +3676,13 @@ form.onsubmit = (e) => {
     try {
       const config = connectionFormConfig(), editing = !!form.dataset.id;
       const connectAfterSave = !editing && ["access", "sqlite"].includes(form.kind.value) && form.dataset.connectAfterSave === "true";
+      const previousColors = typeof VeqSqlConnectionColors !== "undefined" ? VeqSqlConnectionColors.snapshot() : null;
+      if (previousColors && form.color_category && form.color_category.value && T && !workspaceAvailable) throw Error(SafeSqlI18n.translate("connection_color_save_error"));
       await invoke("save_connection", { config, password: form.password.value || null });
+      if (previousColors && form.color_category) {
+        VeqSqlConnectionColors.set(config.id, form.color_category.value, form.custom_color.value);
+        try { await flushWorkspace(); } catch (error) { VeqSqlConnectionColors.restore(previousColors); await refreshConns(); throw Error(`${SafeSqlI18n.translate("connection_color_partial_error")}: ${error}`); }
+      }
       if (editing) S.tabs.forEach((tab) => { tab.outcomes.forEach((outcome) => { if (outcome.connectionId === config.id) outcome.connectionId = null; }); });
       dlg.close();
       await refreshConns();
@@ -2040,7 +3696,12 @@ form.onsubmit = (e) => {
     } finally { savingConnection = false; saveButton.disabled = false; }
   });
 };
-async function refreshConns() { S.conns = await invoke("list_connections"); renderTree(); renderChrome(); }
+async function refreshConns() {
+  S.conns = await invoke("list_connections"); renderTree(); renderChrome();
+  // Query bindings display connection names, so a rename or removal must
+  // refresh the list as well. Its own revision guard discards stale requests.
+  void globalThis.VeqSqlMacroQuerySidebar?.refresh?.();
+}
 
 // ---------------- テーマ・分割バー・初期化 ----------------
 function setTheme(t) {
@@ -2052,27 +3713,110 @@ function setTheme(t) {
 $("#btnTheme").onclick = () => setTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark");
 // ---- 境界のドラッグ調整（左右＝ツリー幅 / 上下＝エディタと結果）----
 const store = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
+function normalizeReviewLimit(value) {
+  if (value === "unlimited") return value;
+  return Number.isInteger(value) && value >= 1 && value <= 1_000_000 ? value : null;
+}
+function storedReviewLimit() {
+  try { return normalizeReviewLimit(JSON.parse(store.get("writeReviewLimit"))); }
+  catch { return null; }
+}
+function storedUnverifiedWritePolicy() {
+  const saved = store.get("rejectUnverifiedWrites");
+  return saved !== null && saved !== "false";
+}
+function storedAutomaticWriteComparison() {
+  return store.get("automaticWriteComparison") !== "false";
+}
+let currentReviewLimit = storedReviewLimit();
+if ($("#btnSettings")) {
+  const settings = $("#settingsDlg"), limit = $("#reviewLimit"), custom = $("#reviewLimitCustom");
+  const rejectUnverified = $("#rejectUnverifiedWrites");
+  function showCustomLimit() {
+    const visible = limit.value === "custom";
+    $("#reviewLimitCustomLabel").hidden = !visible;
+    custom.disabled = !visible;
+    custom.required = visible;
+  }
+  $("#btnSettings").onclick = () => {
+    if (typeof VeqSqlConnectionColors !== "undefined") {
+      const colors = VeqSqlConnectionColors.snapshot().palette;
+      $("#connectionColorProduction").value=colors.production; $("#connectionColorTest").value=colors.test; $("#connectionColorDevelopment").value=colors.development;
+    }
+    const value = currentReviewLimit ?? 5000;
+    limit.value = [5000, 10000, 50000, 100000, "unlimited"].includes(value) ? String(value) : "custom";
+    custom.value = limit.value === "custom" ? value : "";
+    rejectUnverified.checked = storedUnverifiedWritePolicy();
+    if ($("#automaticWriteComparison")) $("#automaticWriteComparison").checked = storedAutomaticWriteComparison();
+    showCustomLimit();
+    settings.showModal();
+    globalThis.VeqSqlMacroTabs?.openSettings();
+  };
+  limit.onchange = showCustomLimit;
+  $("#settingsCancel").onclick = () => { if (!globalThis.VeqSqlMacroTabs?.isSavingSettings()) settings.close(); };
+  settings.addEventListener?.("cancel",event=>{ if (globalThis.VeqSqlMacroTabs?.isSavingSettings()) event.preventDefault(); });
+  $("#settingsForm").onsubmit = async event => {
+    event.preventDefault();
+    const value = normalizeReviewLimit(limit.value === "custom" ? custom.valueAsNumber : limit.value === "unlimited" ? "unlimited" : Number(limit.value));
+    if (value === null) { custom.reportValidity(); return; }
+    if (globalThis.VeqSqlMacroTabs?.enabled && !(await globalThis.VeqSqlMacroTabs.saveSettings())) return;
+    if (typeof VeqSqlConnectionColors !== "undefined") {
+      const previousColors = VeqSqlConnectionColors.snapshot();
+      const palette = {production:$("#connectionColorProduction").value, test:$("#connectionColorTest").value, development:$("#connectionColorDevelopment").value};
+      if (JSON.stringify(palette) !== JSON.stringify(previousColors.palette)) {
+        if (T && !workspaceAvailable) { setMsg(SafeSqlI18n.translate("connection_color_save_error"), true); return; }
+        VeqSqlConnectionColors.setPalette(palette);
+        try { await flushWorkspace(); } catch (error) { VeqSqlConnectionColors.restore(previousColors); return; }
+        renderTree(); renderChrome();
+      }
+    }
+    currentReviewLimit = value;
+    store.set("writeReviewLimit", JSON.stringify(value));
+    store.set("rejectUnverifiedWrites", String(rejectUnverified.checked));
+    if ($("#automaticWriteComparison")) store.set("automaticWriteComparison", String($("#automaticWriteComparison").checked));
+    settings.close();
+  };
+}
 function setLanguage(language) {
-  const selected = language === "en" ? "en" : "ja";
+  const selected = SafeSqlI18n.listLanguages().includes(language) ? language : "ja";
   SafeSqlI18n.setLanguage(selected);
   document.documentElement.lang = selected;
+  document.documentElement.dir = SafeSqlI18n.direction(selected);
   $("#languageSelect").value = selected;
   SafeSqlI18n.apply(document);
+  const connError = $("#connTestResult");
+  if (connError?.dataset?.i18nError) connError.textContent = SafeSqlI18n.translateText(connError.dataset.i18nError);
+  if (typeof updatePos === "function") updatePos();
+  if (typeof T !== "undefined" && T && typeof invoke === "function") {
+    setLanguage.trayUpdate = (setLanguage.trayUpdate || Promise.resolve())
+      .catch(() => {}).then(() => invoke("set_tray_language", {language:selected})).catch(() => {});
+  }
+  renderStatusMessage();
   store.set("language", selected);
 }
-$("#languageSelect").onchange = (event) => { setLanguage(event.target.value); hideMenu(); hideSuggest(); renderStatusMessage(); renderTree(); if (S.tabs.length) { renderChrome(); renderResults(); } };
+for (const [code, label] of Object.entries({
+  "zh-CN": "简体中文", ko: "한국어", es: "Español", de: "Deutsch",
+  fr: "Français", ar: "العربية", "pt-BR": "Português (Brasil)", hi: "हिन्दी",
+})) {
+  if (!SafeSqlI18n.listLanguages().includes(code)) continue;
+  const option = document.createElement("option");
+  option.value = code;
+  option.textContent = label;
+  $("#languageSelect").append(option);
+}
+$("#languageSelect").onchange = (event) => { setLanguage(event.target.value); hideMenu(); hideSuggest(); renderTree(); if (S.tabs.length) { renderChrome(); renderResults(); } };
 if (globalThis.VeqSqlPlatform?.mac) {
   for (const option of form.kind.options) {
-    if (!["access", "oracle", "odbc"].includes(option.value)) continue;
+    if (option.value !== "odbc") continue;
     option.disabled = true;
     option.dataset.i18n = `${option.value}_macos`;
   }
+  if (form.connection_backend) { form.connection_backend.value="direct"; for(const option of form.connection_backend.options) option.disabled=option.value==="native"; }
   $('[data-i18n="password_help"]').dataset.i18n = "password_help_macos";
   for (const hint of document.querySelectorAll("kbd")) hint.textContent = globalThis.VeqSqlPlatform.shortcut(hint.textContent);
 }
 setLanguage(store.get("language") || "ja");
 renderStatusMessage();
-globalThis.VeqSqlPlanAdvisor?.install(store, renderResults);
 function dragResize(handle, cursor, onMove, onEnd) {
   handle.addEventListener("pointerdown", (e) => {
     e.preventDefault(); handle.setPointerCapture(e.pointerId); handle.classList.add("drag"); document.body.style.cursor = cursor; document.body.style.userSelect = "none";
@@ -2092,41 +3836,75 @@ setTheme(store.get("theme") || "dark");
 if (T?.window?.getCurrentWindow) {
   const appWindow = T.window.getCurrentWindow(), closeDlg = $("#closeDlg");
   const sqlRunning = () => S.tabs.some((tab) => runningTabs.has(tab));
+  const macroRunning = () => S.tabs.some((tab) => tab.kind === "macro" && tab.macroBusy);
   const fileSaving = () => S.tabs.some((tab) => savingTabs.has(tab));
   const waitForSql = () => setMsg("SQL実行中は終了できません。実行が終わってから終了してください", true);
   const waitForSave = () => setMsg("ファイル保存中は終了できません。保存が終わってから終了してください", true);
-  let closePending = false, closingWithTransaction = false;
+  let closePending = false, closingWithTransaction = false, trayReady = false, quitRequested = false;
+  if (T && T.event && T.event.listen) {
+    invoke("tray_available").then(value => { trayReady = value === true; }).catch(() => {});
+    T.event.listen("tray-exit-request", () => {
+      if (sqlRunning()) return waitForSql();
+      if (fileSaving()) return waitForSave();
+      quitRequested = true; closingWithTransaction = false; void persistAndClose();
+    }).catch(() => {});
+  }
   const persistAndClose = async () => {
     if (closePending) return;
     closePending = true;
     editor.readOnly = true;
     try {
       await flushWorkspace();
+      await globalThis.VeqSqlQueryHistory?.flush();
       if (sqlRunning()) return waitForSql();
       if (fileSaving()) return waitForSave();
-      if ((S.tx.size || S.txUncertain.size) && !closingWithTransaction) {
+      if (T && T.event && T.event.listen) trayReady=await invoke("tray_available").catch(()=>false);
+      if ((!trayReady || quitRequested) && macroRunning()) { quitRequested=false;setMsg(SafeSqlI18n.translate("macro_exit_running"),true,false,{key:"macro_exit_running"});return; }
+      if ((!trayReady || quitRequested) && (S.tx.size || S.txUncertain.size) && !closingWithTransaction) {
         const unknown = S.txUncertain.size > 0;
         const title = closeDlg.querySelector("h2"), help = closeDlg.querySelector("p");
         title.textContent = SafeSqlI18n.translate(unknown ? "unknown_close_title" : "uncommitted_title");
         help.textContent = SafeSqlI18n.translate(unknown ? "unknown_close_help" : "uncommitted_help");
         if (!closeDlg.open) closeDlg.showModal(); return;
       }
-      await appWindow.destroy();
-    } catch (error) { setMsg(`終了できません: ${error}`, true); }
+      if (trayReady && !quitRequested) await invoke("hide_main_to_tray");
+      else {
+        if (!trayReady && !quitRequested && T && T.event && T.event.listen && await invoke("macro_feature_enabled")) {
+          let tasks;
+          try { tasks=await invoke("list_macro_tasks"); } catch { tasks=null; }
+          if (!Array.isArray(tasks) || tasks.length>0) {
+            const choice=await fileChoice(SafeSqlI18n.translate("macro_task_no_tray_title"),SafeSqlI18n.translate("macro_task_no_tray_help"),
+              [[null,SafeSqlI18n.translate("cancel")],["exit",SafeSqlI18n.translate("exit")]]);
+            if(choice!=="exit")return;
+          }
+        }
+        if (T && T.event && T.event.listen && !(await invoke("prepare_scheduler_exit"))) {
+          quitRequested=false;setMsg(SafeSqlI18n.translate("macro_task_exit_running"),true,false,{key:"macro_task_exit_running"});return;
+        }
+        try { await appWindow.destroy(); }
+        catch (error) { if (T && T.event && T.event.listen) await invoke("cancel_scheduler_exit"); throw error; }
+      }
+    } catch (error) { quitRequested = false; setMsg(`終了できません: ${error}`, true, true); }
     finally { closePending = false; syncEditorReadOnly(curTab()); }
   };
-  $("#closeCancel").onclick = () => { closingWithTransaction = false; closeDlg.close(); };
+  $("#closeCancel").onclick = () => { closingWithTransaction = false; quitRequested = false; closeDlg.close(); };
   $("#closeConfirm").onclick = () => { closeDlg.close(); closingWithTransaction = true; void persistAndClose(); };
   appWindow.onCloseRequested((event) => {
     event.preventDefault();
     if (sqlRunning()) return waitForSql();
     if (fileSaving()) return waitForSave();
-    closingWithTransaction = false; void persistAndClose();
-  }).catch((error) => setMsg(`終了時の確認を設定できません: ${error}`, true));
+    quitRequested = false; closingWithTransaction = false; void persistAndClose();
+  }).catch((error) => setMsg(`終了時の確認を設定できません: ${error}`, true, true));
 }
-S.tabs.push({ id: ++S.seq, title: "クエリ1", sql: "-- 支払済みの注文（パラメータ :status と :min_total を使用）\nselect c.id, c.name, o.total from customers c join orders o on o.customer_id = c.id where o.status = :status and o.total >= :min_total order by o.total desc limit 50;\n\n/* 商品一覧 */\nselect id, name, price from products where active = 1;", conn: null, outcomes: [], rtab: 0 });
+S.tabs.push({ id: ++S.seq, kind:"sql", title: queryTitle(1), queryNumber:1, sql: "", conn: null, outcomes: [], rtab: 0 });
 Object.assign(curTab(), { savedText: curTab().sql, encoding: "utf8", bom: false, eol: "cr_lf" });
 loadEditor(); renderResults();
+// Remove only the untouched example inserted by older releases; user SQL is preserved.
+const legacyDefaultExample = "-- \u652f\u6255\u6e08\u307f\u306e\u6ce8\u6587\uff08\u30d1\u30e9\u30e1\u30fc\u30bf :status \u3068 :min_total \u3092\u4f7f\u7528\uff09\nselect c.id, c.name, o.total from customers c join orders o on o.customer_id = c.id where o.status = :status and o.total >= :min_total order by o.total desc limit 50;\n\n/* \u5546\u54c1\u4e00\u89a7 */\nselect id, name, price from products where active = 1;";
+function restoreWorkspaceTab(tab) {
+  const legacy = (tab.kind === undefined || tab.kind === "sql") && tab.sql === legacyDefaultExample && tab.savedText == null && !tab.filePath;
+  return { ...tab, ...(legacy ? {sql:"", savedText:""} : {}), kind: tab.kind || "sql", file: null, outcomes: [], rtab: 0 };
+}
 async function initializeWorkspace() {
   if (!T) return;
   editor.readOnly = true;
@@ -2136,29 +3914,36 @@ async function initializeWorkspace() {
     if (raw) {
       const stored = JSON.parse(raw);
       if (stored.version !== 1 || !Array.isArray(stored.open) || !Array.isArray(stored.closed)) throw Error("タブ保存先を利用できません");
-      const valid = (tab) => tab && typeof tab.sql === "string" && typeof tab.title === "string";
+      if (typeof VeqSqlConnectionColors !== "undefined") VeqSqlConnectionColors.restore(stored.connectionColors);
+      if (Array.isArray(stored.connectionOrder)) connectionOrder = [...new Set(stored.connectionOrder.filter(id => typeof id === "string" && id.length <= 128))].slice(0,10000);
+      if (stored.connectionFolders !== undefined) {
+        if (!Array.isArray(stored.connectionFolders) || stored.connectionFolders.length > 1000 || stored.connectionFolders.some(f => !f || typeof f.id !== "string" || f.id.length > 128 || typeof f.name !== "string" || !f.name.trim() || f.name.length > 80) || new Set(stored.connectionFolders.map(f=>f.id)).size !== stored.connectionFolders.length) throw Error("接続フォルダーの保存内容が不正です");
+        connectionFolders=stored.connectionFolders.map(f=>({id:f.id,name:f.name,open:f.open !== false}));
+      }
+      if (stored.connectionFolderAssignments !== undefined) {
+        if (!stored.connectionFolderAssignments || typeof stored.connectionFolderAssignments !== "object" || Array.isArray(stored.connectionFolderAssignments)) throw Error("接続フォルダーの分類が不正です");
+        const validFolderIds=new Set(connectionFolders.map(f=>f.id));
+        connectionFolderAssignments=Object.create(null);
+        for (const [id,folder] of Object.entries(stored.connectionFolderAssignments)) if (id.length<=128 && typeof folder === "string" && validFolderIds.has(folder)) connectionFolderAssignments[id]=folder;
+      }
+      const valid = (tab) => tab && typeof tab.sql === "string" && typeof tab.title === "string" && (tab.kind === undefined || tab.kind === "sql" || tab.kind === "macro");
       if (!stored.open.every(valid) || !stored.closed.every(valid)) throw Error("タブ保存先を利用できません");
       closedWorkspaceTabs = stored.closed;
       if (stored.open.length) {
-        S.tabs = stored.open.map((tab) => ({ ...tab, file: null, outcomes: [], rtab: 0 }));
+        S.tabs = stored.open.map(restoreWorkspaceTab);
         S.seq = Math.max(Number(stored.seq) || 0, ...S.tabs.map((tab) => Number(tab.id) || 0));
         S.cur = Math.min(Math.max(Number(stored.cur) || 0, 0), S.tabs.length - 1);
+        orderQueryTabs(curTab());
       }
-      loadEditor(); renderChrome(); renderResults();
+      loadEditor(); renderChrome(); renderResults(); renderTree();
     }
     workspaceAvailable = true;
     await flushWorkspace();
-  } catch (error) { workspaceAvailable = false; setMsg(`タブの復元・保存に失敗しました: ${error}`, true); }
+  } catch (error) { workspaceAvailable = false; setMsg(`タブの復元・保存に失敗しました: ${error}`, true, true); }
   finally { if (mainApp) mainApp.inert = false; syncEditorReadOnly(curTab()); }
 }
 function applyReleaseRestrictions(enabled) {
   if (!enabled) return;
-  const comparison = $("#autoCompare"); comparison.disabled = false;
-  const comparisonLabel = $("#autoCompareLabel"); comparisonLabel.dataset.i18n = "auto_compare";
-  comparisonLabel.textContent = typeof SafeSqlI18n === "undefined" ? "比較実行" : SafeSqlI18n.translate("auto_compare");
-  $("#federatedMode").disabled = false;
-  const label = $("#federatedLabel"); label.dataset.i18n = "federated_mode";
-  label.textContent = typeof SafeSqlI18n === "undefined" ? "複数DB結合" : SafeSqlI18n.translate("federated_mode");
   for (const [value, key, fallback] of [["odbc", "odbc_unavailable", "ODBC詳細設定（今回の版では利用不可）"]]) {
     const option = form.kind.querySelector(`option[value="${value}"]`); if (!option) continue;
     if (globalThis.VeqSqlPlatform?.mac) continue;
@@ -2166,19 +3951,47 @@ function applyReleaseRestrictions(enabled) {
   }
 }
 if (T) invoke("release_restrictions_enabled").then(applyReleaseRestrictions).catch(() => {});
-setupResultApply();
+$("#cellTextClose")?.addEventListener?.("click",()=>$("#cellTextDlg").close());
+setupSavedResults();
 const workspaceReady = initializeWorkspace();
-refreshConns();
+guard(async () => {
+  try {
+    await refreshConns();
+    const ids = T ? (await invoke("demo_autoconnect_ids") || []) : [];
+    if (ids.length) {
+      await workspaceReady;
+      const attempts = await Promise.allSettled(ids.map(connectConn));
+      const connected = ids.filter((_, i) => attempts[i].status === "fulfilled");
+      const failed = ids.filter((_, i) => attempts[i].status === "rejected").map(id => conn(id)?.name || id);
+      for (const id of connected) {
+        S.exp.add(pk(id, []));
+        void loadKids(id, []).catch(() => {});
+      }
+      if (!curTab().conn && connected.length) {
+        curTab().conn = S.activeConn = connected[0];
+        renderChrome(); paintEditor();
+      }
+      const message = failed.length
+        ? SafeSqlI18n.translate("demo_connection_partial", {names: failed.join(", ")})
+        : SafeSqlI18n.translate("demo_connection_ready", {count: connected.length});
+      setMsg(message, failed.length > 0);
+      await invoke("demo_connection_completed", {connected: connected.length});
+    }
+  } finally {
+    // The local results tree is independent of demo database startup.
+    if (conn(SAVED_RESULTS_ID)) await refreshSavedResultTree();
+  }
+});
 if (T?.event?.listen) {
   T.event.listen("selected-text-files", ({ payload }) => {
     document.body.classList.remove("sql-drop-ready");
     if (!payload.length) return setMsg("読み込める .sql または .txt ファイルがありません", true);
     void guard(async () => { await workspaceReady; await openSelectedFiles(payload); });
-  }).catch((error) => setMsg(`ファイルのドロップを設定できません: ${error}`, true));
+  }).catch((error) => setMsg(`ファイルのドロップを設定できません: ${error}`, true, true));
   T.event.listen("selected-database-files", ({ payload }) => {
     document.body.classList.remove("sql-drop-ready");
     void guard(async () => { await workspaceReady; openDroppedDatabase(payload); });
-  }).catch((error) => setMsg(`ファイルのドロップを設定できません: ${error}`, true));
+  }).catch((error) => setMsg(`ファイルのドロップを設定できません: ${error}`, true, true));
   T.event.listen("sql-file-drag", ({ payload }) => {
     document.body.classList.toggle("sql-drop-ready", payload);
   }).catch(() => {});

@@ -1,6 +1,11 @@
 //! 接続名とDB固有の修飾名を分離する。文字列をSQLとして再解釈しない。
-use crate::{DbKind, Error, Result};
-use sqlparser::{ast::*, dialect::SQLiteDialect, parser::Parser};
+use crate::{ConnConfig, DbKind, Error, Result};
+use sqlparser::{
+    ast::*,
+    dialect::{Dialect, MsSqlDialect, MySqlDialect, PostgreSqlDialect, SQLiteDialect},
+    parser::Parser,
+    tokenizer::{Token, Tokenizer},
+};
 use std::ops::ControlFlow;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -88,6 +93,77 @@ pub(crate) fn parse_one(sql: &str) -> Result<Statement> {
     }
     Ok(statements.remove(0))
 }
+
+pub fn uses_registered_connection(
+    sql: &str,
+    selected: &ConnConfig,
+    connections: &[ConnConfig],
+) -> bool {
+    let dialect: &dyn Dialect = match selected.kind {
+        DbKind::Postgres => &PostgreSqlDialect {},
+        DbKind::Mysql => &MySqlDialect {},
+        DbKind::Mssql => &MsSqlDialect {},
+        DbKind::Odbc if crate::drivers::uses_access_sql(selected) => &MsSqlDialect {},
+        _ => &SQLiteDialect {},
+    };
+    let matches = |name: &str, quote_style: Option<char>| {
+        if quote_style.is_none()
+            && (name.eq_ignore_ascii_case(&selected.database)
+                || match selected.kind {
+                    DbKind::Sqlite => ["main", "temp"]
+                        .iter()
+                        .any(|part| name.eq_ignore_ascii_case(part)),
+                    DbKind::Postgres => name.eq_ignore_ascii_case("public"),
+                    DbKind::Mssql => name.eq_ignore_ascii_case("dbo"),
+                    _ => false,
+                })
+        {
+            return false;
+        }
+        matches!(quote_style, None | Some('"'))
+            && connections
+                .iter()
+                .any(|config| config.name.eq_ignore_ascii_case(name))
+    };
+    if let Ok(statements) = Parser::parse_sql(dialect, sql) {
+        return statements.iter().any(|statement| {
+            visit_relations(statement, |name| {
+                if name.0.len() > 1
+                    && name.0[0]
+                        .as_ident()
+                        .is_some_and(|id| matches(&id.value, id.quote_style))
+                {
+                    ControlFlow::Break(())
+                } else {
+                    ControlFlow::Continue(())
+                }
+            })
+            .is_break()
+        });
+    }
+    // If a later statement is malformed, keep recognizable qualified table
+    // references out of native execution, including any earlier statements.
+    let Ok(tokens) = Tokenizer::new(dialect, sql).tokenize() else {
+        return false;
+    };
+    let tokens: Vec<_> = tokens
+        .iter()
+        .filter(|token| !matches!(token, Token::Whitespace(_)))
+        .collect();
+    tokens.windows(4).any(|window| {
+        let [Token::Word(keyword), prefix, Token::Period, Token::Word(_) | Token::DoubleQuotedString(_)] = window else {
+            return false;
+        };
+        keyword.quote_style.is_none()
+            && ["FROM", "JOIN", "UPDATE", "INTO", "USING"].iter().any(|word| keyword.value.eq_ignore_ascii_case(word))
+            && match prefix {
+                Token::Word(word) => matches(&word.value, word.quote_style),
+                Token::DoubleQuotedString(name) => matches(name, Some('"')),
+                _ => false,
+            }
+    })
+}
+
 pub(crate) fn relations(statement: &Statement, allow_empty: bool) -> Result<Vec<Relation>> {
     let mut found = Vec::new();
     let flow = visit_relations(statement, |name| match Relation::parse(name) {
@@ -187,6 +263,41 @@ pub(crate) fn normalize_select(sql: &str, allow_empty: bool) -> Result<(String, 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn detects_registered_names_only_in_table_references() {
+        let sqlite: ConnConfig =
+            serde_json::from_str(r#"{"id":"s","name":"LabSQLite","kind":"sqlite"}"#).unwrap();
+        let pg: ConnConfig =
+            serde_json::from_str(r#"{"id":"p","name":"LabPostgreSQL","kind":"postgres"}"#).unwrap();
+        let ms: ConnConfig =
+            serde_json::from_str(r#"{"id":"m","name":"Sales","kind":"mssql"}"#).unwrap();
+        let connections = [sqlite, pg, ms];
+        for sql in [
+            r#"SELECT * FROM "LabSQLite".t JOIN "LabPostgreSQL".public.t p ON 1=1"#,
+            "INSERT INTO LabSQLite.t SELECT * FROM LabPostgreSQL.public.t",
+            r#"SELECT * FROM "LabSQLite".t; SELECT * FROM"#,
+        ] {
+            assert!(
+                uses_registered_connection(sql, &connections[0], &connections),
+                "{sql}"
+            );
+        }
+        assert!(!uses_registered_connection(
+            r#"SELECT $$FROM "LabSQLite".t$$ FROM public.t"#,
+            &connections[1],
+            &connections
+        ));
+        assert!(!uses_registered_connection(
+            r#"SELECT * FROM main.t /* JOIN "LabSQLite".t */"#,
+            &connections[0],
+            &connections
+        ));
+        assert!(!uses_registered_connection(
+            "SELECT * FROM [Sales].[dbo].[t]",
+            &connections[2],
+            &connections
+        ));
+    }
     #[test]
     fn namespace_components_are_not_split_on_literal_dots() {
         let (_, a) = normalize_select("SELECT * FROM \"conn\".\"a.b\".\"t\"", false).unwrap();

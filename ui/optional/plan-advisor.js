@@ -2,15 +2,13 @@
 (() => {
   const plans = new WeakMap();
   const drafts = new WeakMap();
-  const setting = "optional.planAdvisor";
-  let enabled = true;
-  const tr = (ja, en) => document.documentElement.lang === "en" ? en : ja;
+  const tr = (key, values) => SafeSqlI18n.translate(key, values);
   const sqlText = (s) => (s || "").trim().replace(/;$/, "").trimEnd();
   const notes = {
-    scan: ["全体走査があります。絞り込み条件と既存インデックスを確認してください。小さい表や多数行を返す検索では妥当な場合があります。", "A full scan appears in the plan. Check filters and existing indexes. A scan can be appropriate for small tables or queries that return many rows."],
-    sort: ["ソートまたは一時領域を使う処理があります。並べ替え・集計に使う列と既存インデックスを確認してください。", "The plan uses sorting or temporary storage. Check the sort or grouping columns and existing indexes."],
-    index: ["下のインデックスはDB構造を変更する候補です。重複、更新負荷、作成時の影響を確認してください。", "The index below is a schema change proposal. Check for duplicates, write overhead, and the impact of building it."],
-    date: ["この候補は、列が同一タイムゾーンの固定ISO形式（YYYY-MM-DD または YYYY-MM-DD HH:mm:ss、小数秒可）の文字列で、バイナリ順に照合される場合に限ります。混在形式、オフセット付き日時、数値には適用できません。", "Use this draft only for fixed ISO text (YYYY-MM-DD or YYYY-MM-DD HH:mm:ss, optionally fractional), in one time zone with binary collation. Mixed formats, time zone offsets, and numeric storage are unsupported."],
+    scan: "advisor_note_scan",
+    sort: "advisor_note_sort",
+    index: "advisor_note_index",
+    date: "advisor_note_date",
   };
 
   function nextDay(day) {
@@ -95,89 +93,72 @@
 
   function append(parent, tag, text) {
     const node = document.createElement(tag);
+    if (tag === "pre" || tag === "code") node.dir = "ltr";
     node.textContent = text;
     parent.append(node);
     return node;
   }
 
   function render(container, tab, outcome, tabs, openDraft) {
-    if (!enabled) return;
     const plan = plans.get(outcome.result);
     const draft = drafts.get(tab);
     if (!plan && (!draft || draft.connection !== tab.conn || draft.sql !== sqlText(outcome.statement))) return;
+    if(plan && globalThis.VeqSqlExecutionPlan && !plan.rewrite && !plan.index)return;
     const panel = append(container, "section", "");
     panel.className = "plan-advisor";
-    append(panel, "h3", tr("改善提案（試験機能）", "Plan suggestions (experimental)"));
+    append(panel, "h3", tr("advisor_ae16c40a85b2"));
     if (!plan) {
       const source = tabs.find((t) => t.id === draft.sourceId && t.conn === tab.conn);
       const before = source?.outcomes.find((o) => o.status === "ok" && o.connectionId === tab.conn &&
         o.result.columns.length && sqlText(o.statement) === draft.plan.statement && !plans.has(o.result));
       const same = before ? compareRows(before.result, outcome.result) : null;
-      const message = same === true ? tr("取得した行と重複件数が一致しました。行順は比較対象外です。", "Returned rows and duplicate counts match. Row order was ignored.") :
-        same === false ? tr("取得した結果に差があります。採用前に条件やデータを確認してください。", "The results differ. Check the conditions and data before adopting this draft.") :
-        tr("元と候補の両方を同じ接続で実行すると結果を比較できます。列・精度・取得上限などにより比較できない場合があります。", "Run both queries on the same connection to compare. Column, precision, or result limits can make a comparison unavailable.");
+      const message = same === true ? tr("advisor_130b72033711") :
+        same === false ? tr("advisor_555a8c9c87f2") :
+        tr("advisor_429d1de45785");
       append(panel, "p", message);
-      if (before && same !== null) append(panel, "p", tr(
-        `DB報告時間（各1回） 元SQL ${before.result.elapsed_ms} ms / 候補 ${outcome.result.elapsed_ms} ms`,
-        `Reported DB times (one run each): original ${before.result.elapsed_ms} ms / draft ${outcome.result.elapsed_ms} ms`));
+      if (before && same !== null) append(panel, "p", tr("advisor_reported_times", {original: before.result.elapsed_ms, draft: outcome.result.elapsed_ms}));
       return;
     }
-    if (plan.limited) append(panel, "p", tr("取得した計画の先頭100行までを確認しています。", "The adviser checks up to the first 100 plan rows."));
+    if (plan.limited) append(panel, "p", tr("advisor_d2ea3398682a"));
     if (draft?.sql === plan.statement && draft.connection === tab.conn) {
       const details = append(panel, "details", "");
-      append(details, "summary", tr("元SQLと候補の実行計画", "Original and draft plans"));
+      append(details, "summary", tr("advisor_c6d99eec073d"));
       const columns = append(details, "div", "");
       columns.className = "plan-advisor-columns";
-      for (const [label, data] of [[tr("元SQL", "Original"), draft.plan], [tr("候補", "Draft"), plan]]) {
+      for (const [label, data] of [[tr("advisor_c341db9c940c"), draft.plan], [tr("advisor_4f9b03139942"), plan]]) {
         const box = append(columns, "div", "");
         append(box, "strong", label);
         append(box, "pre", data.lines.join("\n"));
       }
     }
-    for (const [key, line] of plan.findings) {
-      const item = append(panel, "p", tr(...notes[key]) + " ");
+    for (const [key, line] of globalThis.VeqSqlExecutionPlan ? [] : plan.findings) {
+      const item = append(panel, "p", tr(notes[key]) + " ");
       append(item, "code", line);
     }
-    if (!plan.findings.size) append(panel, "p", tr("対応するルールに該当する改善候補は見つかりませんでした。", "No suggestions matched the available rules."));
+    if (!globalThis.VeqSqlExecutionPlan && !plan.findings.size) append(panel, "p", tr("advisor_1ef55da8a727"));
     if (plan.rewrite) {
-      append(panel, "p", tr(...notes.date));
+      append(panel, "p", tr(notes.date));
       append(panel, "pre", plan.rewrite);
-      const button = append(panel, "button", tr("改善案を別タブに開く", "Open draft in a new tab"));
+      const button = append(panel, "button", tr("advisor_8bf75d58c047"));
       button.type = "button";
       button.className = "soft";
       button.onclick = () => {
-        const target = openDraft(tr("SQL改善案", "SQL draft"), plan.rewrite);
+        const target = openDraft(tr("advisor_67289e09b240"), plan.rewrite);
         drafts.set(target, { plan, sql: sqlText(plan.rewrite), sourceId: tab.id, connection: tab.conn });
       };
     }
     if (plan.index) {
       const details = append(panel, "details", "");
-      append(details, "summary", tr("インデックス追加候補", "Index proposal"));
-      append(details, "p", tr(...notes.index));
+      append(details, "summary", tr("advisor_5ff66418f807"));
+      append(details, "p", tr(notes.index));
       append(details, "pre", plan.index);
     }
   }
 
   globalThis.VeqSqlPlanAdvisor = {
     remember(result, sql, kind) {
-      if (enabled && ["sqlite", "postgres", "mysql"].includes(kind)) plans.set(result, makePlan(result, sql, kind));
+      if (["sqlite", "postgres", "mysql"].includes(kind)) plans.set(result, makePlan(result, sql, kind));
     },
     render,
-    install(store, refresh) {
-      enabled = store.get(setting) !== "off";
-      const label = document.createElement("label");
-      label.className = "plan-advisor-switch";
-      const input = append(label, "input", "");
-      input.type = "checkbox";
-      input.checked = enabled;
-      append(label, "span", "改善提案").lang = "ja";
-      append(label, "span", "Plan tips").lang = "en";
-      document.getElementById("btnTheme").before(label);
-      input.onchange = () => {
-        enabled = input.checked;
-        store.set(setting, enabled ? "on" : "off");
-        refresh();
-      };
-    },
   };
 })();

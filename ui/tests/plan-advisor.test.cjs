@@ -16,7 +16,8 @@ function element(tag) {
 function setup(lang = "ja") {
   const theme = { before(label) { this.label = label; } };
   const document = { documentElement: { lang }, createElement: element, getElementById: () => theme };
-  const context = vm.createContext({ document });
+  const i18n = require('../i18n.js');
+  const context = vm.createContext({ document, SafeSqlI18n: {translate(key, values) { i18n.setLanguage(lang); return i18n.translate(key, values); }} });
   vm.runInContext(source, context);
   return { advisor: context.VeqSqlPlanAdvisor, theme };
 }
@@ -40,6 +41,8 @@ test("SQLite scan opens a conditional range draft and compares its actual plan",
   assert.match(first.text(), /全体走査.*SCAN orders/);
   assert.match(first.text(), /固定ISO形式/);
   assert.match(first.text(), /CREATE INDEX "idx_orders_created_at"/);
+  assert.equal(first.find("pre").dir, "ltr");
+  assert.equal(first.find("code").dir, "ltr");
   assert.equal(candidate, undefined);
   first.find("button").onclick();
   assert.equal(candidate, "SELECT id FROM orders WHERE created_at >= '2024-02-29' AND created_at < '2024-03-01';");
@@ -49,6 +52,7 @@ test("SQLite scan opens a conditional range draft and compares its actual plan",
   const second = element("div");
   advisor.render(second, draftTab, outcome(plan, candidate), [sourceTab, draftTab], () => assert.fail("unexpected draft"));
   assert.match(second.text(), /元SQLと候補の実行計画.*SCAN orders.*SEARCH orders/);
+  assert.equal(second.find("pre").dir, "ltr");
 
   const data = result(["id"], [[2], [1], [2]], { elapsed_ms: 12 });
   sourceTab.outcomes = [outcome(result(["id"], [[1], [2], [2]], { elapsed_ms: 30 }), original)];
@@ -81,24 +85,13 @@ test("generates drafts only for supported SQLite queries and explains non-SQLite
   }
 });
 
-test("the stored switch hides the panel and leaves the execution plan untouched", () => {
+test("renders plan suggestions without installing a toolbar switch", () => {
   const { advisor, theme } = setup();
   const plan = result(["detail"], [["SCAN orders"]]);
-  const settings = new Map([["optional.planAdvisor", "off"]]);
-  let refreshed = 0;
-  advisor.install(settings, () => refreshed++);
-  const checkbox = theme.label.find("input");
-  assert.equal(checkbox.checked, false);
-  advisor.remember(plan, original, "sqlite");
   const panel = element("div");
-  advisor.render(panel, {}, outcome(plan, original), []);
-  assert.equal(panel.children.length, 0);
-  checkbox.checked = true;
-  checkbox.onchange();
   advisor.remember(plan, original, "sqlite");
   advisor.render(panel, {}, outcome(plan, original), []);
-  assert.match(panel.text(), /改善提案/);
-  assert.equal(refreshed, 1);
-  assert.equal(settings.get("optional.planAdvisor"), "on");
-  assert.equal(plan.rows[0][0].v, "SCAN orders");
+  assert.match(panel.text(), /SCAN orders/);
+  assert.equal(theme.label, undefined);
+  assert.equal(advisor.install, undefined);
 });

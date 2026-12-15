@@ -60,6 +60,21 @@ fn state_error() -> io::Error {
         "worker session is busy or state is unknown",
     )
 }
+#[derive(Debug)]
+pub(crate) struct AccessWriterUnavailable;
+impl std::fmt::Display for AccessWriterUnavailable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Access writable connection unavailable")
+    }
+}
+impl std::error::Error for AccessWriterUnavailable {}
+fn check_open_response(response: &str, access: bool) -> io::Result<()> {
+    match response {
+        "OPEN\tOK" => Ok(()),
+        "OPEN\tERROR\tACCESS_WRITER_UNAVAILABLE" if access => Err(io::Error::other(AccessWriterUnavailable)),
+        _ => Err(io::Error::other("worker connection failed")),
+    }
+}
 impl ExperimentalWorkerSession {
     pub fn connect(
         executable: &Path,
@@ -67,7 +82,19 @@ impl ExperimentalWorkerSession {
         access: bool,
         timeout: Duration,
     ) -> io::Result<Self> {
-        let mut transport = WorkerTransport::start(executable)?;
+        Self::connect_transport(
+            WorkerTransport::start(executable)?,
+            connection,
+            access,
+            timeout,
+        )
+    }
+    pub(crate) fn connect_transport(
+        mut transport: WorkerTransport,
+        connection: &str,
+        access: bool,
+        timeout: Duration,
+    ) -> io::Result<Self> {
         let started = Instant::now();
         let result = (|| {
             let request = open_request(connection);
@@ -98,9 +125,7 @@ impl ExperimentalWorkerSession {
                 ));
             }
             let remaining = timeout - elapsed;
-            if transport.receive(remaining)? != "OPEN\tOK" {
-                return Err(io::Error::other("worker connection failed"));
-            }
+            check_open_response(&transport.receive(remaining)?, access)?;
             Ok(())
         })();
         if let Err(error) = result {
@@ -186,6 +211,16 @@ impl ExperimentalWorkerSession {
                 self.uncertain = true;
                 Err(error)
             }
+        }
+    }
+    pub(crate) fn start_routine(&mut self, id: &str, sql: &str, args: &[BindValue], max_rows: usize) -> io::Result<ExecutionStop> {
+        if self.closed || self.state_uncertain() || self.is_busy() || self.access {
+            return Err(state_error());
+        }
+        crate::experimental_odbc_worker::statement_request(id, sql, args, true, false)?;
+        match ActiveExecution::start_routine(&self.transport, id, sql, args, max_rows) {
+            Ok((active, stop)) => { self.active = Some(active); Ok(stop) }
+            Err(error) => { self.uncertain = true; Err(error) }
         }
     }
     pub fn start_metadata(&mut self, id: &str, kind: &str) -> io::Result<ExecutionStop> {
@@ -482,5 +517,26 @@ impl ExperimentalWorkerSession {
         }
         self.control = None;
         Ok(ControlOutcome::Unknown)
+    }
+}
+
+#[cfg(test)]
+mod open_response_tests {
+    use super::{check_open_response, AccessWriterUnavailable};
+
+    #[test]
+    fn access_writer_error_is_exact_and_never_reflects_worker_text() {
+        assert!(check_open_response("OPEN\tOK", true).is_ok());
+        let exact = check_open_response("OPEN\tERROR\tACCESS_WRITER_UNAVAILABLE", true).unwrap_err();
+        assert!(exact.get_ref().is_some_and(|cause| cause.is::<AccessWriterUnavailable>()));
+        for (response, access) in [
+            ("OPEN\tERROR\tACCESS_WRITER_UNAVAILABLE", false),
+            ("OPEN\tERROR\tACCESS_WRITER_UNAVAILABLE\tsecret-path", true),
+            ("OPEN\tERROR\tsecret-path", true),
+        ] {
+            let error = check_open_response(response, access).unwrap_err();
+            assert!(!error.get_ref().is_some_and(|cause| cause.is::<AccessWriterUnavailable>()));
+            assert!(!error.to_string().contains("secret-path"));
+        }
     }
 }

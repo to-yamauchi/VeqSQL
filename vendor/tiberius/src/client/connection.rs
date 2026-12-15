@@ -8,7 +8,7 @@ use crate::{
     client::{tls::MaybeTlsStream, AuthMethod, Config},
     tds::{
         codec::{
-            self, Encode, LoginMessage, Packet, PacketCodec, PacketHeader, PacketStatus,
+            self, Encode, LoginMessage, Packet, PacketCodec, PacketHeader, PacketStatus, PacketType,
             PreloginMessage, TokenDone,
         },
         stream::TokenStream,
@@ -55,6 +55,7 @@ where
 {
     transport: Framed<MaybeTlsStream<S>, PacketCodec>,
     flushed: bool,
+    attention_ready: bool,
     context: Context,
     buf: BytesMut,
 }
@@ -85,6 +86,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
             transport,
             context,
             flushed: false,
+            attention_ready: false,
             buf: BytesMut::new(),
         };
 
@@ -166,6 +168,8 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
     where
         E: Sized + Encode<BytesMut>,
     {
+        self.attention_ready = false;
+        let cancellable_request = matches!(header.r#type(), PacketType::Rpc | PacketType::SQLBatch);
         self.flushed = false;
         let packet_size = (self.context.packet_size() as usize) - HEADER_BYTES;
 
@@ -192,8 +196,24 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
         }
 
         self.flush_sink().await?;
+        self.attention_ready = cancellable_request;
 
         Ok(())
+    }
+
+    /// Send ATTENTION only after the complete request was flushed. The caller
+    /// must discard the connection regardless of the outcome.
+    pub(crate) async fn request_attention(&mut self) -> crate::Result<bool> {
+        if !self.attention_ready {
+            return Ok(false);
+        }
+        self.attention_ready = false;
+        let mut header = PacketHeader::new(0, self.context.next_packet_id());
+        header.set_type(PacketType::AttentionSignal);
+        header.set_status(PacketStatus::EndOfMessage);
+        self.write_to_wire(header, BytesMut::new()).await?;
+        self.flush_sink().await?;
+        Ok(true)
     }
 
     /// Sends a packet of data to the database.
@@ -466,6 +486,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
                 transport,
                 context,
                 flushed: false,
+                attention_ready: false,
                 buf: BytesMut::new(),
             })
         } else {
@@ -507,6 +528,9 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Stream for Connection<S> {
         match ready!(this.transport.try_poll_next_unpin(cx)) {
             Some(Ok(packet)) => {
                 this.flushed = packet.is_last();
+                if this.flushed {
+                    this.attention_ready = false;
+                }
                 Poll::Ready(Some(Ok(packet)))
             }
             Some(Err(e)) => Poll::Ready(Some(Err(e))),

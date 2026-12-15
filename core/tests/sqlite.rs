@@ -16,7 +16,7 @@ fn cfg(read_only: bool) -> ConnConfig {
         odbc_conn_str: String::new(),
         read_only,
         ssl_mode: None,
-        ssl_root_cert: None,
+        ssl_root_cert: None, default_schema: None,
         password: None,
     }
 }
@@ -34,6 +34,16 @@ async fn setup() -> Session {
         r.expect("準備SQLが通ること");
     }
     s
+}
+
+#[tokio::test]
+async fn binds_explicit_integer32_without_changing_integer64() {
+    let mut session = Session::open(cfg(false)).await.unwrap();
+    for (ty, text, expected) in [(ParamType::Int32, "2147483647", 2147483647_i64), (ParamType::Int, "2147483648", 2147483648_i64)] {
+        let p = [Param { name: "value".into(), ty, value: Some(text.into()) }];
+        let result = session.run_script("SELECT :value", &p).await.remove(0).unwrap();
+        assert_eq!(result.rows, vec![vec![Value::Int(expected)]]);
+    }
 }
 
 #[tokio::test]
@@ -187,14 +197,7 @@ async fn federation_two_file_databases_build_join_indexes_and_query() {
         result.rows,
         vec![vec![Value::Text("山田".into()), Value::Text("営業".into())]]
     );
-    assert!(result
-        .warnings
-        .iter()
-        .any(|warning| warning.contains("同一時点")));
-    assert!(result
-        .warnings
-        .iter()
-        .any(|warning| warning.contains("照合順序")));
+    assert!(result.warnings.is_empty());
     let error = safesql_core::federated::execute(
         sql,
         &[],
@@ -623,8 +626,8 @@ async fn select_update_select_creates_comparison_evidence() {
     .unwrap();
     let mut workbook: Xlsx<_> = Xlsx::new(Cursor::new(bytes)).unwrap();
     let range = workbook.worksheet_range("users").unwrap();
-    assert_eq!(range.get_value((3, 1)), Some(&Data::String("old".into())));
-    assert_eq!(range.get_value((7, 1)), Some(&Data::String("test".into())));
+    assert_eq!(range.get_value((2, 2)), Some(&Data::String("old".into())));
+    assert_eq!(range.get_value((3, 2)), Some(&Data::String("test".into())));
 }
 
 #[tokio::test]
@@ -1464,11 +1467,7 @@ async fn long_text_is_clipped() {
     let Value::Text(value) = &r.rows[0][0] else {
         panic!("文字列が必要")
     };
-    assert_eq!(
-        value.chars().count(),
-        100_000 + "…(切り詰め)".chars().count()
-    );
-    assert!(value.ends_with("…(切り詰め)"));
+    assert_eq!(value, &"あ".repeat(100_000));
     assert!(r.truncated);
     assert!(r
         .warnings
@@ -1496,4 +1495,38 @@ async fn tree_quotes_special_identifiers() {
         .await
         .remove(0)
         .is_ok());
+}
+
+
+#[tokio::test]
+async fn review_rejects_changed_added_or_removed_rows_in_both_update_and_delete() {
+    use safesql_core::write_review::Preview;
+    use std::{future::Future, pin::Pin, sync::Arc};
+    let dir = tempfile::tempdir().unwrap();
+    let database = dir.path().join("review-race.sqlite");
+    std::fs::File::create(&database).unwrap();
+    let mut cfg = cfg(false);
+    cfg.database = database.to_string_lossy().into_owned();
+    let mut session = Session::open(cfg.clone()).await.unwrap();
+    let other = Arc::new(tokio::sync::Mutex::new(Session::open(cfg).await.unwrap()));
+    for operation in ["update", "delete"] {
+    for scenario in ["changed", "added", "removed"] {
+        let table = format!("vqs_review_race_{}_{}", std::process::id(), scenario);
+        for result in session.run_script(&format!("CREATE TABLE {table}(id integer primary key, n integer); INSERT INTO {table} VALUES(1,10)"), &[]).await { result.unwrap(); }
+        let change = match scenario { "changed" => format!("UPDATE {table} SET n=20 WHERE id=1"), "added" => format!("INSERT INTO {table} VALUES(2,10)"), _ => format!("DELETE FROM {table} WHERE id=1") };
+        let peer = other.clone();
+        let mut approve = move |_preview: Preview| {
+            let peer = peer.clone(); let change = change.clone();
+            Box::pin(async move { peer.lock().await.run_script(&change, &[]).await.remove(0).unwrap(); true }) as Pin<Box<dyn Future<Output=bool>+Send>>
+        };
+        let sql = if operation == "update" { format!("UPDATE {table} SET n=30 WHERE n>=10") } else { format!("DELETE FROM {table} WHERE n>=10") };
+        let result = session.run_script_with_write_review(&sql, &[], None, &mut approve).await;
+        assert!(result[0].is_err(), "stale review accepted: {scenario}");
+        if session.in_transaction() && !session.transaction_state_uncertain() { session.rollback().await.unwrap(); }
+        let rows = other.lock().await.run_script(&format!("SELECT id,n FROM {table} ORDER BY id"), &[]).await.remove(0).unwrap().rows;
+        let expected = match scenario { "changed" => vec![vec![Value::Int(1),Value::Int(20)]], "added" => vec![vec![Value::Int(1),Value::Int(10)],vec![Value::Int(2),Value::Int(10)]], _ => vec![] };
+        assert_eq!(rows, expected, "unexpected update: {scenario}");
+        other.lock().await.run_script(&format!("DROP TABLE {table}"), &[]).await.remove(0).unwrap();
+    }
+    }
 }

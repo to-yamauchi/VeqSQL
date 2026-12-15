@@ -9,7 +9,7 @@ use crate::{
 };
 use async_trait::async_trait;
 use std::{
-    path::Path,
+    path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
         Arc, Mutex,
@@ -27,6 +27,10 @@ pub struct ExperimentalOdbcDriver {
     oracle: bool,
     read_only: bool,
     name: String,
+    plan_executable: PathBuf,
+    plan_connection: String,
+    plan_schema: Option<String>,
+    oracle_default_schema: Option<String>,
     access_metadata: Option<crate::drivers::AccessMetadata>,
 }
 
@@ -38,6 +42,8 @@ impl ExperimentalOdbcDriver {
         access: bool,
         read_only: bool,
     ) -> Result<Self> {
+        let plan_executable = executable.to_owned();
+        let plan_connection = connection.to_owned();
         let executable = executable.to_owned();
         let connection = connection.to_owned();
         let session = tokio::task::spawn_blocking(move || {
@@ -61,6 +67,10 @@ impl ExperimentalOdbcDriver {
             oracle: false,
             read_only,
             name: "ODBC".into(),
+            plan_executable,
+            plan_connection,
+            plan_schema: None,
+            oracle_default_schema: None,
             access_metadata: None,
         })
     }
@@ -69,6 +79,16 @@ impl ExperimentalOdbcDriver {
     }
     pub(crate) fn set_oracle(&mut self, oracle: bool) {
         self.oracle = oracle;
+    }
+    pub(crate) async fn initialize_oracle_schema(&mut self, quoted: &str, raw: &str) -> Result<()> {
+        let read_only = self.read_only;
+        self.read_only = false;
+        let result = self.execute(&format!("ALTER SESSION SET CURRENT_SCHEMA = {quoted}"), &[], 1).await;
+        self.read_only = read_only;
+        result.map_err(|_| Error::Connect("Default schema could not be set".into()))?;
+        self.plan_schema = Some(quoted.to_owned());
+        self.oracle_default_schema = Some(raw.to_owned());
+        Ok(())
     }
     async fn oracle_tree(&mut self, path: &[String]) -> Result<Vec<Node>> {
         if path.is_empty() {
@@ -80,6 +100,7 @@ impl ExperimentalOdbcDriver {
         if path.len() <= 2 && path.get(1).is_none_or(|p| p != "folder:indexes") {
             let mut records = self.metadata("OracleTables").await?;
             records.extend(self.metadata("OracleViews").await?);
+            if let Some(schema) = &self.oracle_default_schema { records.retain(|r| r.first() == Some(schema)); }
             let mut owners = std::collections::HashMap::new();
             for row in &records {
                 if row.len() != 3 || row[0].is_empty() || row[1].is_empty() {
@@ -158,7 +179,7 @@ impl ExperimentalOdbcDriver {
                 return Ok(Vec::new());
             };
             let mut rows = self.metadata("OracleColumns").await?;
-            rows.retain(|r| r.len() == 5 && r[1] == table);
+            rows.retain(|r| r.len() == 5 && r[1] == table && self.oracle_default_schema.as_ref().is_none_or(|schema| &r[0] == schema));
             let mut owner: Option<&str> = None;
             for row in &rows {
                 if row[0].is_empty() || row[2].is_empty() {
@@ -176,7 +197,7 @@ impl ExperimentalOdbcDriver {
             let mut keys = Vec::new();
             let mut unavailable = false;
             if is_table {
-                let result = self.execute("SELECT c.COLUMN_NAME, c.POSITION FROM USER_TABLES t LEFT JOIN USER_CONSTRAINTS k ON k.TABLE_NAME=t.TABLE_NAME AND k.CONSTRAINT_TYPE='P' LEFT JOIN USER_CONS_COLUMNS c ON c.CONSTRAINT_NAME=k.CONSTRAINT_NAME AND c.TABLE_NAME=t.TABLE_NAME WHERE t.TABLE_NAME=? ORDER BY c.POSITION", &[BindValue::Text(table.into())], 1000).await?;
+                let result = self.execute("SELECT c.COLUMN_NAME, c.POSITION FROM ALL_TABLES t LEFT JOIN ALL_CONSTRAINTS k ON k.OWNER=t.OWNER AND k.TABLE_NAME=t.TABLE_NAME AND k.CONSTRAINT_TYPE='P' LEFT JOIN ALL_CONS_COLUMNS c ON c.OWNER=k.OWNER AND c.CONSTRAINT_NAME=k.CONSTRAINT_NAME AND c.TABLE_NAME=t.TABLE_NAME WHERE t.OWNER=SYS_CONTEXT('USERENV','CURRENT_SCHEMA') AND t.TABLE_NAME=? ORDER BY c.POSITION", &[BindValue::Text(table.into())], 1000).await?;
                 if result.truncated {
                     return Err(Error::Sql("Oracleの主キー情報が上限を超えました".into()));
                 }
@@ -195,6 +216,7 @@ impl ExperimentalOdbcDriver {
                         node.sub = Some(row[3].clone());
                     }
                     if unavailable {
+                        node.pk_info_unavailable = true;
                         node.comment = Some("主キー情報は取得できません".into());
                     }
                     if let Some(key) = keys.iter().find(|k| k.first() == Some(&row[2])) {
@@ -213,7 +235,7 @@ impl ExperimentalOdbcDriver {
     async fn oracle_index_rows(&mut self) -> Result<Vec<Vec<String>>> {
         let result = self
             .execute(
-                "SELECT INDEX_NAME, TABLE_NAME FROM USER_INDEXES ORDER BY INDEX_NAME, TABLE_NAME",
+                "SELECT INDEX_NAME, TABLE_NAME FROM ALL_INDEXES WHERE TABLE_OWNER=SYS_CONTEXT('USERENV','CURRENT_SCHEMA') ORDER BY INDEX_NAME, TABLE_NAME",
                 &[],
                 1000,
             )
@@ -411,8 +433,144 @@ fn oracle_schema(mut rows: Vec<Vec<String>>) -> Result<Schema> {
     Ok(schema)
 }
 
+impl ExperimentalOdbcDriver {
+    async fn execute_mode(
+        &mut self,
+        sql: &str,
+        args: &[BindValue],
+        max_rows: usize,
+        review_read: bool,
+    ) -> Result<QueryResult> {
+        let statements = if self.access {
+            sqlutil::split_access_statements(sql)
+        } else {
+            sqlutil::split_statements(sql)
+        };
+        if statements.len() != 1 {
+            return Err(Error::Sql("単一のSQL文を指定してください".into()));
+        }
+        let analyzed = if self.access {
+            sqlutil::mask_access(sql)
+        } else {
+            sql.to_owned()
+        };
+        let safe = if self.access {
+            sqlutil::is_read_only_safe_masked(&analyzed)
+        } else {
+            sqlutil::is_read_only_safe(&analyzed)
+        };
+        if self.read_only && !safe {
+            return Err(Error::Sql("読み取り専用接続のため更新できません".into()));
+        }
+        let query = if self.access {
+            sqlutil::is_query_masked(&analyzed) && safe
+        } else {
+            sqlutil::is_query(&analyzed)
+                && (safe || (review_read && self.oracle))
+                && !(self.oracle && crate::drivers::is_internal_oracle_plan(&analyzed))
+        };
+        let routine = self.oracle && sqlutil::mask(sql).split_whitespace().next()
+            .is_some_and(|word| word.eq_ignore_ascii_case("CALL"));
+        let sql = if self.access {
+            sqlutil::strip_access_comments(sql)
+        } else {
+            sql.to_owned()
+        };
+        let args = args.to_vec();
+        let flag = self.cancellation.clone();
+        let id = format!("worker-{}", self.next_id.fetch_add(1, Ordering::Relaxed));
+        self.run(move |session| {
+            if flag.load(Ordering::Acquire) {
+                return Err(Error::Cancelled);
+            }
+            let stop = (if routine {
+                session.start_routine(&id, &sql, &args, max_rows)
+            } else {
+                session.start_sql_with_limit(&id, &sql, &args, query, max_rows)
+            })
+                .map_err(|_| Error::OutcomeUnknown)?;
+            let mut requested = false;
+            loop {
+                if flag.load(Ordering::Acquire) && !requested {
+                    requested = true;
+                    let _ = stop.request();
+                }
+                match session
+                    .poll_sql(Duration::from_millis(50))
+                    .map_err(|_| Error::OutcomeUnknown)?
+                {
+                    None => {}
+                    Some(ExecutionOutcome::Query(mut result)) => {
+                        if flag.load(Ordering::Acquire) {
+                            session.mark_uncertain();
+                            return Err(Error::CancellationOutcomeUnknown);
+                        }
+                        if result.rows.len() > max_rows {
+                            result.rows.truncate(max_rows);
+                            result.truncated = true;
+                        }
+                        result.affected = result.rows.len() as u64;
+                        return Ok(result);
+                    }
+                    Some(ExecutionOutcome::Mutation(count)) => {
+                        if flag.load(Ordering::Acquire) {
+                            session.mark_uncertain();
+                            return Err(Error::CancellationOutcomeUnknown);
+                        }
+                        return Ok(QueryResult {
+                            affected: count.unwrap_or(0),
+                            affected_unknown: count.is_none(),
+                            ..Default::default()
+                        });
+                    }
+                    Some(ExecutionOutcome::Unknown {
+                        stop_failed: true, ..
+                    }) => return Err(Error::CancellationFailedOutcomeUnknown),
+                    Some(ExecutionOutcome::Unknown {
+                        stop_failed: false,
+                        sql_state,
+                        ..
+                    }) => {
+                        return Err(if requested {
+                            Error::CancellationOutcomeUnknown
+                        } else if let Some(code) = sql_state {
+                            if code.starts_with("ORA-") { Error::OracleOutcomeUnknown(code) } else { Error::OdbcOutcomeUnknown(code) }
+                        } else {
+                            Error::OutcomeUnknown
+                        })
+                    }
+                    Some(ExecutionOutcome::Rejected) => {
+                        return Err(Error::Transaction(
+                            "接続状態が不明のためSQLを実行できません".into(),
+                        ))
+                    }
+                    #[cfg(feature = "sqlite")]
+                    Some(ExecutionOutcome::Staged(_)) => return Err(Error::OutcomeUnknown),
+                }
+            }
+        })
+        .await
+    }
+}
+
 #[async_trait]
 impl Driver for ExperimentalOdbcDriver {
+    async fn access_index_keys(
+        &mut self,
+        table: &str,
+    ) -> Result<Option<Vec<(String, String, u32)>>> {
+        let Some(metadata) = self.access_metadata.clone() else {
+            return Ok(None);
+        };
+        let table = table.to_owned();
+        Ok(
+            tokio::task::spawn_blocking(move || metadata.index_keys(&table))
+                .await
+                .ok()
+                .flatten(),
+        )
+    }
+
     #[cfg(feature = "sqlite")]
     async fn stage_table(
         &mut self,
@@ -543,114 +701,42 @@ impl Driver for ExperimentalOdbcDriver {
     fn cancellation_flag(&self) -> Option<Arc<AtomicBool>> {
         Some(self.cancellation.clone())
     }
+    async fn estimated_plan(
+        &mut self,
+        sql: &str,
+        args: &[BindValue],
+        max_rows: usize,
+    ) -> Result<QueryResult> {
+        if !self.oracle || self.read_only {
+            return Err(Error::Unsupported("Oracleの計画生成にはPLAN_TABLEへの一時書き込みが必要です。読み取り専用設定は解除しません。".into()));
+        }
+        let mut isolated = Self::connect(
+            &self.plan_executable,
+            &self.plan_connection,
+            false,
+            self.read_only,
+        )
+        .await?;
+        isolated.set_oracle(true);
+        if let (Some(schema), Some(raw)) = (&self.plan_schema, &self.oracle_default_schema) { isolated.initialize_oracle_schema(schema, raw).await?; }
+        isolated.cancellation = self.cancellation.clone();
+        crate::drivers::oracle_isolated_plan(&mut isolated, sql, args, max_rows).await
+    }
     async fn execute(
         &mut self,
         sql: &str,
         args: &[BindValue],
         max_rows: usize,
     ) -> Result<QueryResult> {
-        let statements = if self.access {
-            sqlutil::split_access_statements(sql)
-        } else {
-            sqlutil::split_statements(sql)
-        };
-        if statements.len() != 1 {
-            return Err(Error::Sql("単一のSQL文を指定してください".into()));
-        }
-        let analyzed = if self.access {
-            sqlutil::mask_access(sql)
-        } else {
-            sql.to_owned()
-        };
-        let safe = if self.access {
-            sqlutil::is_read_only_safe_masked(&analyzed)
-        } else {
-            sqlutil::is_read_only_safe(&analyzed)
-        };
-        if self.read_only && !safe {
-            return Err(Error::Sql("読み取り専用接続のため更新できません".into()));
-        }
-        let query = if self.access {
-            sqlutil::is_query_masked(&analyzed) && safe
-        } else {
-            sqlutil::is_query(&analyzed) && safe
-        };
-        let sql = if self.access {
-            sqlutil::strip_access_comments(sql)
-        } else {
-            sql.to_owned()
-        };
-        let args = args.to_vec();
-        let flag = self.cancellation.clone();
-        let id = format!("worker-{}", self.next_id.fetch_add(1, Ordering::Relaxed));
-        self.run(move |session| {
-            if flag.load(Ordering::Acquire) {
-                return Err(Error::Cancelled);
-            }
-            let stop = session
-                .start_sql_with_limit(&id, &sql, &args, query, max_rows)
-                .map_err(|_| Error::OutcomeUnknown)?;
-            let mut requested = false;
-            loop {
-                if flag.load(Ordering::Acquire) && !requested {
-                    requested = true;
-                    let _ = stop.request();
-                }
-                match session
-                    .poll_sql(Duration::from_millis(50))
-                    .map_err(|_| Error::OutcomeUnknown)?
-                {
-                    None => {}
-                    Some(ExecutionOutcome::Query(mut result)) => {
-                        if flag.load(Ordering::Acquire) {
-                            session.mark_uncertain();
-                            return Err(Error::CancellationOutcomeUnknown);
-                        }
-                        if result.rows.len() > max_rows {
-                            result.rows.truncate(max_rows);
-                            result.truncated = true;
-                        }
-                        result.affected = result.rows.len() as u64;
-                        return Ok(result);
-                    }
-                    Some(ExecutionOutcome::Mutation(count)) => {
-                        if flag.load(Ordering::Acquire) {
-                            session.mark_uncertain();
-                            return Err(Error::CancellationOutcomeUnknown);
-                        }
-                        return Ok(QueryResult {
-                            affected: count.unwrap_or(0),
-                            affected_unknown: count.is_none(),
-                            ..Default::default()
-                        });
-                    }
-                    Some(ExecutionOutcome::Unknown {
-                        stop_failed: true, ..
-                    }) => return Err(Error::CancellationFailedOutcomeUnknown),
-                    Some(ExecutionOutcome::Unknown {
-                        stop_failed: false,
-                        sql_state,
-                        ..
-                    }) => {
-                        return Err(if requested {
-                            Error::CancellationOutcomeUnknown
-                        } else if let Some(code) = sql_state {
-                            Error::OdbcOutcomeUnknown(code)
-                        } else {
-                            Error::OutcomeUnknown
-                        })
-                    }
-                    Some(ExecutionOutcome::Rejected) => {
-                        return Err(Error::Transaction(
-                            "接続状態が不明のためSQLを実行できません".into(),
-                        ))
-                    }
-                    #[cfg(feature = "sqlite")]
-                    Some(ExecutionOutcome::Staged(_)) => return Err(Error::OutcomeUnknown),
-                }
-            }
-        })
-        .await
+        self.execute_mode(sql, args, max_rows, false).await
+    }
+    async fn execute_review_read(
+        &mut self,
+        sql: &str,
+        args: &[BindValue],
+        max_rows: usize,
+    ) -> Result<QueryResult> {
+        self.execute_mode(sql, args, max_rows, true).await
     }
     fn placeholder_style(&self) -> Placeholder {
         Placeholder::Question
@@ -789,6 +875,7 @@ impl Driver for ExperimentalOdbcDriver {
                             column.pk_position = key.position.filter(|position| *position > 0);
                         }
                     } else if is_table {
+                        column.pk_info_unavailable = true;
                         column.comment = Some("主キー情報は取得できません".into());
                     }
                     column
@@ -799,7 +886,9 @@ impl Driver for ExperimentalOdbcDriver {
     }
     async fn schema(&mut self) -> Result<Schema> {
         if self.oracle {
-            return oracle_schema(self.metadata("OracleColumns").await?);
+            let mut rows = self.metadata("OracleColumns").await?;
+            if let Some(schema) = &self.oracle_default_schema { rows.retain(|r| r.first() == Some(schema)); }
+            return oracle_schema(rows);
         }
         let mut rows = self.metadata("Columns").await?;
         rows.retain(|r| {

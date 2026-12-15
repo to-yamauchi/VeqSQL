@@ -1,7 +1,10 @@
 //! パラメータ付き実行と上限付きバッチ取得。
 use crate::{
     error::{Error, Result},
-    types::{clip, BindValue, QueryResult, ResultBudget, Value, MAX_CELL_CHARS, MAX_RESULT_BYTES},
+    types::{
+        clip, mark_text_truncated, BindValue, QueryResult, ResultBudget, Value, MAX_CELL_CHARS,
+        MAX_RESULT_BYTES,
+    },
 };
 #[cfg(feature = "sqlite")]
 use odbc_api::ResultSetMetadata;
@@ -271,6 +274,7 @@ fn parameters(args: &[BindValue], access_driver: bool) -> Result<Vec<Box<dyn Inp
             Ok(match v {
                 BindValue::Null => Box::new(Option::<String>::None.into_parameter()),
                 BindValue::Bool(v) => Box::new(Bit::from_bool(*v)),
+                BindValue::Int32(v) => Box::new(*v),
                 BindValue::Int(v) if access_driver => {
                     Box::new(i32::try_from(*v).map_err(|_| {
                         Error::Sql(
@@ -371,7 +375,7 @@ pub(super) fn read_cursor(mut cursor: impl Cursor, max_rows: usize) -> Result<Qu
     };
     let mut buffers = ColumnarDynBuffer::try_from_descs(batch, descs).map_err(sql_error)?;
     let mut cursor = cursor.bind_buffer(&mut buffers).map_err(sql_error)?;
-    let mut budget = ResultBudget::new(MAX_RESULT_BYTES);
+    let mut budget = ResultBudget::for_clipped_cells(MAX_RESULT_BYTES);
     while let Some(block) = cursor.fetch().map_err(sql_error)? {
         for row in 0..block.num_rows() {
             if result.rows.len() >= max_rows {
@@ -416,10 +420,8 @@ pub(super) fn read_cursor(mut cursor: impl Cursor, max_rows: usize) -> Result<Qu
                             })?;
                             let value = convert(*ty, text)?;
                             if truncated {
-                                if let Value::Text(mut text) = value {
-                                    if !text.ends_with("…(切り詰め)") {
-                                        text.push_str("…(切り詰め)");
-                                    }
+                                if let Value::Text(text) = value {
+                                    mark_text_truncated(&mut result);
                                     Value::Text(text)
                                 } else {
                                     return Err(Error::Sql("ODBCの値が切り詰められました".into()));

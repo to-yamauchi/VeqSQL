@@ -42,7 +42,7 @@ fn main() {
                             odbc_conn_str: connection,
                             read_only: false,
                             ssl_mode: None,
-                            ssl_root_cert: None,
+                            ssl_root_cert: None, default_schema: None,
                             password: Some(password),
                         };
                         match runtime.block_on(Session::open(config)) {

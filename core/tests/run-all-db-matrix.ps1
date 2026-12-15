@@ -22,7 +22,7 @@ try {
     )
     $env:VEQSQL_TEST_TARGETS_JSON=$configs | ConvertTo-Json -Compress -Depth 4
     $env:VEQSQL_TEST_ORACLE_PASSWORD=$oraclePassword
-    if (-not $env:VEQSQL_TEST_MSSQL_PASSWORD) { throw 'Set VEQSQL_TEST_MSSQL_PASSWORD for the disposable SQL Server fixture' }
+    $env:VEQSQL_TEST_MSSQL_PASSWORD='VeqDirect_2026!TestOnly'
     $env:SAFESQL_TEST_ODBC_WORKER=$WorkerExe
     $env:SSL_CERT_FILE='D:\VeqSQL-cross-tls-20261121\ca.pem'
     $env:CARGO_TARGET_DIR='D:\SafeSQL-core-fileio-tests-20261119'

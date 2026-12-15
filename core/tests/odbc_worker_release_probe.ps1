@@ -48,9 +48,12 @@ try {
             $sheet = $book.Worksheets.Item('access')
             $before = -join ([int[]](0x5909,0x66F4,0x524D) | ForEach-Object { [char]$_ })
             $after = -join ([int[]](0x5909,0x66F4,0x5F8C) | ForEach-Object { [char]$_ })
-            if ([string]$sheet.Cells.Item(6,2).Value2 -cne $before -or [string]$sheet.Cells.Item(10,2).Value2 -cne $after) { throw 'Excel evidence values differ' }
-            if ([int]$sheet.Cells.Item(6,2).Interior.Color -ne 0xCCF2FF -or [int]$sheet.Cells.Item(10,2).Interior.Color -ne 0xCCF2FF) { throw 'Excel changed-cell colors differ' }
-            if ([int]$sheet.Cells.Item(6,1).Interior.Color -eq 0xCCF2FF -or [int]$sheet.Cells.Item(10,1).Interior.Color -eq 0xCCF2FF) { throw 'Excel unchanged key has change color' }
+            # Excel exposes colors as BGR. Current evidence has metadata, title and
+            # header in rows 1–4, followed by the before/after rows in 5–6.
+            $changedColor = 0xCBC9FF
+            if ([string]$sheet.Cells.Item(5,3).Value2 -cne $before -or [string]$sheet.Cells.Item(6,3).Value2 -cne $after) { throw 'Excel evidence values differ' }
+            if ([int]$sheet.Cells.Item(5,3).Interior.Color -ne $changedColor -or [int]$sheet.Cells.Item(6,3).Interior.Color -ne $changedColor) { throw 'Excel changed-cell colors differ' }
+            if ([int]$sheet.Cells.Item(5,2).Interior.Color -eq $changedColor -or [int]$sheet.Cells.Item(6,2).Interior.Color -eq $changedColor) { throw 'Excel unchanged key has change color' }
             if (([string]$sheet.Cells.Item(1,1).Value2) -notmatch '\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}') { throw 'Excel export timestamp is missing' }
             if (-not ([string]$sheet.Cells.Item(2,1).Value2).Contains('Access')) { throw 'Excel connection header is missing' }
             Write-Output 'excel_access_evidence_values_colors_headers=ok'

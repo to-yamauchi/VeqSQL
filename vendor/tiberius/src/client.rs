@@ -64,6 +64,11 @@ pub struct Client<S: AsyncRead + AsyncWrite + Unpin + Send> {
 }
 
 impl<S: AsyncRead + AsyncWrite + Unpin + Send> Client<S> {
+    /// Request interruption of an already flushed SQL request. The response
+    /// and transaction state remain unknown and this client must be discarded.
+    pub async fn safesql_request_attention(&mut self) -> crate::Result<bool> {
+        self.connection.request_attention().await
+    }
     /// Uses an instance of [`Config`] to specify the connection
     /// options required to connect to the database using an established
     /// tcp connection

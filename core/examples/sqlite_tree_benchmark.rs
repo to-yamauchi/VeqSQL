@@ -17,7 +17,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         odbc_conn_str: String::new(),
         read_only: false,
         ssl_mode: None,
-        ssl_root_cert: None,
+        ssl_root_cert: None, default_schema: None,
         password: None,
     };
     let mut session = Session::open(config).await?;

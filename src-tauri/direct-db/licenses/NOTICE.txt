@@ -1,0 +1,5 @@
+VeqSQL direct DB adapter
+UCanAccess / Jackcess: Apache-2.0; HSQLDB: BSD. See included component license and notice files.
+Gson: Apache-2.0, see gson-LICENSE.txt.
+Oracle JDBC Thin: Oracle Free Distribution, Hosting, and Use Terms and Conditions, license in JAR.
+Eclipse Temurin: GPLv2 with Classpath Exception, license and legal directory in runtime.

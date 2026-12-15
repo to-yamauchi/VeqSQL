@@ -7,6 +7,21 @@ use url::Url;
 #[path = "common/format_cases.rs"]
 mod format_cases;
 
+// The marker is freshly generated in the dedicated workspace data directory.
+// This preserves the fixed legacy path check and supports Windows paths that
+// the server cannot round-trip in its reported data_directory encoding.
+async fn verify_dedicated_datadir(session: &mut Session) {
+    if let Ok(expected) = std::env::var("VEQSQL_SAFETY_PG_MARKER") {
+        assert!(expected.len() == 32 && expected.bytes().all(|c| c.is_ascii_hexdigit()), "invalid fixture marker");
+        let result = session.run_script("SELECT pg_read_file('veqsql-isolated-test-marker')", &[]).await;
+        assert_eq!(result[0].as_ref().unwrap().rows, vec![vec![Value::Text(expected)]], "refusing non-test server");
+    } else {
+        let result = session.run_script("SHOW data_directory", &[]).await;
+        let Some(Value::Text(directory)) = result[0].as_ref().unwrap().rows.first().and_then(|row| row.first()) else { panic!("cannot verify dedicated PostgreSQL test server") };
+        assert!(directory.replace('\\', "/").trim_end_matches('/').eq_ignore_ascii_case("C:/VeqSQL-safety-pg-20261130/data"), "refusing non-test server");
+    }
+}
+
 #[tokio::test]
 #[ignore = "専用のPostgreSQLテストDBが必要"]
 async fn formatted_queries_preserve_results() {
@@ -29,7 +44,7 @@ fn config(read_only: bool) -> ConnConfig {
         odbc_conn_str: String::new(),
         read_only,
         ssl_mode: None,
-        ssl_root_cert: None,
+        ssl_root_cert: None, default_schema: None,
         password: Some(url.password().map(decode).unwrap_or_default()),
     }
 }
@@ -40,7 +55,14 @@ async fn lost_commit_response_keeps_outcome_unknown_until_checked_on_new_connect
     use std::net::{Shutdown, TcpListener, TcpStream};
     use std::time::Duration;
 
-    let direct = config(false);
+    let mut direct = config(false);
+    if let Some(ca) = std::env::var_os("VEQSQL_SAFETY_PG_TLS_CA") {
+        direct.ssl_mode = Some(safesql_core::config::SslMode::VerifyFull);
+        direct.ssl_root_cert = Some(ca.into());
+    } else {
+        direct.ssl_mode = Some(safesql_core::config::SslMode::Disable);
+    }
+    assert_eq!((&*direct.host, direct.port, &*direct.user, &*direct.database), ("127.0.0.1", Some(25493), "veqsql_test", "postgres"));
     let server = (direct.host.clone(), direct.port.unwrap_or(5432));
     let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let proxy_address = listener.local_addr().unwrap();
@@ -61,6 +83,7 @@ async fn lost_commit_response_keeps_outcome_unknown_until_checked_on_new_connect
     });
 
     let mut observer = Session::open(direct.clone()).await.unwrap();
+    verify_dedicated_datadir(&mut observer).await;
     let setup = "CREATE TABLE safesql_wire_commit (id integer PRIMARY KEY);
         CREATE FUNCTION safesql_wire_commit_delay() RETURNS trigger LANGUAGE plpgsql AS
         $$ BEGIN PERFORM pg_sleep(3); RETURN NEW; END; $$;
@@ -73,6 +96,7 @@ async fn lost_commit_response_keeps_outcome_unknown_until_checked_on_new_connect
     proxy.host = proxy_address.ip().to_string();
     proxy.port = Some(proxy_address.port());
     let mut client = Session::open(proxy).await.unwrap();
+    if direct.ssl_root_cert.is_some() { assert_eq!(client.tls_state(), safesql_core::config::TlsState::Verified); }
     let (client_socket, server_socket) = peer_rx.recv_timeout(Duration::from_secs(2)).unwrap();
     client.begin().await.unwrap();
     client
@@ -294,8 +318,8 @@ async fn comparison_with_select_preserves_transaction_and_refuses_write_cte() {
     let bytes = safesql_core::excel::evidence_to_xlsx_bytes(&[pair], true).unwrap();
     let mut workbook: Xlsx<_> = Xlsx::new(Cursor::new(bytes)).unwrap();
     let sheet = workbook.worksheet_range("cte").unwrap();
-    assert_eq!(sheet.get_value((3, 1)), Some(&Data::Float(10.0)));
-    assert_eq!(sheet.get_value((7, 1)), Some(&Data::Float(11.0)));
+    assert_eq!(sheet.get_value((2, 2)), Some(&Data::Float(10.0)));
+    assert_eq!(sheet.get_value((3, 2)), Some(&Data::Float(11.0)));
     assert!(session.comparison_select("WITH changed AS (UPDATE safesql_compare_cte SET n=n+1 RETURNING n) SELECT n FROM changed").is_err());
     for suffix in [
         "FOR SHARE",
@@ -335,7 +359,7 @@ async fn federation_postgres_sqlite_preserves_transaction_and_rejects_loss() {
         odbc_conn_str: String::new(),
         read_only: false,
         ssl_mode: None,
-        ssl_root_cert: None,
+        ssl_root_cert: None, default_schema: None,
         password: None,
     })
     .await
@@ -1189,4 +1213,208 @@ async fn catalog_handles_other_schema_comments_and_materialized_views() {
         .iter()
         .any(|(name, cols)| name == &format!("{schema}.we\"ird:表")
             && cols.iter().any(|c| c == "名前")));
+}
+
+#[tokio::test]
+#[ignore = "isolated local PostgreSQL cluster required"]
+async fn isolated_write_review_upsert_merge_and_rollback() {
+    use safesql_core::write_review::Preview;
+    use std::{future::Future, pin::Pin};
+    let cfg = config(false);
+    assert_eq!(cfg.host, "127.0.0.1");
+    assert_eq!(cfg.port, Some(25493));
+    assert_eq!(cfg.user, "veqsql_test");
+    assert_eq!(cfg.database, "postgres");
+    let name = format!("vqs_review_probe_{}", std::process::id());
+    let mut session = Session::open(cfg.clone()).await.unwrap();
+    let mut observer = Session::open(cfg).await.unwrap();
+    verify_dedicated_datadir(&mut session).await;
+    for result in session.run_script(&format!("CREATE TABLE {name} (id integer PRIMARY KEY, value text); INSERT INTO {name} VALUES (1, 'original')"), &[]).await { result.unwrap(); }
+    let upsert = format!("INSERT INTO {name} VALUES (1, 'modified') ON CONFLICT(id) DO UPDATE SET value=EXCLUDED.value");
+    let merge = format!("MERGE INTO {name} AS t USING (VALUES (1, 'merged')) AS s(id, value) ON t.id=s.id WHEN MATCHED THEN UPDATE SET value=s.value");
+    let cte = format!("WITH source(id, value) AS (VALUES (1, 'cte')) INSERT INTO {name} SELECT * FROM source ON CONFLICT(id) DO UPDATE SET value=EXCLUDED.value");
+    for sql in [&upsert, &merge, &cte] {
+        let mut count = 0;
+        let mut reject = |preview: Preview| {
+            assert!(preview.unverified);
+            count += 1;
+            Box::pin(std::future::ready(false)) as Pin<Box<dyn Future<Output = bool> + Send>>
+        };
+        let outcome = session.run_script_with_write_review(sql, &[], None, &mut reject).await;
+        assert!(matches!(outcome[0], Err(Error::Cancelled)), "denial must prevent: {sql}");
+        assert_eq!(count, 1);
+        let mut approve = |preview: Preview| {
+            assert!(preview.unverified);
+            Box::pin(std::future::ready(true)) as Pin<Box<dyn Future<Output = bool> + Send>>
+        };
+        let outcome = session.run_script_with_write_review(sql, &[], None, &mut approve).await;
+        assert!(outcome[0].is_ok(), "approved SQL failed: {sql}: {:?}", outcome[0].as_ref().err());
+        assert!(session.in_transaction(), "approved SQL must remain pending: {sql}");
+        let query = format!("SELECT value FROM {name} WHERE id=1");
+        let visible = observer.run_script(&query, &[]).await;
+        assert_eq!(visible[0].as_ref().unwrap().rows, vec![vec![Value::Text("original".into())]]);
+        session.rollback().await.unwrap();
+        let after = observer.run_script(&query, &[]).await;
+        assert_eq!(after[0].as_ref().unwrap().rows, vec![vec![Value::Text("original".into())]]);
+    }
+    assert!(session.run_script(&format!("DROP TABLE {name}"), &[]).await[0].is_ok());
+}
+
+#[tokio::test]
+#[ignore = "isolated local PostgreSQL cluster required"]
+async fn isolated_cancelled_session_refuses_reuse_until_reconnected() {
+    use std::time::Duration;
+    let mut cfg = config(false);
+    if let Some(ca) = std::env::var_os("VEQSQL_SAFETY_PG_TLS_CA") {
+        cfg.ssl_mode = Some(safesql_core::config::SslMode::VerifyFull);
+        cfg.ssl_root_cert = Some(ca.into());
+    }
+    assert_eq!((&*cfg.host, cfg.port, &*cfg.user, &*cfg.database), ("127.0.0.1", Some(25493), "veqsql_test", "postgres"));
+    let mut session = Session::open(cfg.clone()).await.unwrap();
+    if cfg.ssl_root_cert.is_some() { assert_eq!(session.tls_state(), safesql_core::config::TlsState::Verified); }
+    verify_dedicated_datadir(&mut session).await;
+    let syntax_error = session.run_script("SELECT FROM no_such_table_for_cancel_test", &[]).await;
+    assert!(syntax_error[0].is_err());
+    assert!(!matches!(syntax_error[0], Err(Error::Cancelled)), "unrelated SQL error classified as cancellation");
+    let cancellation = session.postgres_cancellation().unwrap();
+    let task = tokio::spawn(async move {
+        let result = session.run_script("SELECT pg_sleep(30); SELECT 42", &[]).await;
+        (session, result)
+    });
+    let mut monitor = Session::open(cfg.clone()).await.unwrap();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        let result = monitor.run_script("SELECT count(*) FROM pg_stat_activity WHERE query='SELECT pg_sleep(30)' AND state='active' AND wait_event='PgSleep'", &[]).await.remove(0).unwrap();
+        if result.rows == vec![vec![Value::Int(1)]] { break; }
+        assert!(tokio::time::Instant::now() < deadline, "query did not start");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(tokio::time::timeout(Duration::from_secs(5), cancellation.request()).await.unwrap());
+    let (mut session, result) = tokio::time::timeout(Duration::from_secs(10), task).await.unwrap().unwrap();
+    assert!(matches!(result[0], Err(Error::Cancelled)), "confirmed PostgreSQL cancellation was not classified as stopped: {:?}", result[0]);
+    assert_eq!(result.len(), 1, "following statement must not execute");
+    assert!(session.transaction_state_uncertain());
+    assert!(session.run_script("SELECT 42", &[]).await[0].is_err(), "cancelled session was reused");
+    let mut fresh = Session::open(cfg).await.unwrap();
+    let value = fresh.run_script("SELECT 42", &[]).await.remove(0).unwrap();
+    assert_eq!(value.rows, vec![vec![Value::Int(42)]]);
+}
+
+#[tokio::test]
+#[ignore = "isolated local PostgreSQL cluster required"]
+async fn isolated_cancel_with_pending_update_preserves_other_session_data() {
+    use std::time::Duration;
+    let mut cfg = config(false);
+    if let Some(ca) = std::env::var_os("VEQSQL_SAFETY_PG_TLS_CA") {
+        cfg.ssl_mode = Some(safesql_core::config::SslMode::VerifyFull);
+        cfg.ssl_root_cert = Some(ca.into());
+    } else {
+        cfg.ssl_mode = Some(safesql_core::config::SslMode::Disable);
+    }
+    assert_eq!((&*cfg.host, cfg.port, &*cfg.user, &*cfg.database), ("127.0.0.1", Some(25493), "veqsql_test", "postgres"));
+    let mut session = Session::open(cfg.clone()).await.unwrap();
+    if cfg.ssl_root_cert.is_some() { assert_eq!(session.tls_state(), safesql_core::config::TlsState::Verified); }
+    verify_dedicated_datadir(&mut session).await;
+    let mut monitor = Session::open(cfg.clone()).await.unwrap();
+    let table = format!("vqs_cancel_pending_{}", std::process::id());
+    for result in monitor.run_script(&format!("CREATE TABLE {table}(id integer primary key, n integer); INSERT INTO {table} VALUES(1,1)"), &[]).await { result.unwrap(); }
+    let backend = session.run_script("SELECT pg_backend_pid()", &[]).await.remove(0).unwrap();
+    let pid = match backend.rows[0][0] { Value::Int(value) => value, _ => panic!("invalid backend pid") };
+    session.begin().await.unwrap();
+    session.run_script(&format!("UPDATE {table} SET n=2 WHERE id=1"), &[]).await.remove(0).unwrap();
+    let cancellation = session.postgres_cancellation().unwrap();
+    let later = format!("SELECT pg_sleep(30); UPDATE {table} SET n=3 WHERE id=1");
+    let task = tokio::spawn(async move {
+        let result = session.run_script(&later, &[]).await;
+        (session, result)
+    });
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        let result = monitor.run_script("SELECT count(*) FROM pg_stat_activity WHERE query='SELECT pg_sleep(30)' AND state='active' AND wait_event='PgSleep'", &[]).await.remove(0).unwrap();
+        if result.rows == vec![vec![Value::Int(1)]] { break; }
+        assert!(tokio::time::Instant::now() < deadline, "query did not start");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(tokio::time::timeout(Duration::from_secs(5), cancellation.request()).await.unwrap());
+    let (mut session, result) = tokio::time::timeout(Duration::from_secs(10), task).await.unwrap().unwrap();
+    assert!(result[0].is_err(), "cancelled query was reported as successful");
+    assert_eq!(result.len(), 1, "following statement must not execute");
+    assert!(session.transaction_state_uncertain());
+    assert!(session.run_script("SELECT 42", &[]).await[0].is_err(), "cancelled session was reused");
+    let before = monitor.run_script(&format!("SELECT n FROM {table} WHERE id=1"), &[]).await.remove(0).unwrap();
+    assert_eq!(before.rows, vec![vec![Value::Int(1)]], "uncommitted update became visible");
+    drop(session);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        let active = monitor.run_script(&format!("SELECT count(*) FROM pg_stat_activity WHERE pid={pid}"), &[]).await.remove(0).unwrap();
+        if active.rows == vec![vec![Value::Int(0)]] { break; }
+        assert!(tokio::time::Instant::now() < deadline, "cancelled backend did not disconnect");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let mut fresh = Session::open(cfg).await.unwrap();
+    let value = fresh.run_script(&format!("SELECT n FROM {table} WHERE id=1"), &[]).await.remove(0).unwrap();
+    assert_eq!(value.rows, vec![vec![Value::Int(1)]], "cancelled session committed its update");
+    monitor.run_script(&format!("DROP TABLE {table}"), &[]).await.remove(0).unwrap();
+}
+
+#[tokio::test]
+#[ignore = "isolated local PostgreSQL cluster required"]
+async fn isolated_review_rejects_changed_or_new_rows_before_approval() {
+    use safesql_core::write_review::Preview;
+    use std::{future::Future, pin::Pin, sync::Arc};
+    let cfg = config(false);
+    assert_eq!((&*cfg.host, cfg.port, &*cfg.user, &*cfg.database), ("127.0.0.1", Some(25493), "veqsql_test", "postgres"));
+    let mut session = Session::open(cfg.clone()).await.unwrap();
+    verify_dedicated_datadir(&mut session).await;
+    let other = Arc::new(tokio::sync::Mutex::new(Session::open(cfg).await.unwrap()));
+    for operation in ["update", "delete"] {
+    for scenario in ["changed", "added", "removed"] {
+        let table = format!("vqs_review_race_{}_{}", std::process::id(), scenario);
+        for result in session.run_script(&format!("CREATE TABLE {table}(id integer primary key, n integer); INSERT INTO {table} VALUES(1,10)"), &[]).await { result.unwrap(); }
+        let change = match scenario { "changed" => format!("UPDATE {table} SET n=20 WHERE id=1"), "added" => format!("INSERT INTO {table} VALUES(2,10)"), _ => format!("DELETE FROM {table} WHERE id=1") };
+        let peer = other.clone();
+        let mut approve = move |_preview: Preview| {
+            let peer = peer.clone(); let change = change.clone();
+            Box::pin(async move { peer.lock().await.run_script(&change, &[]).await.remove(0).unwrap(); true }) as Pin<Box<dyn Future<Output=bool>+Send>>
+        };
+        let sql = if operation == "update" { format!("UPDATE {table} SET n=30 WHERE n>=10") } else { format!("DELETE FROM {table} WHERE n>=10") };
+        let result = session.run_script_with_write_review(&sql, &[], None, &mut approve).await;
+        assert!(result[0].is_err(), "stale review accepted: {scenario}");
+        if session.in_transaction() && !session.transaction_state_uncertain() { session.rollback().await.unwrap(); }
+        let rows = other.lock().await.run_script(&format!("SELECT id,n FROM {table} ORDER BY id"), &[]).await.remove(0).unwrap().rows;
+        let expected = match scenario { "changed" => vec![vec![Value::Int(1),Value::Int(20)]], "added" => vec![vec![Value::Int(1),Value::Int(10)],vec![Value::Int(2),Value::Int(10)]], _ => vec![] };
+        assert_eq!(rows, expected, "unexpected update: {scenario}");
+        other.lock().await.run_script(&format!("DROP TABLE {table}"), &[]).await.remove(0).unwrap();
+    }
+    }
+}
+
+#[cfg(feature = "sqlite")]
+#[tokio::test]
+#[ignore = "requires a new disposable initlab database on localhost:25496"]
+async fn sample_postgres_init_can_run_twice_through_write_review() {
+    use std::{future::Future, pin::Pin};
+    let cfg = config(false);
+    assert_eq!(cfg.host, "127.0.0.1");
+    assert_eq!(cfg.port, Some(25496));
+    assert!(cfg.database.starts_with("initlab_") && cfg.database.ends_with("_ui"));
+    let mut session = Session::open(cfg).await.unwrap();
+    let initial = session.run_script("SELECT to_regclass('customers')::text", &[]).await;
+    assert!(matches!(initial[0].as_ref().unwrap().rows[0][0], Value::Null));
+    let script = include_str!("../../veqsql-testdb/postgres/01-init.sql");
+    let expected = session.split_script(script).len();
+    assert!(expected > 100);
+    for attempt in 0..2 {
+        let mut approve = |_: safesql_core::write_review::Preview| -> Pin<Box<dyn Future<Output=bool> + Send>> {
+            Box::pin(std::future::ready(true))
+        };
+        let outcomes = session.run_script_with_write_review(script, &[], None, &mut approve).await;
+        assert_eq!(outcomes.len(), expected, "attempt {attempt}: last={:?}", outcomes.last());
+        for (index, outcome) in outcomes.into_iter().enumerate() {
+            assert!(outcome.is_ok(), "attempt {attempt} statement {} failed: {:?}",index+1,outcome.err());
+        }
+        if session.in_transaction() { session.commit().await.unwrap(); }
+    }
+    let result = session.run_script("SELECT count(*) FROM customers", &[]).await;
+    assert_eq!(result[0].as_ref().unwrap().rows[0][0], Value::Int(12));
 }

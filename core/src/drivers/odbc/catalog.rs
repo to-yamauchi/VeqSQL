@@ -101,7 +101,7 @@ fn columns(conn: &Connection<'_>) -> Result<Vec<Vec<Option<String>>>> {
 }
 
 /// 現行のODBCツリーはスキーマを識別できないため、同名があれば混ぜずに中止する。
-fn oracle_columns(conn: &Connection<'_>, target: Option<&str>) -> Result<Vec<Vec<Option<String>>>> {
+fn oracle_columns(conn: &Connection<'_>, target: Option<&str>, owner: Option<&str>) -> Result<Vec<Vec<Option<String>>>> {
     let cursor = conn
         .preallocate()
         .map_err(metadata_error)?
@@ -115,6 +115,7 @@ fn oracle_columns(conn: &Connection<'_>, target: Option<&str>) -> Result<Vec<Vec
     let mut result = Vec::new();
     for row in records {
         let schema = field(&row, 0);
+        if owner.is_some_and(|expected| expected != schema) { continue; }
         let table = field(&row, 1);
         if table.is_empty() || target.is_some_and(|value| value != table) {
             continue;
@@ -135,7 +136,7 @@ fn oracle_columns(conn: &Connection<'_>, target: Option<&str>) -> Result<Vec<Vec
     Ok(result)
 }
 
-fn oracle_tables(conn: &Connection<'_>) -> Result<Vec<(String, String)>> {
+fn oracle_tables(conn: &Connection<'_>, owner: Option<&str>) -> Result<Vec<(String, String)>> {
     let cursor = conn
         .preallocate()
         .map_err(metadata_error)?
@@ -149,6 +150,7 @@ fn oracle_tables(conn: &Connection<'_>) -> Result<Vec<(String, String)>> {
     let mut result = Vec::new();
     for row in records {
         let schema = field(&row, 0);
+        if owner.is_some_and(|expected| expected != schema) { continue; }
         let table = field(&row, 1);
         let kind = field(&row, 2);
         if table.is_empty()
@@ -177,7 +179,7 @@ fn oracle_tables(conn: &Connection<'_>) -> Result<Vec<(String, String)>> {
 fn oracle_indexes(conn: &Connection<'_>) -> Result<Vec<(String, String)>> {
     let cursor = conn
         .execute(
-            "SELECT INDEX_NAME, TABLE_NAME FROM USER_INDEXES ORDER BY INDEX_NAME, TABLE_NAME",
+            "SELECT INDEX_NAME, TABLE_NAME FROM ALL_INDEXES WHERE TABLE_OWNER=SYS_CONTEXT('USERENV','CURRENT_SCHEMA') ORDER BY INDEX_NAME, TABLE_NAME",
             (),
             None,
         )
@@ -205,7 +207,7 @@ fn oracle_primary_keys(
 ) -> Result<(Vec<Vec<Option<String>>>, bool)> {
     let param = table.to_owned().into_parameter();
     let cursor = conn.execute(
-        "SELECT c.COLUMN_NAME, c.POSITION FROM USER_TABLES t LEFT JOIN USER_CONSTRAINTS k ON k.TABLE_NAME=t.TABLE_NAME AND k.CONSTRAINT_TYPE='P' LEFT JOIN USER_CONS_COLUMNS c ON c.CONSTRAINT_NAME=k.CONSTRAINT_NAME AND c.TABLE_NAME=t.TABLE_NAME WHERE t.TABLE_NAME=? ORDER BY c.POSITION",
+        "SELECT c.COLUMN_NAME, c.POSITION FROM ALL_TABLES t LEFT JOIN ALL_CONSTRAINTS k ON k.OWNER=t.OWNER AND k.TABLE_NAME=t.TABLE_NAME AND k.CONSTRAINT_TYPE='P' LEFT JOIN ALL_CONS_COLUMNS c ON c.OWNER=k.OWNER AND c.CONSTRAINT_NAME=k.CONSTRAINT_NAME AND c.TABLE_NAME=t.TABLE_NAME WHERE t.OWNER=SYS_CONTEXT('USERENV','CURRENT_SCHEMA') AND t.TABLE_NAME=? ORDER BY c.POSITION",
         (&param,), None,
     ).map_err(|_| Error::Sql("Oracleの主キー情報を取得できません".into()))?
         .ok_or_else(|| Error::Sql("Oracleの主キー情報を取得できません".into()))?;
@@ -222,6 +224,7 @@ pub(super) fn list_children(
     path: &[String],
     access: Option<&super::access_metadata::AccessMetadata>,
     oracle: bool,
+    owner: Option<&str>,
 ) -> Result<Vec<Node>> {
     if path.is_empty() {
         return Ok(vec![Node::new(NodeKind::Db, name, true)]);
@@ -231,7 +234,7 @@ pub(super) fn list_children(
     }
     if path.len() == 1 {
         let records = if oracle {
-            oracle_tables(conn)?
+            oracle_tables(conn, owner)?
         } else {
             tables(conn)?
         };
@@ -320,7 +323,7 @@ pub(super) fn list_children(
             _ => return Ok(vec![]),
         };
         return Ok((if oracle {
-            oracle_tables(conn)?
+            oracle_tables(conn, owner)?
         } else {
             tables(conn)?
         })
@@ -337,7 +340,7 @@ pub(super) fn list_children(
             return Ok(vec![]);
         };
         let mut records: Vec<_> = (if oracle {
-            oracle_columns(conn, Some(table))?
+            oracle_columns(conn, Some(table), owner)?
         } else {
             columns(conn)?
         })
@@ -376,6 +379,7 @@ pub(super) fn list_children(
             .iter()
             .map(|r| {
                 let mut n = Node::new(NodeKind::Column, field(r, 1), false);
+                n.pk_info_unavailable = unavailable;
                 let ty = field(r, 2);
                 if !ty.is_empty() {
                     n.sub = Some(ty.into());
@@ -418,9 +422,9 @@ fn access_indexes(
     });
     Some(indexes)
 }
-pub(super) fn schema(conn: &Connection<'_>, oracle: bool) -> Result<Schema> {
+pub(super) fn schema(conn: &Connection<'_>, oracle: bool, owner: Option<&str>) -> Result<Schema> {
     Ok(schema_from_columns(if oracle {
-        oracle_columns(conn, None)?
+        oracle_columns(conn, None, owner)?
     } else {
         columns(conn)?
     }))

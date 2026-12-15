@@ -19,6 +19,7 @@ pub struct OdbcDriver {
     conn: Arc<Mutex<Connection<'static>>>,
     access_driver: bool,
     oracle_driver: bool,
+    default_schema: Option<String>,
     access_metadata: Option<access_metadata::AccessMetadata>,
     read_only: bool,
     name: String,
@@ -241,10 +242,16 @@ impl OdbcDriver {
                 Error::Connect(message)
             })?;
         let access_driver = is_access_config(cfg);
+        if let Some(schema) = cfg.quoted_default_schema()? {
+            if !is_oracle_config(cfg) { return Err(Error::Config("Default schema is not supported for this connection".into())); }
+            conn.execute(&format!("ALTER SESSION SET CURRENT_SCHEMA = {schema}"), (), None)
+                .map_err(|_| Error::Connect("Default schema could not be set".into()))?;
+        }
         Ok(Self {
             conn: Arc::new(Mutex::new(conn)),
             access_driver,
             oracle_driver: is_oracle_config(cfg),
+            default_schema: cfg.default_schema_name()?.map(str::to_owned),
             access_metadata: access_driver
                 .then(|| access_metadata::AccessMetadata::from_config(cfg))
                 .flatten(),
@@ -272,6 +279,22 @@ impl OdbcDriver {
 
 #[async_trait]
 impl Driver for OdbcDriver {
+    async fn access_index_keys(
+        &mut self,
+        table: &str,
+    ) -> Result<Option<Vec<(String, String, u32)>>> {
+        let Some(metadata) = self.access_metadata.clone() else {
+            return Ok(None);
+        };
+        let table = table.to_owned();
+        Ok(
+            tokio::task::spawn_blocking(move || metadata.index_keys(&table))
+                .await
+                .ok()
+                .flatten(),
+        )
+    }
+
     #[cfg(feature = "sqlite")]
     async fn stage_table(
         &mut self,
@@ -393,14 +416,16 @@ impl Driver for OdbcDriver {
         let path = path.to_vec();
         let access_metadata = self.access_metadata.clone();
         let oracle_driver = self.oracle_driver;
+        let default_schema = self.default_schema.clone();
         self.blocking(move |conn| {
-            catalog::list_children(conn, &name, &path, access_metadata.as_ref(), oracle_driver)
+            catalog::list_children(conn, &name, &path, access_metadata.as_ref(), oracle_driver, default_schema.as_deref())
         })
         .await
     }
     async fn schema(&mut self) -> Result<Schema> {
         let oracle = self.oracle_driver;
-        self.blocking(move |conn| catalog::schema(conn, oracle))
+        let default_schema = self.default_schema.clone();
+        self.blocking(move |conn| catalog::schema(conn, oracle, default_schema.as_deref()))
             .await
     }
     async fn ping(&mut self) -> Result<()> {
@@ -522,6 +547,7 @@ mod tests {
         let failed_columns = driver.list_children(&column_path).await.unwrap();
         assert!(failed_columns.iter().any(|node| node.label == "id"
             && !node.pk
+            && node.pk_info_unavailable
             && node
                 .comment
                 .as_deref()
@@ -539,7 +565,7 @@ mod tests {
             .any(|node| node.key == "folder:indexes" && node.expandable));
         assert!(recovered_columns
             .iter()
-            .any(|node| node.label == "id" && node.pk));
+            .any(|node| node.label == "id" && node.pk && !node.pk_info_unavailable));
     }
 
     #[tokio::test(flavor = "current_thread")]
@@ -591,7 +617,7 @@ mod tests {
             odbc_conn_str: conn.into(),
             read_only: false,
             ssl_mode: None,
-            ssl_root_cert: None,
+            ssl_root_cert: None, default_schema: None,
             password: Some("test};value".into()),
         }
     }

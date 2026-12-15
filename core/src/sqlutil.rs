@@ -96,7 +96,7 @@ fn scan_access(sql: &str, keep_quoted: bool) -> String {
 pub(crate) fn mask_access(sql: &str) -> String {
     scan_access(sql, false)
 }
-#[cfg(any(test, all(feature = "odbc", windows)))]
+#[cfg(any(test, feature = "direct-worker", all(feature = "odbc", windows)))]
 pub(crate) fn strip_access_comments(sql: &str) -> String {
     scan_access(sql, true)
 }
@@ -398,13 +398,73 @@ fn push_stmt(res: &mut Vec<String>, cur: &mut String) {
     cur.clear();
 }
 
-fn first_word_masked(masked: &str) -> String {
+pub(crate) fn first_word_masked(masked: &str) -> String {
     masked
         .split_whitespace()
         .next()
         .unwrap_or("")
         .trim_start_matches('(')
         .to_ascii_lowercase()
+}
+
+pub(crate) fn starts_write_transaction(masked: &str, kind: crate::DbKind) -> bool {
+    let mut words = masked
+        .split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$'))
+        .filter(|word| !word.is_empty());
+    let first = words.next().unwrap_or("").to_ascii_lowercase();
+    match first.as_str() {
+        "insert" | "update" | "delete" | "merge" | "replace" | "upsert" => true,
+        "truncate" => matches!(kind, crate::DbKind::Postgres | crate::DbKind::Mssql),
+        "select"
+            if matches!(
+                kind,
+                crate::DbKind::Postgres | crate::DbKind::Mssql | crate::DbKind::Odbc
+            ) =>
+        {
+            words.any(|word| word.eq_ignore_ascii_case("into"))
+        }
+        "with" => words.any(|word| {
+            [
+                "insert", "update", "delete", "merge", "replace", "upsert", "into",
+            ]
+            .iter()
+            .any(|keyword| word.eq_ignore_ascii_case(keyword))
+        }),
+        _ => false,
+    }
+}
+
+pub(crate) fn can_implicitly_commit(masked: &str, kind: crate::DbKind) -> bool {
+    let first = first_word_masked(masked);
+    if matches!(kind, crate::DbKind::Mysql | crate::DbKind::Odbc)
+        && matches!(
+            first.as_str(),
+            "alter" | "create" | "drop" | "grant" | "rename" | "revoke" | "truncate"
+        )
+    {
+        return true;
+    }
+    if kind != crate::DbKind::Mysql {
+        return false;
+    }
+    matches!(
+        first.as_str(),
+        "analyze"
+            | "begin"
+            | "cache"
+            | "check"
+            | "flush"
+            | "install"
+            | "load"
+            | "lock"
+            | "optimize"
+            | "repair"
+            | "reset"
+            | "start"
+            | "uninstall"
+            | "unlock"
+            | "xa"
+    ) || (first == "set" && masked.to_ascii_lowercase().contains("autocommit"))
 }
 
 /// 結果セットを返す文か。
@@ -532,6 +592,143 @@ pub(crate) fn mssql_may_have_strong_lock_hint(masked: &str) -> bool {
     false
 }
 
+/// PostgreSQL settings/functions need a token-aware check in addition to the DB transaction.
+#[cfg(feature = "postgres")]
+pub(crate) fn is_postgres_read_only_safe(sql: &str) -> bool {
+    use sqlparser::{
+        dialect::PostgreSqlDialect,
+        tokenizer::{Token, Tokenizer},
+    };
+    if !is_read_only_safe_masked(&mask_postgres(sql)) {
+        return false;
+    }
+    let Ok(tokens) = Tokenizer::new(&PostgreSqlDialect {}, sql).tokenize() else {
+        return false;
+    };
+    let tokens: Vec<_> = tokens
+        .into_iter()
+        .filter(|t| !matches!(t, Token::Whitespace(_)))
+        .collect();
+    for (i, token) in tokens.iter().enumerate() {
+        if matches!(token, Token::SemiColon) && i + 1 != tokens.len() {
+            return false;
+        }
+        if let Token::Word(word) = token {
+            if [
+                "set_config",
+                "nextval",
+                "setval",
+                "lo_create",
+                "lo_creat",
+                "lo_from_bytea",
+                "lo_import",
+                "lo_unlink",
+                "lo_put",
+                "lowrite",
+                "lo_export",
+            ]
+            .iter()
+            .any(|name| word.value.eq_ignore_ascii_case(name))
+                && matches!(tokens.get(i + 1), Some(Token::LParen))
+            {
+                return false;
+            }
+            // U& quoted function names can spell a protected name with arbitrary escapes.
+            // Unicode column/table identifiers remain usable; only function calls fail closed.
+            if word.quote_style.is_none()
+                && word.value.eq_ignore_ascii_case("u")
+                && matches!(tokens.get(i + 1), Some(Token::Ampersand))
+                && matches!(tokens.get(i + 2), Some(Token::Word(w)) if w.quote_style == Some('"'))
+            {
+                let mut next = i + 3;
+                if matches!(tokens.get(next), Some(Token::Word(w)) if w.value.eq_ignore_ascii_case("uescape"))
+                {
+                    next += 2;
+                }
+                if matches!(tokens.get(next), Some(Token::LParen)) {
+                    return false;
+                }
+            }
+        }
+    }
+    true
+}
+
+#[cfg(all(test, feature = "postgres"))]
+mod postgres_readonly_tests {
+    use super::is_postgres_read_only_safe;
+    #[test]
+    fn settings_and_sequence_functions_are_rejected_as_calls() {
+        for sql in [
+            "SELECT set_config('default_transaction_read_only','off',false)",
+            "SELECT pg_catalog.\"set_config\" /* gap */ ('x','y',false)",
+            "SELECT nextval('s')",
+            "WITH c AS (SELECT pg_catalog.setval('s',7)) SELECT * FROM c",
+            "SET default_transaction_read_only=off",
+            "RESET ALL",
+            "BEGIN READ WRITE",
+        ] {
+            assert!(!is_postgres_read_only_safe(sql), "{sql}");
+        }
+    }
+    #[test]
+    fn quoted_unicode_function_names_fail_closed() {
+        for sql in [
+            r#"SELECT U&"\0073et_config"('x','y',false)"#,
+            r#"SELECT pg_catalog.U&"!0073et_config" UESCAPE '!' ('x','y',false)"#,
+        ] {
+            assert!(!is_postgres_read_only_safe(sql), "{sql}");
+        }
+        assert!(is_postgres_read_only_safe(
+            r#"SELECT U&"\0061" FROM public.t"#
+        ));
+    }
+    #[test]
+    fn literals_columns_comments_and_normal_queries_are_preserved() {
+        for sql in [
+            "SELECT 'set_config( nextval(' AS text",
+            "SELECT $$set_config('x','y')$$",
+            "SELECT set_config, nextval FROM t",
+            "SELECT 1 /* set_config('x') */",
+            "WITH c AS (SELECT 7) SELECT * FROM c",
+            "SHOW transaction_read_only",
+            "SELECT current_setting('transaction_read_only')",
+            "EXPLAIN SELECT 7",
+            "VALUES (7);",
+            "SELECT :n::bigint",
+        ] {
+            assert!(is_postgres_read_only_safe(sql), "{sql}");
+        }
+    }
+    #[test]
+    fn direct_driver_does_not_accept_a_multi_statement_escape() {
+        assert!(!is_postgres_read_only_safe("SELECT 1; COMMIT; SELECT 2"));
+        assert!(is_postgres_read_only_safe("SELECT ';'"));
+    }
+}
+
+#[cfg(test)]
+mod readonly_sequence_tests {
+    use super::{is_mssql_read_only_safe, mask_mssql};
+    #[test]
+    fn mssql_sequence_write_is_rejected_without_blocking_literals_and_identifiers() {
+        for sql in [
+            "SELECT NEXT VALUE FOR dbo.s",
+            "SELECT NEXT/* gap */VALUE FOR dbo.s",
+            "WITH c AS (SELECT NEXT VALUE FOR dbo.s n) SELECT * FROM c",
+        ] {
+            assert!(!is_mssql_read_only_safe(&mask_mssql(sql)), "{sql}");
+        }
+        for sql in [
+            "SELECT 'NEXT VALUE FOR dbo.s'",
+            "SELECT [next], [value], [for] FROM dbo.t",
+            "SELECT ROW_NUMBER() OVER(ORDER BY id) FROM dbo.t",
+        ] {
+            assert!(is_mssql_read_only_safe(&mask_mssql(sql)), "{sql}");
+        }
+    }
+}
+
 pub(crate) fn is_read_only_safe_masked(masked: &str) -> bool {
     let m = masked.to_ascii_lowercase();
     let w = first_word_masked(masked);
@@ -588,6 +785,18 @@ pub(crate) fn is_mssql_read_only_safe(masked: &str) -> bool {
         }
     }
     if !is_read_only_safe_masked(&normalized.iter().collect::<String>()) {
+        return false;
+    }
+    let text: String = normalized.iter().collect();
+    let words: Vec<_> = text
+        .split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$'))
+        .filter(|w| !w.is_empty())
+        .collect();
+    if words.windows(3).any(|w| {
+        w[0].eq_ignore_ascii_case("next")
+            && w[1].eq_ignore_ascii_case("value")
+            && w[2].eq_ignore_ascii_case("for")
+    }) {
         return false;
     }
     let forbidden = [
@@ -698,6 +907,11 @@ fn scan_params_masked(mask: &str) -> Vec<(usize, usize, String)> {
 /// `mask` と同じ規則でコメント・文字列を空白にするが、文字数を保つ。
 pub(crate) fn mask_keep_len(sql: &str) -> String {
     mask_keep_len_for(sql, false, false, true)
+}
+
+/// SQLite does not treat backslash as an escape in string literals.
+pub(crate) fn mask_sqlite_strings(sql: &str) -> String {
+    mask_keep_len_for(sql, false, false, false)
 }
 
 pub(crate) fn mask_postgres(sql: &str) -> String {

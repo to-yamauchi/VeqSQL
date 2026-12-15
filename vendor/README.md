@@ -17,6 +17,8 @@ patchは上記のキャッシュ済み同版ソースと現行のRustソース�
 
 ### sqlx-postgres
 
+- 1.0.4 作業: `src/connection/executor.rs` の準備済みSQLキャッシュで、SQL文字列に加えて要求されたパラメーター型を照合する。型が異なるときは再準備し、既存キャッシュは通常の置換処理で閉じる。保存済み旧 patch には含まれていない。
+
 - 理由：物理接続に対応する独立したキャンセル要求と、エラー／停止後のTx状態の把握。
 - [src/connection/mod.rs](sqlx-postgres/src/connection/mod.rs)：`PgCancelHandle`、一度限りのCancelRequest、`safesql_cancel_handle`、`safesql_transaction_active` を追加。
 - [src/connection/establish.rs](sqlx-postgres/src/connection/establish.rs)：キャンセル用接続オプションを保持し、保存するコピーからパスワードを除く。
@@ -32,11 +34,15 @@ patchは上記のキャッシュ済み同版ソースと現行のRustソース�
 
 ### sqlx-mysql
 
+- 1.0.4 作業: `src/query_result.rs` と `src/connection/executor.rs` で、結果セット終了時に列メタデータを保持する。空の結果セットも複数結果の順序と列名を維持するため。通常のコマンド完了にはメタデータを付けない。上記の保存済み旧 patch にはこの追加差分は含まれていないため、上流更新時にはこの2ファイルの現行差分も比較する。
+
 - 理由：MySQL／MariaDBの停止・失敗後のTx状態をcoreで確認する。
 - [src/connection/mod.rs](sqlx-mysql/src/connection/mod.rs)：直近サーバー応答の状態を読む既存 `in_transaction` を公開。関数本体は上流と同一。
 - 確認：`core/tests/mysql.rs` と [MySQL／MariaDB記録](../docs/work/phase-5-mysql.md)。専用の各DBでエラー・停止・未コミット保持・再接続を確認する。
 
 ### tiberius
+
+- 1.0.4 作業: `src/client.rs` と `src/client/connection.rs` に、送信完了済みのSQL要求へのTDS ATTENTION送信を追加。送信中や応答完了後の要求には送らない。送信は停止完了やロールバックを保証せず、呼び出し側は接続を使用不能・結果不明として扱う。保存済み旧 patch には含まれていない。
 
 - 理由：SQL ServerのMONEY／SMALLMONEYを浮動小数点化せず取得し、OSの信頼証明書読み込み失敗でpanicしないようにする。
 - [src/tds/codec/column_data/money.rs](tiberius/src/tds/codec/column_data/money.rs)：符号付き整数とscale=4の `Numeric` で復号し、境界値・NULL・メタデータの試験を追加。
@@ -73,3 +79,7 @@ VeqSQL側のSQL Server専用試験スクリプトは `%TEMP%/safesql-mssql-tls-t
 - 関連する脆弱性通知や重大な修正版が出た場合は、月次を待たず影響を調べる。
 
 これは保守頻度の提案で、今回自動更新・定期実行・監視を設定していない。上流の最新版や全依存の脆弱性なしを保証する記録でもない。
+
+### sqlx-postgres の追加変更（2026-11-30）
+
+停止要求の送信後、Windows PostgreSQLが停止用ソケットを `ConnectionReset` で閉じる場合も送信完了として扱う。保存済み旧patchにはこの変更を含まない。送信完了は停止完了を証明しない。

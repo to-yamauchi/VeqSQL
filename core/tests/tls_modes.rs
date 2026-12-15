@@ -27,7 +27,7 @@ async fn matrix(prefix: &str, kind: DbKind) {
         odbc_conn_str: "".into(),
         read_only: false,
         ssl_mode: None,
-        ssl_root_cert: None,
+        ssl_root_cert: None, default_schema: None,
         password: Some(var("PASSWORD")),
     };
     let check = |port, mode, host: &str, root: Option<&PathBuf>, expected| {

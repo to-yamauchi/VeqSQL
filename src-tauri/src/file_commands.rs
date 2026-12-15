@@ -123,8 +123,10 @@ fn same_selected_path(a: &std::path::Path, b: &std::path::Path) -> bool {
             },
             _ => None,
         };
+        let left_unc = unc(left.next());
+        let right_unc = unc(right.next());
         if let (Some((left_host, left_share)), Some((right_host, right_share))) =
-            (unc(left.next()), unc(right.next()))
+            (left_unc, right_unc)
         {
             let fold = |value: &std::ffi::OsStr| {
                 value
@@ -141,6 +143,12 @@ fn same_selected_path(a: &std::path::Path, b: &std::path::Path) -> bool {
             return fold(left_host) == fold(right_host)
                 && left_share == right_share
                 && left.eq(right);
+        }
+        // A local path and a loopback share may refer to the same file. Keep
+        // both handles open while comparing filesystem identity; if either
+        // cannot be inspected, preserve the previous conservative behavior.
+        if left_unc.is_some() != right_unc.is_some() {
+            return same_file::is_same_file(a, b).unwrap_or(false);
         }
     }
     false
@@ -241,7 +249,7 @@ impl FileAccess {
         })
     }
 
-    fn path(&self, id: u64) -> Result<PathBuf, FileCommandError> {
+    pub(crate) fn path(&self, id: u64) -> Result<PathBuf, FileCommandError> {
         self.inner
             .lock()
             .ok()
@@ -325,18 +333,64 @@ impl FileAccess {
     }
 }
 
+#[derive(Debug, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileDialogLabels {
+    sql_text: String,
+    all_files: String,
+    text: String,
+}
+
+pub(crate) fn safe_dialog_label<'a>(value: Option<&'a str>, fallback: &'a str) -> &'a str {
+    value
+        .filter(|text| {
+            !text.trim().is_empty()
+                && text.chars().count() <= 80
+                && !text.chars().any(char::is_control)
+        })
+        .unwrap_or(fallback)
+}
+
 /// システムのファイル選択画面で選んだファイルだけを登録する。
 #[tauri::command]
 pub async fn choose_text_files(
     app: AppHandle,
     access: State<'_, FileAccess>,
     english: Option<bool>,
+    labels: Option<FileDialogLabels>,
+    macro_file: Option<bool>,
 ) -> Result<Vec<SelectedFile>, String> {
-    let (text_files, all) = if english == Some(true) {
-        ("SQL / Text", "All files")
-    } else {
-        ("SQL / テキスト", "すべて")
-    };
+    let all = safe_dialog_label(
+        labels.as_ref().map(|v| v.all_files.as_str()),
+        if english == Some(true) {
+            "All files"
+        } else {
+            "すべて"
+        },
+    );
+    if macro_file == Some(true) {
+        return app
+            .dialog()
+            .file()
+            .add_filter("VeqSQL Macro", &["vqm", "txt"])
+            .add_filter(all, &["*"])
+            .blocking_pick_file()
+            .map(|p| {
+                p.into_path()
+                    .map_err(|e| e.to_string())
+                    .and_then(|p| access.grant(p))
+            })
+            .transpose()
+            .map(|selected| selected.into_iter().collect());
+    }
+    let text_files = safe_dialog_label(
+        labels.as_ref().map(|v| v.sql_text.as_str()),
+        if english == Some(true) {
+            "SQL / Text"
+        } else {
+            "SQL / テキスト"
+        },
+    );
     let files = app
         .dialog()
         .file()
@@ -360,19 +414,42 @@ pub async fn choose_text_save_path(
     app: AppHandle,
     access: State<'_, FileAccess>,
     english: Option<bool>,
+    labels: Option<FileDialogLabels>,
+    result_sql: Option<bool>,
+    macro_file: Option<bool>,
 ) -> Result<Option<SelectedFile>, String> {
-    app.dialog()
-        .file()
-        .add_filter("SQL", &["sql"])
-        .add_filter(
-            if english == Some(true) {
-                "Text"
-            } else {
-                "テキスト"
-            },
-            &["txt"],
-        )
-        .set_file_name("query.sql")
+    let dialog = app.dialog().file();
+    if macro_file == Some(true) {
+        return dialog
+            .add_filter("VeqSQL Macro", &["vqm", "txt"])
+            .set_file_name("macro.vqm")
+            .blocking_save_file()
+            .map(|p| {
+                p.into_path()
+                    .map_err(|e| e.to_string())
+                    .and_then(|p| access.grant(p))
+            })
+            .transpose();
+    }
+    let dialog = dialog.add_filter("SQL", &["sql"]);
+    let dialog = if result_sql == Some(true) {
+        dialog.set_file_name("result.sql")
+    } else {
+        dialog
+            .add_filter(
+                safe_dialog_label(
+                    labels.as_ref().map(|v| v.text.as_str()),
+                    if english == Some(true) {
+                        "Text"
+                    } else {
+                        "テキスト"
+                    },
+                ),
+                &["txt"],
+            )
+            .set_file_name("query.sql")
+    };
+    dialog
         .blocking_save_file()
         .map(|p| {
             p.into_path()
@@ -514,6 +591,57 @@ pub async fn choose_recent_file(
 mod tests {
     use super::*;
 
+    #[test]
+    fn translated_dialog_labels_are_validated_and_legacy_fallback_remains() {
+        let labels: FileDialogLabels =
+            serde_json::from_str(r#"{"sqlText":"SQL / Texto","allFiles":"Todos","text":"Texto"}"#)
+                .unwrap();
+        assert_eq!(
+            safe_dialog_label(Some(&labels.all_files), "All files"),
+            "Todos"
+        );
+        assert_eq!(safe_dialog_label(Some(""), "All files"), "All files");
+        assert_eq!(
+            safe_dialog_label(Some("bad\nlabel"), "All files"),
+            "All files"
+        );
+        assert_eq!(
+            safe_dialog_label(Some(&"x".repeat(81)), "All files"),
+            "All files"
+        );
+        assert_eq!(safe_dialog_label(None, "すべて"), "すべて");
+    }
+
+    #[test]
+    fn all_catalog_file_filter_labels_pass_native_validation() {
+        for (language, json) in [
+            ("ja", include_str!("../../ui/locales/ja.json")),
+            ("en", include_str!("../../ui/locales/en.json")),
+            ("zh-CN", include_str!("../../ui/locales/zh-CN.json")),
+            ("ko", include_str!("../../ui/locales/ko.json")),
+            ("es", include_str!("../../ui/locales/es.json")),
+            ("de", include_str!("../../ui/locales/de.json")),
+            ("fr", include_str!("../../ui/locales/fr.json")),
+            ("ar", include_str!("../../ui/locales/ar.json")),
+            ("pt-BR", include_str!("../../ui/locales/pt-BR.json")),
+            ("hi", include_str!("../../ui/locales/hi.json")),
+        ] {
+            let catalog: serde_json::Value = serde_json::from_str(json).unwrap();
+            for key in [
+                "file_filter_sql_text",
+                "file_filter_all",
+                "file_filter_text",
+            ] {
+                let value = catalog[key].as_str().expect("filter label must exist");
+                assert_eq!(
+                    safe_dialog_label(Some(value), "fallback"),
+                    value,
+                    "{language}/{key}"
+                );
+            }
+        }
+    }
+
     #[cfg(windows)]
     #[test]
     fn unc_host_case_is_ignored_but_path_and_share_are_preserved() {
@@ -539,10 +667,16 @@ mod tests {
             .open(&path)
             .unwrap();
         let access = FileAccess::default();
-        let first = access.grant(path.clone());
-        let second = access.grant(unc.join(&filename));
+        let first = access.grant(path.clone()).unwrap();
+        let second = access.grant(unc.join(&filename)).unwrap();
+        assert_eq!(first.id, second.id);
+        let other_name = format!("safesql-alias-other-{}.sql", std::process::id());
+        let other = drive.join(&other_name);
+        std::fs::write(&other, b"other").unwrap();
+        let different = access.grant(unc.join(&other_name)).unwrap();
+        assert_ne!(first.id, different.id);
+        std::fs::remove_file(other).unwrap();
         std::fs::remove_file(path).unwrap();
-        assert_eq!(first.unwrap().id, second.unwrap().id);
     }
 
     #[test]
@@ -953,9 +1087,41 @@ mod tests {
                 .unwrap()
                 .as_millis()
         );
-        assert!(access
-            .verify_version(selected.id, &path, Some(&revision))
-            .is_err());
+        // exFAT can round both times to the same instant. The metadata check
+        // may pass, but the full save must still reject changed file contents.
+        let result = write_selected(
+            &access,
+            selected.id,
+            "ours".into(),
+            TextEncoding::Utf8,
+            false,
+            LineEnding::Lf,
+            Some(ExpectedFileVersion { mtime_ms: loaded.mtime_ms, revision }),
+        );
+        assert!(matches!(result, Err(error) if error.code == "changed"));
+        assert_eq!(std::fs::read(&path).unwrap(), b"after");
         std::fs::remove_file(path).unwrap();
+    }
+    #[test]
+    fn shift_jis_unmappable_error_preserves_selected_file() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("encoding-test.sql");
+        std::fs::write(&path, b"original").unwrap();
+        let access = FileAccess::default();
+        let selected = access.grant(path.clone()).unwrap();
+        let result = write_selected(
+            &access,
+            selected.id,
+            "SELECT 😀".into(),
+            TextEncoding::ShiftJis,
+            false,
+            LineEnding::Lf,
+            None,
+        );
+        let error = result.err().expect("unsupported character must be rejected");
+        let serialized = serde_json::to_value(error).unwrap();
+        assert_eq!(serialized["code"], "unmappable");
+        assert_eq!(serialized["message"], "1行8列の文字を指定の文字コードで保存できません");
+        assert_eq!(std::fs::read(path).unwrap(), b"original");
     }
 }

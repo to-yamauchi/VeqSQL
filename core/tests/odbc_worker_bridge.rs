@@ -74,7 +74,7 @@ async fn access_worker_formatting_preserves_query_results() {
         odbc_conn_str: format!("Driver={{Microsoft Access Driver (*.mdb, *.accdb)}};DBQ={path};"),
         read_only: false,
         ssl_mode: None,
-        ssl_root_cert: None,
+        ssl_root_cert: None, default_schema: None,
         password: None,
     };
     let mut session = Session::open_experimental_odbc(config, Path::new(&exe))
@@ -242,7 +242,7 @@ async fn experimental_access_federation_uses_uncommitted_worker_session() {
         odbc_conn_str: format!("Driver={{Microsoft Access Driver (*.mdb, *.accdb)}};DBQ={path};"),
         read_only: false,
         ssl_mode: None,
-        ssl_root_cert: None,
+        ssl_root_cert: None, default_schema: None,
         password: None,
     };
     let mut access = Session::open_experimental_odbc(config, Path::new(&exe))
@@ -259,7 +259,7 @@ async fn experimental_access_federation_uses_uncommitted_worker_session() {
         odbc_conn_str: String::new(),
         read_only: false,
         ssl_mode: None,
-        ssl_root_cert: None,
+        ssl_root_cert: None, default_schema: None,
         password: None,
     };
     let mut sqlite = Session::open(config).await.unwrap();
@@ -322,7 +322,7 @@ async fn experimental_access_federation_explains_unsupported_values() {
             ),
             read_only: false,
             ssl_mode: None,
-            ssl_root_cert: None,
+            ssl_root_cert: None, default_schema: None,
             password: None,
         };
         let mut access = Session::open_experimental_odbc(config, Path::new(&exe))
@@ -366,7 +366,7 @@ async fn experimental_access_federation_stop_discards_partial_data() {
         odbc_conn_str: format!("Driver={{Microsoft Access Driver (*.mdb, *.accdb)}};DBQ={path};"),
         read_only: false,
         ssl_mode: None,
-        ssl_root_cert: None,
+        ssl_root_cert: None, default_schema: None,
         password: None,
     };
     let mut access = Session::open_experimental_odbc(config, Path::new(&exe))
@@ -820,7 +820,7 @@ async fn session_termination_handle_works_while_sql_owns_session() {
         odbc_conn_str: format!("Driver={{Microsoft Access Driver (*.mdb, *.accdb)}};DBQ={path};"),
         read_only: false,
         ssl_mode: None,
-        ssl_root_cert: None,
+        ssl_root_cert: None, default_schema: None,
         password: None,
     };
     let mut session = Session::open_experimental_odbc(config.clone(), Path::new(&exe))
@@ -876,7 +876,7 @@ async fn experimental_session_stops_script_and_recovers_transaction() {
         odbc_conn_str: format!("Driver={{Microsoft Access Driver (*.mdb, *.accdb)}};DBQ={path};"),
         read_only: false,
         ssl_mode: None,
-        ssl_root_cert: None,
+        ssl_root_cert: None, default_schema: None,
         password: None,
     };
     let mut session = Session::open_experimental_odbc(config, std::path::Path::new(&exe))

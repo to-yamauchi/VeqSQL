@@ -7,7 +7,6 @@ use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde::Deserialize;
 use std::{
     io::{self, BufRead, BufReader, Read, Write},
-    os::windows::process::CommandExt,
     path::Path,
     process::{Child, ChildStdin, Command, ExitStatus, Stdio},
     sync::{
@@ -17,6 +16,9 @@ use std::{
     time::Duration,
 };
 
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
+#[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 // Catalog responses can contain up to 100,000 rows. The worker enforces its own
 // smaller raw text bound; this also bounds JSON, base64 and protocol framing.
@@ -58,6 +60,7 @@ pub fn statement_request(
         let (kind, value) = match arg {
             BindValue::Null => ("N", String::new()),
             BindValue::Bool(v) => ("T", if *v { "1".into() } else { "0".into() }),
+            BindValue::Int32(v) => ("I", v.to_string()),
             BindValue::Int(v) if access => (
                 "I",
                 i32::try_from(*v)
@@ -202,10 +205,13 @@ impl ExecutionTracker {
             ) => {
                 if status == "ERROR_UNKNOWN" {
                     if let Some(code) = parts.next() {
-                        if code.len() != 5
-                            || !code
+                        let (state, vendor) = code.split_once('/').map_or((code, None), |(s, v)| (s, Some(v)));
+                        let oracle_only = code.strip_prefix("ORA-").is_some_and(|digits| digits.len() == 5 && digits.bytes().all(|b| b.is_ascii_digit()));
+                        if !oracle_only && (state.len() != 5
+                            || !state
                                 .bytes()
                                 .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+                            || vendor.is_some_and(|v| !v.strip_prefix("ORA-").is_some_and(|digits| digits.len() == 5 && digits.bytes().all(|b| b.is_ascii_digit()))))
                         {
                             return Err(invalid_result());
                         }
@@ -633,6 +639,11 @@ pub struct WorkerTerminator {
     termination_sent: Arc<AtomicBool>,
 }
 impl WorkerTerminator {
+    #[cfg(test)]
+    pub(crate) fn has_exited(&self) -> io::Result<bool> {
+        self.child.lock().map_err(|_| io::Error::other("worker process unavailable"))?
+            .try_wait().map(|status| status.is_some())
+    }
     /// Returns false if termination was already requested or the worker was gone.
     /// A true result is a request, not proof that the process has exited.
     pub fn terminate(&self) -> io::Result<bool> {
@@ -655,8 +666,12 @@ impl WorkerTerminator {
 impl WorkerTransport {
     /// Starts the explicit executable without a console or command-line credentials.
     pub fn start(path: &Path) -> io::Result<Self> {
-        let mut child = Command::new(path)
-            .creation_flags(CREATE_NO_WINDOW)
+        Self::start_command(&mut Command::new(path))
+    }
+    pub(crate) fn start_command(command: &mut Command) -> io::Result<Self> {
+        #[cfg(windows)]
+        command.creation_flags(CREATE_NO_WINDOW);
+        let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(
@@ -822,6 +837,7 @@ pub struct ActiveExecution {
     query: bool,
     chunks: Option<QueryChunks>,
     streaming: bool,
+    routine: bool,
     #[cfg(feature = "sqlite")]
     stage: Option<StageChunks>,
     #[cfg(feature = "sqlite")]
@@ -888,6 +904,20 @@ impl ActiveExecution {
         };
         Self::start_request(transport, id, &request, query, query)
     }
+    pub(crate) fn start_routine(
+        transport: &WorkerTransport, id: &str, sql: &str, args: &[BindValue], max_rows: usize,
+    ) -> io::Result<(Self, ExecutionStop)> {
+        let request = statement_request(id, sql, args, true, false)?;
+        let mut parts = request.splitn(4, '\t');
+        let _ = parts.next();
+        let request_id = parts.next().ok_or_else(invalid_request)?;
+        let encoded_sql = parts.next().ok_or_else(invalid_request)?;
+        let mut request = format!("CALL2\t{request_id}\t{encoded_sql}\t{}", max_rows.min(crate::types::DEFAULT_MAX_ROWS));
+        if let Some(args) = parts.next() { request.push('\t'); request.push_str(args); }
+        let (mut active, stop) = Self::start_request(transport, id, &request, true, true)?;
+        active.routine = true;
+        Ok((active, stop))
+    }
     pub(crate) fn start_metadata(
         transport: &WorkerTransport,
         id: &str,
@@ -896,7 +926,15 @@ impl ActiveExecution {
         if !valid_execution_id(id)
             || !matches!(
                 kind,
-                "Tables" | "Views" | "Columns" | "OracleColumns" | "OracleTables" | "OracleViews"
+                "Tables"
+                    | "Views"
+                    | "Columns"
+                    | "OracleColumns"
+                    | "OracleTables"
+                    | "OracleViews"
+                    | "DirectTables"
+                    | "DirectColumns"
+                    | "DirectIndexes"
             )
         {
             return Err(invalid_request());
@@ -977,6 +1015,7 @@ impl ActiveExecution {
                     None
                 },
                 streaming,
+                routine: false,
                 #[cfg(feature = "sqlite")]
                 stage: None,
                 #[cfg(feature = "sqlite")]
@@ -1165,6 +1204,11 @@ impl ActiveExecution {
                         let bytes = STANDARD.decode(encoded).map_err(|_| invalid_result())?;
                         let end: StreamEnd =
                             serde_json::from_slice(&bytes).map_err(|_| invalid_result())?;
+                        if self.routine && end.chunks == 0 && !end.truncated {
+                            let chunks = self.chunks.take().ok_or_else(invalid_result)?;
+                            if chunks.next != 0 || chunks.failed { return Err(invalid_result()); }
+                            return Ok(Some(ExecutionOutcome::Mutation(None)));
+                        }
                         return self
                             .chunks
                             .take()
@@ -1402,7 +1446,15 @@ mod tests {
             .unwrap();
         assert_eq!(tracker.state(), ExecutionState::OutcomeUnknown);
         assert_eq!(tracker.sql_state.as_deref(), Some("42S02"));
-        for bad in ["", "42s02", "42S02\tsecret", "password", "１２３４５"] {
+        let mut oracle = ExecutionTracker::new("run").unwrap();
+        oracle.observe("EXEC\trun\tSTARTED").unwrap();
+        oracle.observe("RESULT\trun\tERROR_UNKNOWN\t72000/ORA-20001").unwrap();
+        assert_eq!(oracle.sql_state.as_deref(), Some("72000/ORA-20001"));
+        let mut managed = ExecutionTracker::new("run").unwrap();
+        managed.observe("EXEC\trun\tSTARTED").unwrap();
+        managed.observe("RESULT\trun\tERROR_UNKNOWN\tORA-20001").unwrap();
+        assert_eq!(managed.sql_state.as_deref(), Some("ORA-20001"));
+        for bad in ["", "42s02", "42S02\tsecret", "password", "１２３４５", "72000/ORA-20001secret", "ORA-20001secret", "ORA-2000", "72000/ORA-2000", "72000/ORA-20001/ORA-20002"] {
             let mut tracker = ExecutionTracker::new("run").unwrap();
             tracker.observe("EXEC\trun\tSTARTED").unwrap();
             assert!(tracker

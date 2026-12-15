@@ -1,0 +1,17 @@
+[
+  {
+    "file": "ucanaccess-5.3.0-uber.jar",
+    "url": "https://repo.maven.apache.org/maven2/io/github/spannm/ucanaccess/5.3.0/ucanaccess-5.3.0-uber.jar",
+    "sha256": "64da615521487819b9f6d295cad4c7c3dc136299d6fc6fe1a0178a98398c9129"
+  },
+  {
+    "file": "ojdbc11-23.26.0.0.0.jar",
+    "url": "https://repo.maven.apache.org/maven2/com/oracle/database/jdbc/ojdbc11/23.26.0.0.0/ojdbc11-23.26.0.0.0.jar",
+    "sha256": "ef295bf01374dac7d791b3bc6526d10e8910ecac4645a95a3ca0c01cfc5c21d0"
+  },
+  {
+    "file": "gson-2.13.2.jar",
+    "url": "https://repo.maven.apache.org/maven2/com/google/code/gson/gson/2.13.2/gson-2.13.2.jar",
+    "sha256": "dd0ce1b55a3ed2080cb70f9c655850cda86c206862310009dcb5e5c95265a5e0"
+  }
+]

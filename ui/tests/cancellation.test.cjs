@@ -4,6 +4,27 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
+test('execution progress uses the selected locale without altering its SQL state', () => {
+  const {ja, en} = require('../locales/catalogs.js');
+  const i18nContext = vm.createContext({module:{exports:{}}, VeqSqlLocaleCatalogs:{ja, en}});
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../i18n.js'), 'utf8'), i18nContext);
+  const i18n = i18nContext.module.exports;
+  i18n.setLanguage('en');
+  const base = Object.fromEntries(i18n.listKeys().map(key => [key, i18n.translate(key)]));
+  i18n.registerLocale('es', {...base, ...require('../locales/es.json')});
+  i18n.setLanguage('es');
+  const source = fs.readFileSync(path.join(__dirname, '../app.js'), 'utf8');
+  const start = source.indexOf('const runActivity ='), end = source.indexOf('async function receiveResultChunks(', start);
+  const els = {}, tab = {conn:'db'};
+  const ctx = vm.createContext({$:id => els[id] ||= {}, curTab:() => tab, setInterval:() => 1, clearInterval(){}, SafeSqlI18n:i18n});
+  vm.runInContext(source.slice(start, end), ctx);
+  ctx.setRunPhase(tab, 'SQL実行・結果待ち', 'one');
+  vm.runInContext('runActivity.get(curTab()).federatedStage = "loading"; updateRunProgress()', ctx);
+  assert.match(els['#runProgress'].textContent, /Copiando datos de origen/);
+  assert.equal(els['#btnStop'].disabled, false);
+  ctx.finishRunPhase(tab);
+});
+
 test('DBへの停止要求失敗は停止要求中と区別し、完了まで待つ', async () => {
   const source = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
   const start = source.indexOf('const runActivity ='), end = source.indexOf('async function receiveResultChunks(', start);

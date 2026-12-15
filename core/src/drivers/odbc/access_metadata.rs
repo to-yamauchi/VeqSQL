@@ -56,6 +56,22 @@ impl AccessMetadata {
         self.query("indexes", "")
     }
 
+    pub(crate) fn index_keys(&self, table: &str) -> Option<Vec<(String, String, u32)>> {
+        #[derive(Deserialize)]
+        struct IndexKey {
+            name: String,
+            column: String,
+            position: u32,
+        }
+        let keys: Vec<IndexKey> = self.query("index_keys", table)?;
+        Some(
+            keys.into_iter()
+                .filter(|key| !key.name.is_empty() && !key.column.is_empty() && key.position > 0)
+                .map(|key| (key.name, key.column, key.position))
+                .collect(),
+        )
+    }
+
     fn query<T: serde::de::DeserializeOwned>(&self, mode: &str, table: &str) -> Option<T> {
         #[derive(Serialize)]
         struct Request<'a> {

@@ -281,7 +281,7 @@ async fn oracle_worker_completion_schema_rejects_ambiguous_tables() {
             .into(),
         read_only: false,
         ssl_mode: None,
-        ssl_root_cert: None,
+        ssl_root_cert: None, default_schema: None,
         password: Some(password),
     };
     let mut session = Session::open_experimental_odbc(config, Path::new(&exe))
@@ -704,7 +704,7 @@ async fn oracle_worker_stops_script_and_rolls_back_transaction() {
             .into(),
         read_only: false,
         ssl_mode: None,
-        ssl_root_cert: None,
+        ssl_root_cert: None, default_schema: None,
         password: Some(password),
     };
     let mut session = Session::open_experimental_odbc(config, Path::new(&exe))

@@ -95,6 +95,7 @@ public static class SafeSqlOdbcWorker {
         public string StageTable;
         public int MaxRows;
         public bool NonQuery;
+        public bool OracleRoutine;
         public bool OracleColumns;
     }
     static readonly object Gate = new object();
@@ -104,6 +105,7 @@ public static class SafeSqlOdbcWorker {
     static Execution active;
     static bool controlActive;
     static bool uncertain;
+    static bool transactionBroken;
 
     static void Send(string message) {
         lock (OutputGate) { Console.WriteLine(message); Console.Out.Flush(); }
@@ -150,11 +152,12 @@ public static class SafeSqlOdbcWorker {
         if (CanonicalDecimal(value.ToString(CultureInfo.InvariantCulture)) != original) throw new OverflowException();
         return value;
     }
-    static void StartQuery(string id, string sql, bool rows, bool nonQuery, string[] parameters, bool oracleColumns = false, bool streaming = false, int maxRows = 100000, string stageTable = null, bool stageOracle = false) {
+    static void StartQuery(string id, string sql, bool rows, bool nonQuery, string[] parameters, bool oracleColumns = false, bool streaming = false, int maxRows = 100000, string stageTable = null, bool stageOracle = false, bool oracleRoutine = false) {
         lock (Gate) {
             if (connection == null) { Send("EXEC\t" + id + "\tDISCONNECTED"); return; }
             if (active != null || controlActive) { Send("EXEC\t" + id + "\tBUSY"); return; }
             if (uncertain) { Send("EXEC\t" + id + "\tSTATE_UNKNOWN"); return; }
+            if (oracleRoutine && !WorkerProvider.IsOracle(connection)) { Send("EXEC\t" + id + "\tPARAMETER_REJECTED"); return; }
             var command = connection.CreateCommand();
             command.Transaction = transaction;
             command.CommandTimeout = 0;
@@ -189,9 +192,9 @@ public static class SafeSqlOdbcWorker {
                     else if (parameter.StartsWith("D:")) command.Parameters.AddWithValue("", ExactDecimal(Decode(parameter.Substring(2))));
                     else throw new FormatException();
                 }
-                WorkerProvider.Prepare(command);
+                if (!oracleRoutine) WorkerProvider.Prepare(command);
             } catch { command.Dispose(); throw; }
-            var run = new Execution { Id = id, Command = command, Rows = rows, NonQuery = nonQuery, OracleColumns = oracleColumns, Streaming = streaming, MaxRows = maxRows, StageAccess = stageTable != null && !stageOracle, StageOracle = stageOracle, StageTable = stageTable };
+            var run = new Execution { Id = id, Command = command, Rows = rows, NonQuery = nonQuery, OracleColumns = oracleColumns, Streaming = streaming, MaxRows = maxRows, OracleRoutine = oracleRoutine, StageAccess = stageTable != null && !stageOracle, StageOracle = stageOracle, StageTable = stageTable };
             active = run;
             Send("EXEC\t" + id + "\tSTARTED");
             Task.Run(() => Execute(run));
@@ -442,13 +445,17 @@ public static class SafeSqlOdbcWorker {
         return serializer.Serialize(new { chunks = chunks, truncated = false });
     }
     static string ReadRows(DbCommand command, Execution run) {
+        using (var reader = command.ExecuteReader(CommandBehavior.SequentialAccess)) {
+            return ReadRows(command, reader, run);
+        }
+    }
+    static string ReadRows(DbCommand command, DbDataReader reader, Execution run) {
         var columns = new List<string>();
         var rows = new List<object[]>();
         bool truncated = false;
         long size = 0, chunkSize = 0;
         int count = 0, chunks = 0;
         var serializer = new JavaScriptSerializer { MaxJsonLength = 16 * 1024 * 1024 };
-        using (var reader = command.ExecuteReader(CommandBehavior.SequentialAccess)) {
             for (int i = 0; i < reader.FieldCount; i++) {
                 columns.Add(reader.GetName(i));
             }
@@ -495,7 +502,6 @@ public static class SafeSqlOdbcWorker {
                     chunks++; rows.Clear(); chunkSize = 0;
                 }
             }
-        }
         if (run.Streaming) {
             if (rows.Count > 0 || chunks == 0) {
                 Send("CHUNK\t" + run.Id + "\t" + chunks.ToString(CultureInfo.InvariantCulture) + "\t" + Encode(serializer.Serialize(new { columns = columns, rows = rows, truncated = false })));
@@ -517,7 +523,8 @@ public static class SafeSqlOdbcWorker {
             if (run.Id == "late-stop-test") System.Threading.Thread.Sleep(150);
 #endif
 #if SAFESQL_ORACLE_MANAGED
-            if (run.StageOracle) value = OracleProvider.Stage(run.Command,run.Id,Send,()=>{lock(Gate){return run.StopRequested;}});
+            if (run.OracleRoutine) value = OracleProvider.Routine(run.Command,run.Id,run.MaxRows,Send,()=>{lock(Gate){return run.StopRequested;}},reader=>ReadRows(run.Command,reader,run),action=>{lock(Gate){if(run.StopRequested)throw new OperationCanceledException();action();}});
+            else if (run.StageOracle) value = OracleProvider.Stage(run.Command,run.Id,Send,()=>{lock(Gate){return run.StopRequested;}});
             else
 #endif
             if (run.StageAccess) value = ReadAccessStage(run.Command, run);
@@ -525,7 +532,11 @@ public static class SafeSqlOdbcWorker {
             else if (run.Rows) value = ReadRows(run.Command, run);
             else if (run.NonQuery) {
                 int count = run.Command.ExecuteNonQuery();
-                value = count < 0 ? "UNKNOWN" : count.ToString(CultureInfo.InvariantCulture);
+                bool internalPlan = WorkerProvider.IsOracle(run.Command.Connection) &&
+                    System.Text.RegularExpressions.Regex.IsMatch(run.Command.CommandText,
+                        @"\AEXPLAIN PLAN SET STATEMENT_ID = 'VQPLAN_[0-9A-F]{16}' FOR (?:SELECT|WITH)\b",
+                        System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                value = internalPlan ? "0" : count < 0 ? "UNKNOWN" : count.ToString(CultureInfo.InvariantCulture);
             }
             else {
                 using (var reader = run.Command.ExecuteReader(CommandBehavior.SequentialAccess)) {
@@ -539,11 +550,17 @@ public static class SafeSqlOdbcWorker {
             }
             success = true;
         } catch (Exception error) {
+#if SAFESQL_ORACLE_MANAGED
+            if (error is OracleProvider.TransactionChangedException) transactionBroken = true;
+#endif
             var stageFailure = error as StageFailure;
             if (run.StageAccess && stageFailure != null) stageError = stageFailure.Code;
 #if SAFESQL_WORKER_TEST
             // Diagnostic mode exposes only the exception type, never driver text or values.
             if (Environment.GetEnvironmentVariable("SAFESQL_WORKER_TEST_ERRORS") == "1") Console.Error.WriteLine(error.GetType().Name + (error is NotSupportedException || error is InvalidOperationException ? ": " + error.Message : ""));
+#if SAFESQL_ORACLE_MANAGED
+            if (Environment.GetEnvironmentVariable("SAFESQL_WORKER_TEST_ERRORS") == "1" && error is Oracle.ManagedDataAccess.Client.OracleException) Console.Error.WriteLine("ORA-" + ((Oracle.ManagedDataAccess.Client.OracleException)error).Number.ToString("D5", CultureInfo.InvariantCulture));
+#endif
 #endif
             var odbc = error as OdbcException;
             if (odbc != null && odbc.Errors.Count > 0) {
@@ -554,6 +571,11 @@ public static class SafeSqlOdbcWorker {
                     if (valid) sqlState = candidate;
                 }
             }
+#if SAFESQL_ORACLE_MANAGED
+            var oracle = error as Oracle.ManagedDataAccess.Client.OracleException;
+            if (oracle != null && oracle.Number > 0 && oracle.Number <= 99999)
+                sqlState = "ORA-" + oracle.Number.ToString("D5", CultureInfo.InvariantCulture);
+#endif
         }
         Task cancelTask;
         bool stopped;
@@ -592,14 +614,22 @@ public static class SafeSqlOdbcWorker {
                 return;
             }
             run.CancelTask = Task.Run(() => {
-                try {
+                bool sent = false;
+                do {
+                  try {
 #if SAFESQL_WORKER_TEST
                     // Diagnostic-only hook simulates a Cancel call that does not return promptly.
                     if (Environment.GetEnvironmentVariable("SAFESQL_WORKER_TEST_CANCEL_DELAY") == "1") System.Threading.Thread.Sleep(8000);
                     if (Environment.GetEnvironmentVariable("SAFESQL_WORKER_TEST_CANCEL_FAIL") == "1") throw new InvalidOperationException();
 #endif
                     run.Command.Cancel();
-                } catch { lock (Gate) { Send("CANCEL\t" + run.Id + "\tFAILED"); } }
+                    sent = true;
+                  } catch { }
+                  if (!run.OracleRoutine) break;
+                  lock (Gate) { if (run.QueryFinished) break; }
+                  System.Threading.Thread.Sleep(50);
+                } while (true);
+                if (!sent) { lock (Gate) { Send("CANCEL\t" + run.Id + "\tFAILED"); } }
             });
             Send("STOP\t" + id + "\tREQUESTED");
         }
@@ -610,7 +640,7 @@ public static class SafeSqlOdbcWorker {
             if (connection == null) { Send(command + "\tINVALID_STATE"); return; }
             if (command == "BEGIN" && (transaction != null || uncertain)) { Send("BEGIN\tINVALID_STATE"); return; }
             if (command == "COMMIT" && (transaction == null || uncertain)) { Send("COMMIT\tINVALID_STATE"); return; }
-            if (command == "ROLLBACK" && transaction == null) { Send("ROLLBACK\tRECONNECT_REQUIRED"); return; }
+            if (command == "ROLLBACK" && (transaction == null || transactionBroken)) { Send("ROLLBACK\tRECONNECT_REQUIRED"); return; }
             controlActive = true;
             Send(command + "\tSTARTED");
             Task.Run(() => {
@@ -649,7 +679,7 @@ public static class SafeSqlOdbcWorker {
                         if (connection != null) { Send("OPEN\tALREADY_OPEN"); break; }
                         connection = WorkerProvider.CreateConnection(Decode(arg));
                         try { connection.Open(); WorkerProvider.AfterOpen(connection); } catch { connection.Dispose(); connection = null; throw; }
-                        uncertain = false; Send("OPEN\tOK"); break;
+                        uncertain = false; transactionBroken = false; Send("OPEN\tOK"); break;
                     case "CLOSE":
                         if (transaction != null) { Send("CLOSE\tUNCOMMITTED"); break; }
                         if (uncertain) { Send("CLOSE\tSTATE_UNKNOWN"); break; }
@@ -659,7 +689,7 @@ public static class SafeSqlOdbcWorker {
                         // Explicit caller decision: closing does not establish the DB outcome.
                         if (transaction != null) { transaction.Dispose(); transaction = null; }
                         if (connection != null) { connection.Dispose(); connection = null; }
-                        uncertain = false; Send("DISCARD\tCLOSED_OUTCOME_UNKNOWN"); break;
+                        uncertain = false; transactionBroken = false; Send("DISCARD\tCLOSED_OUTCOME_UNKNOWN"); break;
                     default: Send("ERROR\tUNKNOWN_COMMAND"); break;
                 }
             } catch { uncertain = true; Send(command + "\tERROR_UNKNOWN"); }
@@ -705,14 +735,15 @@ public static class SafeSqlOdbcWorker {
                 catch { Send("EXEC\t" + parts[1] + "\tPARAMETER_REJECTED"); }
                 continue;
             }
-            if ((parts[0] == "EXEC" || parts[0] == "QUERY" || parts[0] == "QUERY2" || parts[0] == "MUTATE") && parts.Length >= 3) {
+            if ((parts[0] == "EXEC" || parts[0] == "QUERY" || parts[0] == "QUERY2" || parts[0] == "MUTATE" || parts[0] == "CALL2") && parts.Length >= 3) {
                 try {
-                    bool streaming = parts[0] == "QUERY2";
+                    bool routine = parts[0] == "CALL2";
+                    bool streaming = parts[0] == "QUERY2" || routine;
                     int offset = streaming ? 4 : 3, maxRows = 100000;
                     if (streaming && (parts.Length < 4 || !Int32.TryParse(parts[3], NumberStyles.None, CultureInfo.InvariantCulture, out maxRows) || maxRows < 0 || maxRows > 100000)) throw new FormatException();
                     var parameters = new string[parts.Length - offset];
                     Array.Copy(parts, offset, parameters, 0, parameters.Length);
-                    StartQuery(parts[1], Decode(parts[2]), parts[0] == "QUERY" || streaming, parts[0] == "MUTATE", parameters, false, streaming, maxRows);
+                    StartQuery(parts[1], Decode(parts[2]), parts[0] == "QUERY" || (streaming && !routine), parts[0] == "MUTATE", parameters, false, streaming, maxRows, null, false, routine);
                 } catch { Send("EXEC\t" + parts[1] + "\tPARAMETER_REJECTED"); }
             }
             else if (parts[0] == "STOP" && parts.Length == 2) Stop(parts[1]);

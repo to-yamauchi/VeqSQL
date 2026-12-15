@@ -2,7 +2,12 @@
   "bundle": {
     "resources": {
       "worker/VeqSqlOdbcWorker.exe": "VeqSqlOdbcWorker.exe",
-      "worker/oracle-licenses/": "licenses/oracle/"
+      "worker/oracle-licenses/": "licenses/oracle/",
+      "direct-db/lib/": "direct-db/lib/",
+      "direct-db/runtime/": "direct-db/runtime/",
+      "direct-db/licenses/": "direct-db/licenses/",
+      "direct-db/bundle-manifest.json": "direct-db/bundle-manifest.json",
+      "licenses/third-party.json": "licenses/third-party.json"
     }
   }
 }

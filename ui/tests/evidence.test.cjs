@@ -4,6 +4,34 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
+test('comparison pager uses query-local results and stops at both ends', () => {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
+  const first = source.indexOf('function renderEvidencePager(');
+  const last = source.indexOf('function renderEvidence(', first);
+  const document = {createElement: () => ({setAttribute(){}, append(...children){ this.children = children; }})};
+  const comparisons = [0, 2, 4, 7], selected = [];
+  const wrap = {appendChild(pager){ this.pager = pager; }, querySelector(){ return null; }};
+  const ctx = vm.createContext({document});
+  vm.runInContext(source.slice(first, last), ctx);
+  const page = (position) => {
+    wrap.pager = null;
+    ctx.renderEvidencePager({title:'Orders'}, wrap, {indices:comparisons, position, select:index=>selected.push(index)});
+    return wrap.pager.children;
+  };
+  const [firstPrevious, firstLabel, firstNext] = page(0);
+  assert.equal(firstLabel.textContent, '比較 1 / 4 · Orders');
+  assert.equal(firstPrevious.disabled, true);
+  firstPrevious.onclick();
+  firstNext.onclick();
+  const [middlePrevious, , middleNext] = page(2);
+  middlePrevious.onclick();
+  middleNext.onclick();
+  const [, , lastNext] = page(3);
+  assert.equal(lastNext.disabled, true);
+  lastNext.onclick();
+  assert.deepEqual(selected, [2, 2, 7]);
+});
+
 test('Oracle文字置換警告のある結果は再実行・キー選択・比較保存をしない', async () => {
   const source = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
   const warning = 'Oracleの結果は文字が置換または欠落している可能性があります。比較エビデンスには使用できません';
@@ -61,7 +89,9 @@ test('SELECTだけを再実行し比較結果をシート構成を選んで出�
   $('#evidenceExportForm').querySelector = () => ({value:'together'});
   $('#evidenceExportForm').onsubmit({preventDefault(){}});
   await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(calls[1].cmd, 'export_evidence');
+  assert.equal(calls[1].cmd, 'export_evidence_document');
+  assert.equal(calls[1].args.format, 'xlsx');
+  assert.equal(calls[1].args.options[0].order[0].before, 0);
   assert.equal(calls[1].args.separateSheets, false);
   assert.equal(calls[1].args.pairs[0].before.rows[0][1].v, 'old');
   assert.equal(calls[1].args.pairs[0].after.rows[0][1].v, 'new');
@@ -149,11 +179,11 @@ test('比較結果を対応行ごとに交互表示し、差分と表示行数�
   assert.match(panes[0].body.innerHTML, /変更後/);
   assert.ok(panes[0].body.innerHTML.indexOf('変更前') < panes[0].body.innerHTML.indexOf('変更後'));
   assert.match(panes[0].body.innerHTML, /class="diff-changed"/);
-  assert.ok((panes[0].body.innerHTML.match(/<tr>/g) || []).length <= 34);
+  assert.ok((panes[0].body.innerHTML.match(/<tr class="evidence-/g) || []).length <= 34);
   assert.match(panes[0].body.innerHTML, /virtual-spacer/);
 });
 
-test('並び替わった比較行を対応付け、追加と削除に空の相手行を表示する', () => {
+test('並び替わった比較行を対応付け、同一行を一度だけ表示し追加・削除を区別する', () => {
   const source = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
   const first = source.indexOf('function renderEvidence('), last = source.indexOf('$("#gridWrap").addEventListener', first);
   const panes = [], wrap = {classList:{add(){}}, appendChild(pane){panes.push(pane);}}, info = {};
@@ -169,8 +199,10 @@ test('並び替わった比較行を対応付け、追加と削除に空の相�
   const comparison={before:[{counterpart:1,changed:[false,true]},{counterpart:0,changed:[false,false]},{counterpart:null,changed:[true,true]}],after:[{counterpart:1,changed:[false,false]},{counterpart:0,changed:[false,true]},{counterpart:null,changed:[true,true]}]};
   ctx.renderEvidence({before,after,comparison},wrap,info);
   const html=panes[0].body.innerHTML;
-  assert.match(html,/変更前[\s\S]*old[\s\S]*変更後[\s\S]*new[\s\S]*変更前[\s\S]*same[\s\S]*変更後[\s\S]*same/);
-  assert.match(html,/diff-deleted[\s\S]*removed[\s\S]*変更後[\s\S]*evidence-missing[\s\S]*変更前[\s\S]*evidence-missing[\s\S]*変更後[\s\S]*diff-added[\s\S]*added/);
+  assert.match(html,/変更前[\s\S]*old[\s\S]*変更後[\s\S]*new[\s\S]*同一[\s\S]*same/);
+  assert.match(html,/diff-deleted[\s\S]*removed[\s\S]*diff-added[\s\S]*added/);
+  assert.equal((html.match(/same/g)||[]).length, 2);
+  assert.doesNotMatch(html,/evidence-missing/);
 });
 
 test('比較行の変更前後ラベルを英語で表示する', () => {
@@ -178,12 +210,12 @@ test('比較行の変更前後ラベルを英語で表示する', () => {
   const first=source.indexOf('function renderEvidence('), last=source.indexOf('$("#gridWrap").addEventListener',first);
   const panes=[],wrap={classList:{add(){}},appendChild(p){panes.push(p);}},info={};
   const document={createElement(){const body={innerHTML:''},scroll={scrollTop:0,clientHeight:100,addEventListener(){}},table={tBodies:[body],tHead:{offsetHeight:26}};return {body,querySelector:s=>s==='.evidence-scroll'?scroll:table};}};
-  const SafeSqlI18n={translate:key=>({before:'Before',after:'After',diff_legend:'Legend'})[key]};
+  const SafeSqlI18n={translate:key=>({before:'Before',after:'After'})[key]};
   const ctx=vm.createContext({document,SafeSqlI18n,GRID_ROW_HEIGHT:26,GRID_OVERSCAN:12,gridWidths:()=>[80],esc:String,cell:v=>`<td>${v.v}</td>`,requestAnimationFrame:f=>{f();return 1;}});
   vm.runInContext(source.slice(first,last),ctx);
-  const result={columns:['id'],rows:[[{t:'Int',v:1}]]}, mark={counterpart:0,changed:[false]};
+  const result={columns:['id'],rows:[[{t:'Int',v:1}]]}, mark={counterpart:0,changed:[true]};
   ctx.renderEvidence({before:result,after:result,comparison:{before:[mark],after:[mark]}},wrap,info);
-  assert.match(panes[0].body.innerHTML,/Before[\s\S]*After/); assert.equal(info.textContent,'Legend');
+  assert.match(panes[0].body.innerHTML,/Before[\s\S]*After/); assert.equal(info.textContent,'');
 });
 
 test('ORDER BYの有無を最上位だけで判定する', () => {
@@ -218,42 +250,42 @@ test('比較行はDBの順序を保持し、指定列では大きな整数も正
   assert.equal(big[0].before,n-1); assert.equal(big.at(-1).before,0); assert.ok(yields>0);
 });
 
-test('ORDER BYがない比較では並べ替え列を選び、ある場合は選択を要求しない', async () => {
+test('ordering follows the chosen comparison key when no primary key was found', async () => {
   const source=fs.readFileSync(path.join(__dirname,'..','app.js'),'utf8');
   const elements={}, $=id=>elements[id] ||= {innerHTML:'',textContent:'',showModal(){},close(){}};
-  let column='', direction='desc', calls=0;
   $('#evidenceForm').querySelectorAll=()=>[{value:'0'}];
-  $('#evidenceForm').querySelector=(query)=>query==='#evidenceSort' ? {value:column} : {value:direction};
-  const ctx=vm.createContext({$,esc:String,evidenceOrderAmbiguous:()=>false,invoke:async()=>{calls++;return {before:[],after:[]};}});
-  vm.runInContext(source.slice(source.indexOf('function chooseAutomaticComparisonKeys('),source.indexOf('function openEvidenceExport(')),ctx);
+  const ctx=vm.createContext({$,esc:String,evidenceOrderAmbiguous:()=>false,invoke:async()=>({before:[],after:[]})});
+  vm.runInContext(source.slice(source.indexOf('async function chooseAutomaticComparisonKeys('),source.indexOf('function openEvidenceExport(')),ctx);
   const result={columns:['id','label'],rows:[]};
   const waiting=ctx.chooseAutomaticComparisonKeys(result,result,false);
   await $('#evidenceForm').onsubmit({preventDefault(){}});
-  assert.equal(calls,0); assert.equal($('#evidenceErr').textContent,'選択してください');
-  column='1'; await $('#evidenceForm').onsubmit({preventDefault(){}});
-  const selected=await waiting;
-  assert.equal(selected.sort.column,1); assert.equal(selected.sort.descending,true); assert.equal(calls,1);
+  assert.deepEqual(Array.from((await waiting).sort, rule=>({...rule})),[{column:0,descending:false}]);
   const ordered=ctx.chooseAutomaticComparisonKeys(result,result,true);
   await $('#evidenceForm').onsubmit({preventDefault(){}});
-  assert.equal((await ordered).sort,null); assert.equal($('#evidenceSortOptions').innerHTML,'');
+  assert.equal((await ordered).sort,null);
+  assert.equal(elements['#evidenceSortOptions'],undefined);
 });
 
-test('ORDER BY付きでも追加と削除の相対順が不明なら並べ替え列を選ぶ', async () => {
+test('a complete primary key bypasses the dialog and orders by SQL terms before key tie-breakers', async () => {
   const source=fs.readFileSync(path.join(__dirname,'..','app.js'),'utf8');
-  const elements={}, $=id=>elements[id] ||= {innerHTML:'',textContent:'',showModal(){},close(){}};
-  let column='0';
-  $('#evidenceForm').querySelectorAll=()=>[{value:'0'}];
-  $('#evidenceForm').querySelector=query=>query==='#evidenceSort'?{value:column}:{value:'asc'};
   const comparison={before:[{counterpart:null}],after:[{counterpart:null}]};
-  const ctx=vm.createContext({$,esc:String,invoke:async()=>comparison});
-  vm.runInContext(source.slice(source.indexOf('function evidenceOrderAmbiguous('),source.indexOf('async function makeEvidenceOrder(')),ctx);
-  vm.runInContext(source.slice(source.indexOf('function chooseAutomaticComparisonKeys('),source.indexOf('function openEvidenceExport(')),ctx);
-  const pending=ctx.chooseAutomaticComparisonKeys({columns:['id'],rows:[]},{columns:['id'],rows:[]},true);
-  await $('#evidenceForm').onsubmit({preventDefault(){}});
-  assert.match($('#evidenceErr').textContent,/順序を一意に決められません/);
-  assert.match($('#evidenceSortOptions').innerHTML,/evidenceSort/);
-  await $('#evidenceForm').onsubmit({preventDefault(){}});
-  assert.equal((await pending).sort.column,0);
+  const columns=['value','id','seq'];
+  const result={columns,rows:[[{t:'Null'},{t:'Int',v:2},{t:'Int',v:3}]]};
+  const ctx=vm.createContext({
+    $(){throw Error('Unexpected dialog');},
+    evidenceOrderAmbiguous:()=>true,
+    async invoke(command,args) {
+      if (command==='comparison_order_metadata') return {primary_key:[2,1],order_by:[{column:0,descending:true,nulls_first:false}]};
+      assert.equal(command,'compare_evidence');
+      assert.deepEqual(Array.from(args.keys),[2,1]);
+      return comparison;
+    },
+  });
+  vm.runInContext(source.slice(source.indexOf('async function chooseAutomaticComparisonKeys('),source.indexOf('function openEvidenceExport(')),ctx);
+  const selected=await ctx.chooseAutomaticComparisonKeys(result,result,true,{connectionId:'c',statement:'SELECT * FROM t ORDER BY value DESC'});
+  assert.deepEqual(Array.from(selected.sort, rule=>({...rule})),[
+    {column:0,descending:true,nulls_first:false},{column:2,descending:false},{column:1,descending:false},
+  ]);
 });
 
 test('更新とエラーは一つのログに集め、SELECTタブに直前コメントを表示する', () => {
@@ -267,7 +299,7 @@ test('更新とエラーは一つのログに集め、SELECTタブに直前コ�
     {status:'err', statement:'broken', message:'エラー'},
     {status:'ok', statement:'/* 補足; コメント */\nSELECT 1', result:{columns:['x'], rows:[], affected:0, elapsed_ms:1, warnings:[]}},
   ]};
-  const ctx = vm.createContext({document:{createElement: () => ({})}, curTab:() => tab, $:(s) => ({'#resTabs':tabs,'#gridWrap':wrap,'#resInfo':info}[s]), evidence:{pairs:[]}, esc:String, cancelAnimationFrame(){}, renderChrome(){}});
+  const ctx = vm.createContext({document:{createElement: () => ({})}, curTab:() => tab, $:(s) => ({'#resTabs':tabs,'#gridWrap':wrap,'#resInfo':info}[s]), evidence:{pairs:[]}, esc:String, errorMessageHtml:String, cancelAnimationFrame(){}, renderChrome(){}});
   vm.runInContext(`let gridFrame=0, gridActive=null;\n${source.slice(first,last)}`, ctx);
   ctx.renderResults();
   assert.deepEqual(buttons.map((b) => b.textContent), ['実行結果ログ', 'ユーザーテーブル参照', '補足; コメント']);
@@ -288,7 +320,7 @@ test('英語の結果ログでもDBエラー原文やコメントを改変しな
     {status:'err', message:'DB固有の診断'},
   ]};
   const i18n = require('../i18n.js'); i18n.setLanguage('en');
-  const ctx = vm.createContext({SafeSqlI18n:i18n, document:{createElement:() => ({})}, curTab:() => tab, $:(s) => ({'#resTabs':tabs,'#gridWrap':wrap,'#resInfo':info}[s]), evidence:{pairs:[]}, esc:String, cancelAnimationFrame(){}, renderChrome(){}});
+  const ctx = vm.createContext({SafeSqlI18n:i18n, document:{createElement:() => ({})}, curTab:() => tab, $:(s) => ({'#resTabs':tabs,'#gridWrap':wrap,'#resInfo':info}[s]), evidence:{pairs:[]}, esc:String, errorMessageHtml:message=>i18n.translateText(message), cancelAnimationFrame(){}, renderChrome(){}});
   vm.runInContext(`let gridFrame=0, gridActive=null;\n${source.slice(first,last)}`, ctx);
   ctx.renderResults();
   assert.deepEqual(buttons.map((b) => b.textContent), ['Execution log', '利用者確認']);
@@ -296,4 +328,16 @@ test('英語の結果ログでもDBエラー原文やコメントを改変しな
   assert.match(wrap.innerHTML, /Statement 2: Affected row count unavailable/);
   assert.match(wrap.innerHTML, /DB固有の診断/);
   i18n.setLanguage('ja');
+});
+
+test('HTML export sends the screen order and differences filter without rerunning SQL', async()=>{
+ const source=fs.readFileSync(path.join(__dirname,'..','app.js'),'utf8'),elements={},calls=[],pending=[];
+ const only={checked:false};const $=id=>elements[id]??={showModal(){},close(){}};
+ $('#evidenceExportForm').querySelector=s=>s.includes('layout')?{value:'separate'}:s.includes('format')?{value:'html'}:only;
+ const pair={title:'test',before:{rows:[]},after:{rows:[]},keys:[0],order:[{before:0,after:1}],metadata:{connection:'db'},differencesOnly:true};
+ const ctx=vm.createContext({$,evidence:{pairs:[pair]},curTab:()=>({evidenceIndex:0}),S:{tabs:[]},T:null,guard:fn=>{const p=fn();pending.push(p);return p;},setMsg(){},invoke:async(cmd,args)=>calls.push({cmd,args})});
+ vm.runInContext(source.slice(source.indexOf('function openEvidenceExport('),source.indexOf('async function tx(')),ctx);
+ await ctx.openEvidenceExport();assert.equal(only.checked,true);
+ $('#evidenceExportForm').onsubmit({preventDefault(){}});await Promise.all(pending);
+ assert.equal(calls.length,1);assert.equal(calls[0].cmd,'export_evidence_document');assert.equal(calls[0].args.format,'html');assert.equal(calls[0].args.path,'comparison.html');assert.equal(calls[0].args.options[0].differences_only,true);assert.equal(calls[0].args.options[0].order,pair.order);
 });

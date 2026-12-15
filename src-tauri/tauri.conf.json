@@ -2,13 +2,13 @@
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "VeqSQL",
   "mainBinaryName": "VeqSQL",
-  "version": "0.1.1",
+  "version": "1.3.0",
   "identifier": "jp.local.safesql",
   "build": { "frontendDist": "../ui" },
   "app": {
     "withGlobalTauri": true,
     "windows": [
-      { "title": "VeqSQL", "width": 1280, "height": 800, "minWidth": 900, "minHeight": 560, "theme": "Dark", "dragDropEnabled": true }
+      { "title": "VeqSQL", "width": 1280, "height": 800, "minWidth": 1280, "minHeight": 720, "theme": "Dark", "dragDropEnabled": true }
     ],
     "security": {
       "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; style-src 'self' 'unsafe-inline'; script-src 'self'"

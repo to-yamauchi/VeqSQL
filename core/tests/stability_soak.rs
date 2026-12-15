@@ -1,5 +1,9 @@
 #![cfg(feature = "sqlite")]
-use safesql_core::{federated_dml, ConnConfig, DbKind, QueryResult, Session, Value};
+use safesql_core::{
+    federated_dml,
+    write_review::{Preview, ReviewLimit},
+    ConnConfig, DbKind, QueryResult, Session, Value,
+};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc,
@@ -16,7 +20,7 @@ fn config(name: &str) -> ConnConfig {
         database: ":memory:".into(),
         user: String::new(),
         ssl_mode: None,
-        ssl_root_cert: None,
+        ssl_root_cert: None, default_schema: None,
         password: None,
         odbc_conn_str: String::new(),
         read_only: false,
@@ -67,11 +71,23 @@ async fn repeated_queries_joins_updates_cancellation_and_reconnects() {
         .await;
         native(session,&format!("WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c WHERE x<10000) INSERT INTO sample SELECT x,'{label}' FROM c")).await;
     }
+    assert!(a
+        .run_script(
+            "CREATE TABLE bulk(id INTEGER PRIMARY KEY,n INTEGER); \
+        WITH RECURSIVE seq(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM seq WHERE i<100000) \
+        INSERT INTO bulk SELECT i,2 FROM seq",
+            &[]
+        )
+        .await
+        .iter()
+        .all(Result::is_ok));
+    let unlimited = ReviewLimit::from_saved(Some(&serde_json::json!("unlimited")));
     let start = Instant::now();
     let mut cycles = 0u64;
     let mut cancels = 0u64;
     let mut cap_checks = 0u64;
     let mut failure_rollbacks = 0u64;
+    let mut large_write_reviews = 0u64;
     let mut max_cancel_ms = 0u128;
     let mut next_report = Duration::ZERO;
     while start.elapsed() < Duration::from_secs(seconds) {
@@ -129,6 +145,25 @@ async fn repeated_queries_joins_updates_cancellation_and_reconnects() {
             cancels += 1;
         }
         if cycles % 10 == 0 {
+            let mut review = |preview: Preview| {
+                assert_eq!(preview.rows, Some(100000));
+                assert_eq!(preview.before.rows.len(), 50);
+                let answer: std::pin::Pin<Box<dyn std::future::Future<Output = bool> + Send>> =
+                    Box::pin(std::future::ready(true));
+                answer
+            };
+            let outcomes = a
+                .run_script_with_write_review_limit(
+                    "UPDATE bulk SET n=3 WHERE id>0",
+                    &[],
+                    None,
+                    unlimited,
+                    &mut review,
+                )
+                .await;
+            assert_eq!(outcomes[0].as_ref().unwrap().affected, 100000);
+            a.rollback().await.unwrap();
+            large_write_reviews += 1;
             let capped=native(&mut a,"WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c WHERE x<150000) SELECT x FROM c").await;
             assert_eq!(capped.rows.len(), 100000);
             assert!(capped.truncated);
@@ -159,7 +194,7 @@ async fn repeated_queries_joins_updates_cancellation_and_reconnects() {
             let progress = serde_json::json!({"pid":std::process::id(),"elapsed_seconds":start.elapsed().as_secs_f64(),
                 "cycles":cycles,"large_selects":cycles,"joins":cycles,"updates_rolled_back":cycles,
                 "reconnects":cycles,"cancellations":cancels,"row_cap_checks":cap_checks,
-                "mid_batch_failure_rollbacks":failure_rollbacks,"max_cancel_ms":max_cancel_ms});
+                "mid_batch_failure_rollbacks":failure_rollbacks,"large_write_reviews":large_write_reviews,"max_cancel_ms":max_cancel_ms});
             if let Ok(path) = std::env::var("VEQSQL_SOAK_PROGRESS") {
                 std::fs::write(path, serde_json::to_vec_pretty(&progress).unwrap()).unwrap();
             }
@@ -170,10 +205,10 @@ async fn repeated_queries_joins_updates_cancellation_and_reconnects() {
     let summary = serde_json::json!({"pid":std::process::id(),"elapsed_seconds":start.elapsed().as_secs_f64(),
         "cycles":cycles,"large_selects":cycles,"joins":cycles,"updates_rolled_back":cycles,
         "reconnects":cycles,"cancellations":cancels,"row_cap_checks":cap_checks,
-        "mid_batch_failure_rollbacks":failure_rollbacks,"max_cancel_ms":max_cancel_ms,"passed":true});
+        "mid_batch_failure_rollbacks":failure_rollbacks,"large_write_reviews":large_write_reviews,"max_cancel_ms":max_cancel_ms,"passed":true});
     if let Ok(path) = std::env::var("VEQSQL_SOAK_SUMMARY") {
         std::fs::write(path, serde_json::to_vec_pretty(&summary).unwrap()).unwrap();
     }
-    assert!(cycles >= 10 && cancels >= 3);
+    assert!(cycles >= 10 && cancels >= 3 && large_write_reviews > 0);
     eprintln!("SOAK_COMPLETE {summary}");
 }

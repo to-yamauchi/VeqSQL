@@ -18,6 +18,12 @@ try {
             $table = [string]$recordset.Fields.Item('TABLE_NAME').Value
             if ($request.mode -eq 'primary_keys' -and $table -eq $request.table -and $recordset.Fields.Item('PRIMARY_KEY').Value -eq $true) {
                 $items += [pscustomobject]@{ name = [string]$recordset.Fields.Item('COLUMN_NAME').Value; position = [int]$recordset.Fields.Item('ORDINAL_POSITION').Value }
+            } elseif ($request.mode -eq 'index_keys' -and $table -eq $request.table -and $recordset.Fields.Item('PRIMARY_KEY').Value -ne $true) {
+                $items += [pscustomobject]@{
+                    name = [string]$recordset.Fields.Item('INDEX_NAME').Value
+                    column = [string]$recordset.Fields.Item('COLUMN_NAME').Value
+                    position = [int]$recordset.Fields.Item('ORDINAL_POSITION').Value
+                }
             } elseif ($request.mode -eq 'indexes' -and -not $table.StartsWith('MSys', [StringComparison]::OrdinalIgnoreCase)) {
                 $items += [pscustomobject]@{ table = $table; name = [string]$recordset.Fields.Item('INDEX_NAME').Value }
             }

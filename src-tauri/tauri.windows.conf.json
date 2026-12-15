@@ -1,11 +1,19 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
+  "app": {
+    "windows": [{ "title": "VeqSQL", "width": 1280, "height": 800, "minWidth": 1280, "minHeight": 720, "theme": "Dark", "dragDropEnabled": true, "decorations": false }]
+  },
   "bundle": {
     "targets": ["nsis"],
     "icon": ["icons/icon.ico"],
+    "resources": {
+      "VeqSQL-Cmd.cmd": "VeqSQL-Cmd.cmd",
+      "nsis/Tauri-Installer-LICENSE.txt": "licenses/Tauri-Installer-LICENSE.txt"
+    },
     "windows": {
       "webviewInstallMode": { "type": "downloadBootstrapper" },
       "nsis": {
+        "template": "nsis/installer.nsi",
         "languages": ["Japanese", "English"],
         "displayLanguageSelector": true,
         "customLanguageFiles": { "Japanese": "nsis/Japanese.nsh" }

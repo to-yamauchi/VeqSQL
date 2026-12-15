@@ -15,7 +15,7 @@ fn config(id: &str) -> ConnConfig {
         database: ":memory:".into(),
         user: String::new(),
         ssl_mode: None,
-        ssl_root_cert: None,
+        ssl_root_cert: None, default_schema: None,
         password: None,
         odbc_conn_str: String::new(),
         read_only: false,
@@ -510,7 +510,7 @@ async fn real_db_join_compare_apply_all_operations() {
     // ConnConfig intentionally skips passwords when serialized; inject only from the test environment.
     let mut config = config;
     config.password = std::env::var("VEQSQL_TEST_TARGET_PASSWORD").ok();
-    #[cfg(feature = "odbc-worker-experimental")]
+    #[cfg(all(windows, feature = "odbc-worker-experimental"))]
     let target = if config.kind == DbKind::Odbc {
         Session::open_experimental_odbc(
             config,
@@ -521,7 +521,7 @@ async fn real_db_join_compare_apply_all_operations() {
     } else {
         Session::open(config).await.unwrap()
     };
-    #[cfg(not(feature = "odbc-worker-experimental"))]
+    #[cfg(not(all(windows, feature = "odbc-worker-experimental")))]
     let target = Session::open(config).await.unwrap();
     verify(target).await;
 }
@@ -530,9 +530,31 @@ async fn real_db_join_compare_apply_all_operations() {
 #[tokio::test]
 #[ignore = "Requires six dedicated test configurations in VEQSQL_TEST_TARGETS_JSON"]
 async fn every_database_pair_can_join_compare_and_apply_update() {
-    let configs: Vec<ConnConfig> =
-        serde_json::from_str(&std::env::var("VEQSQL_TEST_TARGETS_JSON").unwrap()).unwrap();
+    let configs: Vec<ConnConfig> = serde_json::from_str(&std::env::var("VEQSQL_TEST_TARGETS_JSON").unwrap()).unwrap();
     assert_eq!(configs.len(), 6);
+    run_database_pair_matrix(configs).await;
+}
+
+#[cfg(all(windows, feature = "odbc-worker-experimental"))]
+#[tokio::test]
+#[ignore = "Requires four dedicated test configurations in VEQSQL_TEST_FOUR_TARGETS_JSON"]
+async fn four_database_pairs_join_compare_and_apply_update() {
+    let configs: Vec<ConnConfig> = serde_json::from_str(&std::env::var("VEQSQL_TEST_FOUR_TARGETS_JSON").unwrap()).unwrap();
+    assert_eq!(configs.len(), 4);
+    run_database_pair_matrix(configs).await;
+}
+
+#[cfg(all(windows, feature = "odbc-worker-experimental"))]
+#[tokio::test]
+#[ignore = "Requires five dedicated test configurations in VEQSQL_TEST_FIVE_TARGETS_JSON"]
+async fn five_database_pairs_join_compare_and_apply_update() {
+    let configs: Vec<ConnConfig> = serde_json::from_str(&std::env::var("VEQSQL_TEST_FIVE_TARGETS_JSON").unwrap()).unwrap();
+    assert_eq!(configs.len(), 5);
+    run_database_pair_matrix(configs).await;
+}
+
+#[cfg(all(windows, feature = "odbc-worker-experimental"))]
+async fn run_database_pair_matrix(configs: Vec<ConnConfig>) {
     let mut sessions = Vec::new();
     let mut tables = Vec::new();
     for (i, mut config) in configs.into_iter().enumerate() {
@@ -608,7 +630,7 @@ async fn every_database_pair_can_join_compare_and_apply_update() {
                 table: tables[a].into(),
                 operation: Operation::Update,
                 keys: vec![0],
-                result: joined,
+                result: joined.clone(),
             };
             assert_eq!(
                 result_apply::apply(first, &update, flag())
@@ -632,7 +654,29 @@ async fn every_database_pair_can_join_compare_and_apply_update() {
                     .rows[0][0],
                 Value::Text(format!("日本語{a}"))
             );
-            eprintln!("pair DB{a}+DB{b}: JOIN/comparison/update/rollback OK");
+            let mut insert_rows = joined.clone();
+            insert_rows.rows[0][0] = Value::Int(2);
+            let insert = Request {
+                namespace: Vec::new(), target_id: first.config.id.clone(),
+                table: tables[a].into(), operation: Operation::Insert,
+                keys: vec![0], result: insert_rows,
+            };
+            assert_eq!(result_apply::apply(first, &insert, flag()).await.unwrap().affected, 1);
+            assert_eq!(sql(first, &format!("SELECT label FROM {} WHERE id=2", tables[a])).await.rows,
+                vec![vec![Value::Text(format!("\u{65e5}\u{672c}\u{8a9e}{b}"))]]);
+            first.rollback().await.unwrap();
+            assert!(sql(first, &format!("SELECT label FROM {} WHERE id=2", tables[a])).await.rows.is_empty());
+            let delete = Request {
+                namespace: Vec::new(), target_id: first.config.id.clone(),
+                table: tables[a].into(), operation: Operation::Delete,
+                keys: vec![0], result: joined,
+            };
+            assert_eq!(result_apply::apply(first, &delete, flag()).await.unwrap().affected, 1);
+            assert!(sql(first, &format!("SELECT label FROM {} WHERE id=1", tables[a])).await.rows.is_empty());
+            first.rollback().await.unwrap();
+            assert_eq!(sql(first, &format!("SELECT label FROM {} WHERE id=1", tables[a])).await.rows,
+                vec![vec![Value::Text(format!("\u{65e5}\u{672c}\u{8a9e}{a}"))]]);
+            eprintln!("pair DB{a}+DB{b}: JOIN/comparison/insert/update/delete/rollback OK");
         }
     }
     for (i, session) in sessions.iter_mut().enumerate() {

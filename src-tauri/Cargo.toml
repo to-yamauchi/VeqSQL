@@ -1,15 +1,18 @@
 [package]
 name = "safesql-app"
-version = "0.1.1"
+version = "1.3.0"
 edition = "2021"
 
 # ワークスペース(core)から独立させる。Linux開発環境でcoreだけをビルド/テストできるようにするため。
 [workspace]
 
 [features]
+default = ["pro-macros"]
+pro-macros = ["safesql-core/pro-macros", "dep:reqwest"]
 experimental-odbc-worker = ["safesql-core/odbc-worker-experimental"]
 packaged-odbc-worker = ["experimental-odbc-worker"]
-release-safe = ["packaged-odbc-worker"]
+direct-worker = ["experimental-odbc-worker", "safesql-core/direct-worker"]
+release-safe = ["packaged-odbc-worker", "direct-worker"]
 
 [patch.crates-io]
 sqlx-core = { path = "../vendor/sqlx-core" }
@@ -21,11 +24,18 @@ sqlx-mysql = { path = "../vendor/sqlx-mysql" }
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = [] }
+tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-dialog = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-safesql-core = { path = "../core", features = ["mysql", "postgres", "mssql", "odbc"] }
+chrono = "0.4"
+tokio = { version = "1", features = ["time"] }
+reqwest = { version = "0.11.23", default-features = false, features = ["rustls-tls"], optional = true }
+tempfile = "3"
+safesql-core = { path = "../core", default-features = false, features = ["sqlite", "mysql", "postgres", "mssql", "odbc"] }
+
+[target.'cfg(windows)'.dependencies]
+same-file = "=1.0.6"
 
 [dev-dependencies]
 calamine = "0.31"

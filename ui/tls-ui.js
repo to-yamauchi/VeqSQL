@@ -70,6 +70,7 @@ const VeqSqlTls = (() => {
       const banner = document.getElementById("tlsWarning");
       banner.hidden = !warning;
       banner.textContent = warning ? locale("tls_plaintext_warning") : "";
+      banner.title = banner.textContent;
     },
   };
 })();

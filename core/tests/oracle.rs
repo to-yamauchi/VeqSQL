@@ -134,7 +134,7 @@ fn config() -> ConnConfig {
         odbc_conn_str: std::env::var("SAFESQL_TEST_ORACLE_ODBC").expect("専用ODBC接続先が必要"),
         read_only: false,
         ssl_mode: None,
-        ssl_root_cert: None,
+        ssl_root_cert: None, default_schema: None,
         password: Some(std::env::var("SAFESQL_TEST_ORACLE_PASSWORD").expect("一時認証情報が必要")),
     }
 }
@@ -154,7 +154,7 @@ async fn oracle_long_clob_reports_incomplete_result() {
     let Value::Text(text) = &result.rows[0][0] else {
         panic!("文字列が必要")
     };
-    assert!(text.ends_with("…(切り詰め)"));
+    assert_eq!(text, &"x".repeat(100_000));
     assert!(result.truncated);
     assert!(result
         .warnings

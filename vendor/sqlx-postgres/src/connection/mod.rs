@@ -105,7 +105,10 @@ impl PgCancelHandle {
         stream.write_buffer_mut().put_slice(&request);
         stream.flush().await?;
         match stream.read_buffered(1).await {
-            Err(Error::Io(error)) if error.kind() == std::io::ErrorKind::UnexpectedEof => Ok(()),
+            // PostgreSQL sends no response to CancelRequest and closes the
+            // socket. Windows may report that close as a reset rather than EOF.
+            // This only acknowledges the send, never the query's outcome.
+            Err(Error::Io(error)) if matches!(error.kind(), std::io::ErrorKind::UnexpectedEof | std::io::ErrorKind::ConnectionReset) => Ok(()),
             Err(error) => Err(error),
             Ok(_) => Err(Error::Protocol("unexpected cancellation response".into())),
         }

@@ -175,7 +175,12 @@ impl PgConnection {
         metadata: Option<Arc<PgStatementMetadata>>,
     ) -> Result<(StatementId, Arc<PgStatementMetadata>), Error> {
         if let Some(statement) = self.inner.cache_statement.get_mut(sql) {
-            return Ok((*statement).clone());
+            // SQL text alone is insufficient when callers can bind different
+            // PostgreSQL types to the same placeholders. Reusing incompatible
+            // metadata can select the wrong overload or send a malformed bind.
+            if parameters.is_empty() || statement.1.parameters == parameters {
+                return Ok((*statement).clone());
+            }
         }
 
         let statement = prepare(self, sql, parameters, metadata, persistent).await?;

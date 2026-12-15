@@ -12,11 +12,14 @@ use futures_util::TryStreamExt;
 use tiberius::{AuthMethod, Client, ColumnData, Config, EncryptionLevel, Query, QueryItem, Row};
 use tokio::net::TcpStream;
 use tokio_util::compat::{Compat, TokioAsyncWriteCompatExt};
+use std::sync::{Arc, atomic::AtomicBool};
 
 /// SQL Serverの物理接続を1本保持する。
 pub struct MssqlDriver {
     client: Client<Compat<TcpStream>>,
     tls_state: TlsState,
+    plan_mode_uncertain: bool,
+    cancellation: Arc<AtomicBool>,
 }
 
 fn sql_error(e: tiberius::error::Error) -> Error {
@@ -30,6 +33,41 @@ where
 {
     while stream.try_next().await.map_err(sql_error)?.is_some() {}
     Ok(())
+}
+
+async fn collect_showplan<S>(stream: &mut S, max_rows: usize) -> Result<QueryResult>
+where
+    S: futures_util::TryStream<Ok = QueryItem, Error = tiberius::error::Error> + Unpin,
+{
+    let mut out = QueryResult {
+        columns: vec!["SQL Server XML Showplan".into()],
+        ..Default::default()
+    };
+    let mut budget = ResultBudget::for_clipped_cells(MAX_RESULT_BYTES);
+    while let Some(item) = stream.try_next().await.map_err(sql_error)? {
+        if let QueryItem::Row(row) = item {
+            for (index, (_, data)) in row.cells().enumerate() {
+                if let Value::Text(xml) = value(&row, index, data)? {
+                    if xml.contains("<ShowPlanXML") {
+                        if out.rows.len() < max_rows {
+                            if !budget.push(&mut out, vec![Value::Text(xml)]) {
+                                out.truncated = true;
+                            }
+                        } else {
+                            out.truncated = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if out.rows.is_empty() {
+        return Err(Error::Sql(
+            "SQL Serverの推定計画XMLを取得できませんでした".into(),
+        ));
+    }
+    out.affected = out.rows.len() as u64;
+    Ok(out)
 }
 
 impl MssqlDriver {
@@ -128,12 +166,17 @@ impl MssqlDriver {
         Ok(Self {
             client,
             tls_state: TlsState::observed(encrypted, mode),
+            plan_mode_uncertain: false,
+            cancellation: Arc::new(AtomicBool::new(false)),
         })
     }
 
     // トランザクション命令は固定文字列だけをSQLバッチで送る。
     // sp_executesql経由ではBEGINがRPC終了時のトランザクション数検査に失敗する。
     async fn transaction_command(&mut self, sql: &'static str) -> Result<()> {
+        if self.plan_mode_uncertain {
+            return Err(Error::OutcomeUnknown);
+        }
         let mut stream = self.client.simple_query(sql).await.map_err(sql_error)?;
         drain_remaining(&mut stream).await
     }
@@ -146,6 +189,7 @@ fn bind<'a>(sql: &'a str, args: &[BindValue]) -> Query<'a> {
             BindValue::Null => query.bind(Option::<String>::None),
             BindValue::Bool(v) => query.bind(*v),
             BindValue::Int(v) => query.bind(*v),
+            BindValue::Int32(v) => query.bind(*v),
             BindValue::Float(v) => query.bind(*v),
             BindValue::Text(v) => query.bind(v.clone()),
             BindValue::Date(v) => query.bind(*v),
@@ -238,6 +282,18 @@ fn value(row: &Row, i: usize, data: &ColumnData<'_>) -> Result<Value> {
 
 #[async_trait]
 impl Driver for MssqlDriver {
+    fn cancellation_flag(&self) -> Option<Arc<AtomicBool>> {
+        Some(self.cancellation.clone())
+    }
+    fn supports_inflight_interrupt(&self) -> bool { true }
+    async fn interrupt_inflight(&mut self) -> Result<()> {
+        // A sent ATTENTION is only a request, not confirmation of rollback.
+        self.plan_mode_uncertain = true;
+        match tokio::time::timeout(std::time::Duration::from_secs(5), self.client.safesql_request_attention()).await {
+            Ok(Ok(true)) => Ok(()),
+            _ => Err(Error::CancellationFailedOutcomeUnknown),
+        }
+    }
     fn tls_state(&self) -> TlsState {
         self.tls_state
     }
@@ -321,6 +377,9 @@ impl Driver for MssqlDriver {
         args: &[BindValue],
         max_rows: usize,
     ) -> Result<QueryResult> {
+        if self.plan_mode_uncertain {
+            return Err(Error::OutcomeUnknown);
+        }
         let mut out = QueryResult::default();
         let masked = sqlutil::mask_mssql(sql);
         let word = masked
@@ -350,19 +409,36 @@ impl Driver for MssqlDriver {
             return Ok(out);
         }
         let mut stream = query.query(&mut self.client).await.map_err(sql_error)?;
-        let mut budget = ResultBudget::new(MAX_RESULT_BYTES);
+        let mut budget = ResultBudget::for_clipped_cells(MAX_RESULT_BYTES);
+        let mut sets: Vec<QueryResult> = Vec::new();
+        let mut total_rows = 0usize;
+        let mut stopped_early = false;
         while let Some(item) = stream.try_next().await.map_err(sql_error)? {
             match item {
-                QueryItem::Metadata(meta) if meta.result_index() == 0 => {
-                    out.columns = meta
+                QueryItem::Metadata(meta) => {
+                    if sets.len() >= 128 {
+                        stopped_early = true;
+                        break;
+                    }
+                    if meta.result_index() != sets.len() {
+                        return Err(Error::OutcomeUnknown);
+                    }
+                    if !budget.reserve_columns(meta.columns().iter().map(|column| column.name())) {
+                        stopped_early = true;
+                        break;
+                    }
+                    let columns = meta
                         .columns()
                         .iter()
                         .map(|c| c.name().to_string())
-                        .collect()
+                        .collect();
+                    sets.push(QueryResult { columns, ..Default::default() });
                 }
-                QueryItem::Row(row) if row.result_index() == 0 => {
-                    if out.rows.len() >= max_rows {
-                        out.truncated = true;
+                QueryItem::Row(row) => {
+                    let result = sets.get_mut(row.result_index()).ok_or(Error::OutcomeUnknown)?;
+                    if total_rows >= max_rows {
+                        result.truncated = true;
+                        stopped_early = true;
                         break;
                     }
                     let values = row
@@ -370,18 +446,96 @@ impl Driver for MssqlDriver {
                         .enumerate()
                         .map(|(i, (_, data))| value(&row, i, data))
                         .collect::<Result<Vec<_>>>()?;
-                    if !budget.push(&mut out, values) {
+                    if !budget.push(result, values) {
+                        stopped_early = true;
                         break;
                     }
-                }
-                _ => {
-                    drain_remaining(&mut stream).await?;
-                    break;
+                    total_rows += 1;
                 }
             }
         }
-        out.affected = out.rows.len() as u64;
+        for result in &mut sets { result.affected = result.rows.len() as u64; }
+        if !sets.is_empty() {
+            out = sets.remove(0);
+            out.additional_results = sets;
+        } else if matches!(word.as_str(), "EXEC" | "EXECUTE") {
+            out.affected_unknown = true;
+        }
+        if stopped_early {
+            out.truncated = true;
+            out.warnings.push("結果の取得上限に達したため、残りの結果は表示されません。".into());
+        }
         Ok(out)
+    }
+    async fn execute_reviewed_mutation(
+        &mut self,
+        sql: &str,
+        args: &[BindValue],
+        _max_rows: usize,
+    ) -> Result<QueryResult> {
+        if self.plan_mode_uncertain {
+            return Err(Error::OutcomeUnknown);
+        }
+        let response = bind(sql, args)
+            .execute(&mut self.client)
+            .await
+            .map_err(sql_error)?;
+        match response.rows_affected() {
+            [affected] => Ok(QueryResult {
+                affected: *affected,
+                ..Default::default()
+            }),
+            _ => Ok(QueryResult {
+                affected_unknown: true,
+                ..Default::default()
+            }),
+        }
+    }
+    async fn estimated_plan(
+        &mut self,
+        sql: &str,
+        args: &[BindValue],
+        max_rows: usize,
+    ) -> Result<QueryResult> {
+        if self.plan_mode_uncertain {
+            return Err(Error::OutcomeUnknown);
+        }
+        // SHOWPLAN must be its own SQL batch, including when enabling it fails.
+        let on = self.transaction_command("SET SHOWPLAN_XML ON").await;
+        let declarations = args
+            .iter()
+            .enumerate()
+            .map(|(i, arg)| {
+                let kind = match arg {
+                    BindValue::Int(_) => "bigint",
+                    BindValue::Int32(_) => "int",
+                    BindValue::Float(_) => "float",
+                    BindValue::Bool(_) => "bit",
+                    BindValue::Date(_) => "date",
+                    BindValue::Datetime(_) => "datetime2",
+                    _ => "nvarchar(max)",
+                };
+                format!("DECLARE @p{} {kind};", i + 1)
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        let batch = format!("{declarations}\n{sql}");
+        let result = match on {
+            Ok(()) => match self.client.simple_query(&batch).await {
+                Ok(mut stream) => collect_showplan(&mut stream, max_rows).await,
+                Err(error) => Err(sql_error(error)),
+            },
+            Err(error) => Err(error),
+        };
+        if self
+            .transaction_command("SET SHOWPLAN_XML OFF")
+            .await
+            .is_err()
+        {
+            self.plan_mode_uncertain = true;
+            return Err(Error::OutcomeUnknown);
+        }
+        result.map(|mut r| {if !args.is_empty(){r.warnings.push("SQL Server: パラメータ値は実行せず、型だけを宣言した汎用の推定計画です。実行時の値による計画と異なる場合があります。".into());}r})
     }
     fn placeholder_style(&self) -> Placeholder {
         Placeholder::AtP
@@ -396,6 +550,7 @@ impl Driver for MssqlDriver {
         self.transaction_command("ROLLBACK TRANSACTION").await
     }
     async fn transaction_state(&mut self) -> Result<Option<bool>> {
+        if self.plan_mode_uncertain { return Err(Error::OutcomeUnknown); }
         let mut stream = self
             .client
             .simple_query("SELECT @@TRANCOUNT")
@@ -412,6 +567,7 @@ impl Driver for MssqlDriver {
         })
     }
     async fn ping(&mut self) -> Result<()> {
+        if self.plan_mode_uncertain { return Err(Error::OutcomeUnknown); }
         self.client
             .execute("SELECT 1", &[])
             .await
@@ -419,9 +575,11 @@ impl Driver for MssqlDriver {
         Ok(())
     }
     async fn list_children(&mut self, path: &[String]) -> Result<Vec<Node>> {
+        if self.plan_mode_uncertain { return Err(Error::OutcomeUnknown); }
         catalog::list_children(&mut self.client, path).await
     }
     async fn schema(&mut self) -> Result<Schema> {
+        if self.plan_mode_uncertain { return Err(Error::OutcomeUnknown); }
         catalog::schema(&mut self.client).await
     }
 }

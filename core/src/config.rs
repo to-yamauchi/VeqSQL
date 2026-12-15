@@ -78,6 +78,9 @@ pub struct ConnConfig {
     pub ssl_mode: Option<SslMode>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ssl_root_cert: Option<std::path::PathBuf>,
+    /// 接続時に適用する既定スキーマ。未設定の接続は従来のDB既定値を使う。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_schema: Option<String>,
     /// 実行時のみ使用。保存時は常に除外される。
     #[serde(skip)]
     pub password: Option<String>,
@@ -86,6 +89,20 @@ pub struct ConnConfig {
 const SERVICE: &str = "safesql";
 
 impl ConnConfig {
+    /// Preserve case and quote identifiers at the database boundary. An empty
+    /// value means the connection retains the server's existing default.
+    pub fn default_schema_name(&self) -> Result<Option<&str>> {
+        let Some(value) = self.default_schema.as_deref().filter(|s| !s.is_empty()) else { return Ok(None); };
+        if value.trim() != value || value.chars().count() > 128 || value.chars().any(char::is_control) {
+            return Err(Error::Config("Invalid default schema".into()));
+        }
+        Ok(Some(value))
+    }
+
+    pub(crate) fn quoted_default_schema(&self) -> Result<Option<String>> {
+        Ok(self.default_schema_name()?.map(|name| format!("\"{}\"", name.replace('"', "\"\""))))
+    }
+
     pub fn effective_ssl_mode(&self) -> SslMode {
         self.ssl_mode.unwrap_or(match self.kind {
             DbKind::Mssql => SslMode::VerifyFull,
@@ -289,7 +306,7 @@ mod tests {
             odbc_conn_str: String::new(),
             read_only: false,
             ssl_mode: None,
-            ssl_root_cert: None,
+            ssl_root_cert: None, default_schema: None,
             password: None,
         };
         let _cleanup = Cleanup(config.clone());
@@ -317,7 +334,7 @@ mod tests {
             odbc_conn_str: "Driver={example;PWD=not_an_attribute};pWd={secret;value};".into(),
             read_only: false,
             ssl_mode: None,
-            ssl_root_cert: None,
+            ssl_root_cert: None, default_schema: None,
             password: None,
         };
         let path =
@@ -346,4 +363,21 @@ fn older_configs_keep_driver_tls_defaults() {
     assert_eq!(configs[2].effective_ssl_mode(), SslMode::VerifyFull);
     let serialized = serde_json::to_string(&configs).unwrap();
     assert!(!serialized.contains("ssl_"));
+}
+
+#[cfg(test)]
+mod default_schema_tests {
+    use super::*;
+    fn config() -> ConnConfig { serde_json::from_str(r#"{"id":"x","name":"x","kind":"postgres"}"#).unwrap() }
+    #[test] fn legacy_config_and_safe_identifier_quoting() {
+        let mut c = config();
+        assert_eq!(c.default_schema_name().unwrap(), None);
+        assert!(!serde_json::to_string(&c).unwrap().contains("default_schema"));
+        c.default_schema = Some("owner\"; DROP TABLE t;--".into());
+        assert_eq!(c.quoted_default_schema().unwrap().unwrap(), "\"owner\"\"; DROP TABLE t;--\"");
+        c.default_schema = Some(" bad ".into());
+        assert!(c.default_schema_name().is_err());
+        c.default_schema = Some("bad\nname".into());
+        assert!(c.default_schema_name().is_err());
+    }
 }

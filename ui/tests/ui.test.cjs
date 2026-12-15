@@ -5,16 +5,20 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
-test('リリース制限は比較と結合を有効にし、未検証ODBCのみ無効にする', () => {
-  const mode={checked:true,disabled:false}, label={dataset:{},textContent:''}, comparison={checked:true,disabled:false}, comparisonLabel={dataset:{},textContent:''};
+test('32-bit parameters reject out-of-range values without narrowing 64-bit inputs', () => {
+  const context=vm.createContext({});
+  vm.runInContext(section('function invalidParam(', 'const PTYPES'), context);
+  for (const value of ['-2147483648','2147483647',' 42 ']) assert.equal(context.invalidParam('int32',value),false,value);
+  for (const value of ['-2147483649','2147483648','1.5','']) assert.equal(context.invalidParam('int32',value),true,value);
+  assert.equal(context.invalidParam('int','2147483648'),false);
+});
+
+test('リリース制限は未検証ODBCを無効にする', () => {
   const options={oracle:{dataset:{},disabled:false},odbc:{dataset:{},disabled:false}};
-  const elements={'#federatedMode':mode,'#federatedLabel':label,'#autoCompare':comparison,'#autoCompareLabel':comparisonLabel};
-  const context=vm.createContext({$:s=>elements[s], form:{kind:{querySelector:s=>options[s.includes('oracle')?'oracle':'odbc']}}});
+  const context=vm.createContext({form:{kind:{querySelector:s=>options[s.includes('oracle')?'oracle':'odbc']}}});
   vm.runInContext(section('function applyReleaseRestrictions(', '\nif (T) invoke("release_restrictions_enabled")'),context);
-  context.applyReleaseRestrictions(false); assert.equal(mode.disabled,false);
+  context.applyReleaseRestrictions(false); assert.equal(options.odbc.disabled,false);
   context.applyReleaseRestrictions(true);
-  assert.equal(comparison.checked,true); assert.equal(comparison.disabled,false); assert.equal(comparisonLabel.textContent,'比較実行');
-  assert.equal(mode.checked,true); assert.equal(mode.disabled,false); assert.equal(label.textContent,'複数DB結合');
   assert.equal(options.oracle.disabled,false); assert.equal(options.odbc.disabled,true);
 });
 
@@ -22,28 +26,34 @@ test('実行中は旧結果の可能性を表示し、コピーとExcel出力を
   const result={columns:['id'],rows:[]}, old={status:'ok',result,connectionId:'db1',metadata:{connection:'元DB'}};
   const a={conn:'db1',outcomes:[old],rtab:0,logActive:false,evidenceIndex:null}, b={conn:'db1',outcomes:[old],rtab:0,logActive:false,evidenceIndex:null};
   const notice=()=>({classList:{toggle(_name,hidden){this.hidden=hidden;}},textContent:''});
-  const elements={'#resultRunNotice':notice(),'#resultSourceNotice':notice(),'#btnCopy':{},'#btnExcel':{},'#btnExcelAll':{}};
-  const running=new WeakMap(), context=vm.createContext({$:s=>elements[s],runActivity:running,S:{tabs:[a,b]},evidence:{pairs:[]}});
+  const elements={'#resultRunNotice':notice(),'#resultSourceNotice':notice(),'#btnExcel':{},'#btnRefreshResult':{}};
+  const running=new WeakMap(), context=vm.createContext({$:s=>elements[s],runActivity:running,S:{tabs:[a,b]},evidence:{pairs:[]},canRefreshResult:()=>true});
   vm.runInContext(section('function hasForeignResults(', 'function renderChrome('), context);
   context.updateResultSafety(a);
   assert.equal(elements['#resultRunNotice'].classList.hidden,true);
   assert.equal(elements['#btnExcel'].disabled,false);
   running.set(a,{}); context.updateResultSafety(a);
   assert.equal(elements['#resultRunNotice'].classList.hidden,false);
-  assert.equal(elements['#btnCopy'].disabled,true); assert.equal(elements['#btnExcel'].disabled,true); assert.equal(elements['#btnExcelAll'].disabled,true);
+  assert.equal(elements['#btnExcel'].disabled,true);
   context.updateResultSafety(b);
-  assert.equal(elements['#resultRunNotice'].classList.hidden,true); assert.equal(elements['#btnExcel'].disabled,false); assert.equal(elements['#btnExcelAll'].disabled,true);
+  assert.equal(elements['#resultRunNotice'].classList.hidden,true); assert.equal(elements['#btnExcel'].disabled,false);
   running.delete(a); context.updateResultSafety(a);
-  assert.equal(elements['#resultRunNotice'].classList.hidden,true); assert.equal(elements['#btnExcelAll'].disabled,false);
+  assert.equal(elements['#resultRunNotice'].classList.hidden,true);
   a.conn='db2'; context.updateResultSafety(a);
   assert.equal(elements['#resultSourceNotice'].classList.hidden,false); assert.match(elements['#resultSourceNotice'].textContent,/元DB/);
-  assert.equal(elements['#btnCopy'].disabled,true); assert.equal(elements['#btnExcel'].disabled,true); assert.equal(elements['#btnExcelAll'].disabled,true);
+  assert.equal(elements['#btnExcel'].disabled,true);
+  a.outcomes=[{...old,federated:true,sourceConnectionIds:['db1','db2']}];
+  context.updateResultSafety(a);
+  assert.equal(elements['#resultSourceNotice'].classList.hidden,true);
+  assert.equal(elements['#btnExcel'].disabled,true);
+  a.conn='unrelated'; context.updateResultSafety(a);
+  assert.equal(elements['#resultSourceNotice'].classList.hidden,false);
   a.conn='db1'; context.updateResultSafety(a);
   assert.equal(elements['#resultSourceNotice'].classList.hidden,true); assert.equal(elements['#btnExcel'].disabled,false);
 });
 
 test('Oracleの結果警告はコピーとExcel出力の完了通知にも残る', async () => {
-  const buttons={'#btnCopy':{},'#btnExcel':{},'#btnExcelAll':{}}, messages=[], copies=[], exports=[];
+  const buttons={'#btnExcel':{}}, messages=[], copies=[], exports=[];
   const result={columns:['label'],rows:[[{t:'Text',v:'?'}]],warnings:['Oracleの文字置換'],truncated:false};
   const tab={rtab:0,conn:'db',outcomes:[{status:'ok',result}]};
   const context=vm.createContext({$:s=>buttons[s],curTab:()=>tab,S:{tabs:[tab]},guard:fn=>fn(),
@@ -52,16 +62,16 @@ test('Oracleの結果警告はコピーとExcel出力の完了通知にも残る
     invoke:async(command,args)=>exports.push({command,args})});
   vm.runInContext(section('function exceedsExcelRowLimit', '$("#btnExcel").onclick'),context);
   vm.runInContext(section('$("#btnExcel").onclick', '\n// ---------------- エディタ'),context);
-  await buttons['#btnCopy'].onclick();
+  await context.copyResult();
   assert.equal(copies[0],'label\n?'); assert.match(messages.at(-1).message,/結果の警告/); assert.equal(messages.at(-1).error,true);
   await buttons['#btnExcel'].onclick();
   assert.equal(exports[0].args.sheets[0][1],result); assert.match(messages.at(-1).message,/結果の警告/); assert.equal(messages.at(-1).error,true);
-  await buttons['#btnExcelAll'].onclick();
+  await context.exportAllTabResults();
   assert.equal(exports[1].args.sheets[0][1],result); assert.match(messages.at(-1).message,/結果の警告/); assert.equal(messages.at(-1).error,true);
 });
 
 test('ExcelはUTF-16上限を超える値と列名の切り詰めを通知する', async () => {
-  const buttons={'#btnCopy':{},'#btnExcel':{},'#btnExcelAll':{}}, messages=[];
+  const buttons={'#btnExcel':{}}, messages=[];
   const boundary='😀'.repeat(16383)+'a';
   const result={columns:['label'],rows:[[{t:'Text',v:boundary}]],warnings:[],truncated:false};
   const tab={rtab:0,conn:'db',outcomes:[{status:'ok',result}]};
@@ -77,7 +87,7 @@ test('ExcelはUTF-16上限を超える値と列名の切り詰めを通知する
   assert.match(messages.at(-1).message,/切り詰め/); assert.equal(messages.at(-1).error,true);
   result.rows=[]; result.columns=[boundary+'a'];
   result.warnings=['結果の警告'];
-  await buttons['#btnExcelAll'].onclick();
+  await context.exportAllTabResults();
   assert.match(messages.at(-1).message,/切り詰め/); assert.equal(messages.at(-1).error,true);
   assert.match(messages.at(-1).message,/結果・数値の警告/);
 });
@@ -88,8 +98,8 @@ test('クリップボード失敗後にコピー成功を通知しない', async
   const context=vm.createContext({$:()=>button,curTab:()=>tab,numericWarnings:async()=>[],
     navigator:{clipboard:{writeText:async()=>{throw new Error('denied');}}},setMsg:(message,error)=>messages.push({message,error})});
   vm.runInContext(section('async function clip(', '// ---------------- エディタタブ'),context);
-  vm.runInContext(section('$("#btnCopy").onclick', '// ---------------- エディタ'),context);
-  await button.onclick();
+  vm.runInContext(section('async function copyResult(', '// ---------------- エディタ'),context);
+  await context.copyResult();
   assert.equal(messages.length,1); assert.match(messages[0].message,/コピーできません/); assert.equal(messages[0].error,true);
 });
 
@@ -98,8 +108,69 @@ function section(start, end) {
   const first = source.indexOf(start);
   const last = source.indexOf(end, first);
   assert.ok(first >= 0 && last > first, `対象範囲が見つかりません: ${start}`);
-  return source.slice(first, last);
+  let body = source.slice(first, last);
+  if (start === 'async function run(mode)') body = section('function inlineParameters(', 'function statementAt(') + '\n' + body;
+  if (start === 'function exceedsExcelRowLimit') body = section('function resultComment(', 'function updateCellOverflow(') + '\n' + body;
+  if (!body.includes("SAVED_RESULTS_ID")) return body;
+  return source.match(/^const SAVED_RESULTS_.*$/gm).join("\n") + "\n" + body;
 }
+
+test('結果更新はエディタの更新文を実行せず、元のSELECTとバインド値で比較を続ける', async () => {
+  const db = {id:'db', kind:'sqlite', database:'sample.db'};
+  const params = [{name:'id', value:'42'}];
+  const previous = {statement:'SELECT value FROM t WHERE id=:id', connectionId:'db', result:{columns:['value'], rows:[['old']]}};
+  const updateLog = {statement:'UPDATE t SET value = 1', status:'ok', result:{columns:[]}};
+  const tab = {conn:'db', outcomes:[updateLog], rtab:0, logActive:true, lastSelect:previous};
+  const calls = [];
+  const context = vm.createContext({
+    S:{tabs:[tab], open:new Set(['db']), tx:new Set(['db']), txUncertain:new Set()},
+    evidence:{pairs:[]}, curTab:()=>tab, conn:()=>db, $:()=>({checked:true}),
+    T:{core:{Channel:class {}}},
+    runningTabs:new WeakSet(), runningTransactions:new Set(), maskSql:s=>s,
+    setRunPhase(){}, finishRunPhase(){}, renderChrome(){}, renderResults(){}, setMsg(){},
+    guard:fn=>fn(), invoke:async (command, args) => {
+      calls.push({command,args});
+      return {in_transaction:true, outcomes:[{status:'ok', result:{columns:['value'], rows:[['new']]}}]};
+    },
+    captureComparison:async (_tab, _id, _params, _metadata, _pg, _ms, _my, results) => {
+      assert.equal(results.length,1);
+      assert.equal(results[0].result.rows[0][0],'new');
+    },
+  });
+  vm.runInContext(section('function comparisonSelectCandidate(', 'function checkComparisonWarning('), context);
+  vm.runInContext(section('function resultConnectionKey(', 'function fmtNum('), context);
+  previous.refresh = {params, source:context.resultConnectionKey(db)};
+  await context.refreshResult();
+  assert.equal(calls.length,1);
+  assert.equal(calls[0].command,'run_sql');
+  assert.equal(calls[0].args.sql,previous.statement);
+  assert.equal(calls[0].args.params,params);
+  assert.equal(tab.outcomes[0],updateLog);
+  assert.equal(tab.outcomes[tab.rtab].result.rows[0][0],'new');
+  assert.equal(context.S.tx.has('db'),true);
+  db.database = 'other.db';
+  assert.equal(context.canRefreshResult(tab),false);
+});
+
+test('cached WHERE supports result sets without a re-query or connection', () => {
+  const context=vm.createContext({});
+  vm.runInContext(section('function canFilterResult(', 'function applyResultWhere('),context);
+  assert.equal(context.canFilterResult({status:'ok',result:{columns:['id'],rows:[],truncated:true},federated:true}),true);
+  assert.equal(context.canFilterResult({status:'ok',executionPlan:true,result:{columns:['plan'],rows:[]}}),false);
+  assert.equal(context.canFilterResult({status:'err'}),false);
+  const render=source.slice(source.indexOf('function renderResults()'),source.indexOf('function renderResults()')+1500);
+  assert.match(render,/whereBar\.hidden = !canFilterResult\(whereOutcome\)/);
+});
+
+test('cached WHERE reuses original rows without database calls', () => {
+  const rows=[[{t:'Int',v:1}],[{t:'Int',v:2}]], outcome={status:'ok',result:{columns:['id'],rows},whereDraft:'"id" = 2'};
+  const tab={outcomes:[outcome],rtab:0,logActive:false,evidenceIndex:null};
+  const context=vm.createContext({curTab:()=>tab,VeqSqlResultFilter:require('../result-filter.js'),SafeSqlI18n:{translate:key=>key},setMsg(){},renderResults(){}});
+  vm.runInContext(section('function canFilterResult(', 'async function refreshResult('),context);
+  context.applyResultWhere(); assert.equal(outcome.result.rows[0][0].v,2);
+  outcome.whereDraft='"id" = 1'; context.applyResultWhere(); assert.equal(outcome.result.rows[0][0].v,1);
+  outcome.whereDraft=''; context.applyResultWhere(); assert.equal(outcome.result.rows,rows);
+});
 
 test('切り取りはコピー失敗時や待機中の変更時に編集内容を削除しない', async () => {
   for (const change of ['failure', 'text', 'selection', 'tab', 'none']) {
@@ -251,10 +322,25 @@ test('安全整数範囲外の整数文字列は表示・コピーでも桁を�
   const result = {columns:['n'], rows:[[{t:'Int',v:value}]]};
   const context = vm.createContext({ $:() => button, curTab:() => ({rtab:0,outcomes:[{status:'ok',result}]}), clip:async (text) => copies.push(text), setMsg(){}, esc:String });
   vm.runInContext(section('function fmtNum(', 'const GRID_ROW_HEIGHT'), context);
-  vm.runInContext(section('$("#btnCopy").onclick', '\n// ---------------- エディタ'), context);
+  vm.runInContext(section('async function copyResult(', '\n// ---------------- エディタ'), context);
   assert.match(context.cell({t:'Int',v:value}), new RegExp(value));
-  await button.onclick();
+  await context.copyResult();
   assert.equal(copies[0], `n\n${value}`);
+});
+
+test('copy localizes unavailable float marker but preserves identical user text', async () => {
+  const i18n = require('../i18n.js'), copies = [];
+  const result = {columns:['value','text'],rows:[[{t:'Float',v:null},{t:'Text',v:'取得不可'}]]};
+  const context = vm.createContext({SafeSqlI18n:i18n,$:()=>({}),curTab:()=>({rtab:0,outcomes:[{status:'ok',result}]}),
+    clip:async text=>copies.push(text),setMsg(){},numericWarnings:async()=>[]});
+  vm.runInContext(section('async function copyResult(', '\n// ---------------- エディタ'),context);
+  try {
+    for (const lang of ['ja','en','zh-CN','ko','es','de','fr','ar','pt-BR','hi']) {
+      i18n.setLanguage(lang);
+      await context.copyResult();
+      assert.equal(copies.at(-1),`value\ttext\n${i18n.translate('legacy_bd9f3fddb71b')}\t取得不可`,lang);
+    }
+  } finally { i18n.setLanguage('ja'); }
 });
 
 test('大量行のコピーは分割して画面へ制御を返し、行順と値を保つ', async () => {
@@ -266,8 +352,8 @@ test('大量行のコピーは分割して画面へ制御を返し、行順と�
     clip:async (text) => copies.push(text), setMsg:(message) => messages.push(message),
     setTimeout:(callback) => { yields.push(true); callback(); }, numericWarnings:() => [],
   });
-  vm.runInContext(section('$("#btnCopy").onclick', '// ---------------- エディタ'), context);
-  await button.onclick();
+  vm.runInContext(section('async function copyResult(', '// ---------------- エディタ'), context);
+  await context.copyResult();
   assert.equal(yields.length, 2);
   assert.equal(copies[0], ['id\tname', ...rows.map((row) => `${row[0].v}\t${row[1].v}`)].join('\n'));
   assert.match(messages[0], /作成中/);
@@ -324,9 +410,9 @@ test('10万行の末尾付近でも表示範囲を限定し選択を保持する
   const table = { isConnected: true, tHead: { offsetHeight: 26 }, getBoundingClientRect: () => ({ top: -wrap.scrollTop }) };
   const context = vm.createContext({ body, rows, wrap, table });
   const grid = section('function fmtNum(', 'function renderResults()');
-  vm.runInContext(`const esc = (s) => String(s).replace(/[&<>\"]/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;'}[c]));\n${grid}\ngridActive = {wrap, table, body, result: {columns:['x'], rows}, tab: {gridSelection:{result:0,row:99999,col:0}}, resultIndex:0}; paintGridRows();`, context);
+  vm.runInContext(`const esc = (s) => String(s).replace(/[&<>\"]/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;'}[c]));\n${grid}\ngridActive = {wrap, table, body, result: {columns:['x'], rows}, tab: {gridSelection:{result:0,rows:{anchor:99999,ranges:[{first:99999,end:100000}]}}}, resultIndex:0}; paintGridRows();`, context);
   assert.match(body.innerHTML, /data-row="99999"/);
-  assert.match(body.innerHTML, /class="sel num">100000/);
+  assert.match(body.innerHTML, /data-row="99999" class="grid-row-selected".*class="num" dir="ltr">100000/);
   assert.ok((body.innerHTML.match(/data-row=/g) || []).length <= 34);
   assert.match(body.innerHTML, /virtual-spacer/);
 });
@@ -335,13 +421,58 @@ function closeFixture({ tx = false, unknown = false, running = false, flush = as
   const tab = {}, runningTabs = new WeakSet(running ? [tab] : []);
   const title = {}, help = {};
   const elements = { '#closeDlg': { open: false, querySelector(s) { return s === 'h2' ? title : help; }, showModal() { this.open = true; }, close() { this.open = false; } }, '#closeCancel': {}, '#closeConfirm': {} };
-  let callback, destroyed = 0, message = '';
+  let callback, destroyed = 0, message = '', messageArgs = [];
   const appWindow = { onCloseRequested(fn) { callback = fn; return Promise.resolve(); }, destroy() { destroyed++; return Promise.resolve(); } };
-  const context = vm.createContext({ T: { window: { getCurrentWindow: () => appWindow } }, S: { tx: new Set(tx ? ['db'] : []), txUncertain: new Set(unknown ? ['db'] : []), tabs: [tab] }, SafeSqlI18n: require('../i18n.js'), runningTabs, savingTabs: new WeakSet(), editor: {}, curTab: () => tab, syncEditorReadOnly() {}, flushWorkspace: flush, $: id => elements[id], setMsg: text => { message = text; } });
+  const context = vm.createContext({ T: { window: { getCurrentWindow: () => appWindow } }, S: { tx: new Set(tx ? ['db'] : []), txUncertain: new Set(unknown ? ['db'] : []), tabs: [tab] }, SafeSqlI18n: require('../i18n.js'), runningTabs, savingTabs: new WeakSet(), editor: {}, curTab: () => tab, syncEditorReadOnly() {}, flushWorkspace: flush, $: id => elements[id], setMsg: (...args) => { messageArgs = args; message = args[0]; } });
   vm.runInContext(section('if (T?.window?.getCurrentWindow)', '\nS.tabs.push('), context);
-  return { tab, runningTabs, elements, title, help, close: () => callback({ preventDefault() {} }), destroyed: () => destroyed, message: () => message };
+  return { tab, runningTabs, elements, title, help, close: () => callback({ preventDefault() {} }), destroyed: () => destroyed, message: () => message, messageArgs: () => messageArgs };
 }
 const nextTurn = () => new Promise(resolve => setImmediate(resolve));
+test('tray close hides the window and a running scheduled task prevents exit', async () => {
+  const tab={}, callbacks={}, calls=[];
+  const elements={ '#closeDlg': {open:false,querySelector(){return {};},showModal(){this.open=true;},close(){this.open=false;}}, '#closeCancel':{}, '#closeConfirm':{} };
+  let close, destroyed=0, message='';
+  const appWindow={onCloseRequested(fn){close=fn;return Promise.resolve();},destroy(){destroyed++;return Promise.resolve();}};
+  const context=vm.createContext({
+    T:{window:{getCurrentWindow:()=>appWindow},event:{listen(name,fn){callbacks[name]=fn;return Promise.resolve();}}},
+    S:{tx:new Set(),txUncertain:new Set(),tabs:[tab]},SafeSqlI18n:require('../i18n.js'),
+    runningTabs:new WeakSet(),savingTabs:new WeakSet(),editor:{},curTab:()=>tab,syncEditorReadOnly(){},flushWorkspace:async()=>{},
+    $:id=>elements[id],setMsg:text=>{message=text;},invoke:async name=>{calls.push(name);if(name==='tray_available')return true;if(name==='prepare_scheduler_exit')return false;return null;},
+  });
+  vm.runInContext(section('if (T?.window?.getCurrentWindow)', '\nS.tabs.push('),context);
+  await nextTurn();close({preventDefault(){}});await nextTurn();
+  assert.ok(calls.includes('hide_main_to_tray'));assert.equal(destroyed,0);
+  callbacks['tray-exit-request']();await nextTurn();
+  assert.ok(calls.includes('prepare_scheduler_exit'));assert.equal(destroyed,0);assert.match(message,/自動タスク実行中/);
+});
+test('when the tray is unavailable an existing task requires exit confirmation', async () => {
+  const tab={}, elements={ '#closeDlg': {open:false,querySelector(){return {};},showModal(){this.open=true;},close(){this.open=false;}}, '#closeCancel':{}, '#closeConfirm':{} };
+  let close, destroyed=0, choice=null, prompts=0;
+  const appWindow={onCloseRequested(fn){close=fn;return Promise.resolve();},destroy(){destroyed++;return Promise.resolve();}};
+  const context=vm.createContext({T:{window:{getCurrentWindow:()=>appWindow},event:{listen(){return Promise.resolve();}}},
+    S:{tx:new Set(),txUncertain:new Set(),tabs:[tab]},SafeSqlI18n:require('../i18n.js'),
+    runningTabs:new WeakSet(),savingTabs:new WeakSet(),editor:{},curTab:()=>tab,syncEditorReadOnly(){},flushWorkspace:async()=>{},
+    $:id=>elements[id],setMsg(){},fileChoice:async()=>{prompts++;return choice;},
+    invoke:async name=>name==='tray_available'?false:name==='macro_feature_enabled'?true:name==='list_macro_tasks'?[{id:'daily'}]:true});
+  vm.runInContext(section('if (T?.window?.getCurrentWindow)', '\nS.tabs.push('),context);
+  await nextTurn();close({preventDefault(){}});await nextTurn();
+  assert.equal(prompts,1);assert.equal(destroyed,0);
+  choice='exit';close({preventDefault(){}});await nextTurn();
+  assert.equal(prompts,2);assert.equal(destroyed,1);
+});
+test('explicit tray exit waits for a manual macro operation', async () => {
+  const tab={kind:'macro',macroBusy:true}, events={}, elements={ '#closeDlg':{open:false,querySelector(){return {};},showModal(){this.open=true;},close(){this.open=false;}}, '#closeCancel':{}, '#closeConfirm':{} };
+  let destroyed=0,message='',close;const calls=[];
+  const appWindow={onCloseRequested(fn){close=fn;return Promise.resolve();},destroy(){destroyed++;return Promise.resolve();}};
+  const context=vm.createContext({T:{window:{getCurrentWindow:()=>appWindow},event:{listen(name,fn){events[name]=fn;return Promise.resolve();}}},
+    S:{tx:new Set(),txUncertain:new Set(),tabs:[tab]},SafeSqlI18n:require('../i18n.js'),runningTabs:new WeakSet(),savingTabs:new WeakSet(),
+    editor:{},curTab:()=>tab,syncEditorReadOnly(){},flushWorkspace:async()=>{},$:id=>elements[id],setMsg:text=>{message=text;},invoke:async name=>{calls.push(name);return name==='tray_available';}});
+  vm.runInContext(section('if (T?.window?.getCurrentWindow)', '\nS.tabs.push('),context);
+  await nextTurn();close({preventDefault(){}});await nextTurn();
+  assert.ok(calls.includes('hide_main_to_tray'));assert.equal(destroyed,0);
+  events['tray-exit-request']();await nextTurn();
+  assert.equal(destroyed,0);assert.match(message,/マクロの処理中/);
+});
 test('未コミット時はタブを保存してから終了を止め、キャンセルと終了を選べる', async () => {
   let saves = 0; const f = closeFixture({ tx: true, flush: async () => { saves++; } });
   f.close(); await nextTurn(); assert.equal(saves, 1); assert.equal(f.elements['#closeDlg'].open, true);
@@ -367,20 +498,20 @@ test('接続状態不明では未コミットと断定せず終了を確認す�
   f.elements['#closeCancel'].onclick(); assert.equal(f.destroyed(), 0);
 });
 
-test('トランザクション開始中は重複操作と終了を防ぐ', async () => {
+test('コミット処理中は重複操作と終了を防ぐ', async () => {
   const first = { conn: 'db' }, second = { conn: 'db' }, tabs = [first, second], runningTabs = new WeakSet();
   const elements = { '#closeDlg': { open: false, querySelector() { return {}; }, showModal() { this.open = true; }, close() { this.open = false; } }, '#closeCancel': {}, '#closeConfirm': {} };
   let current = first, release, callback, calls = 0, prevented = 0;
   const appWindow = { onCloseRequested(fn) { callback = fn; return Promise.resolve(); }, destroy() { throw Error('終了してはいけません'); } };
   const context = vm.createContext({
-    T: { window: { getCurrentWindow: () => appWindow } }, S: { tabs, tx: new Set(), txUncertain: new Set(), open: new Set(['db']) }, SafeSqlI18n: require('../i18n.js'),
+    T: { window: { getCurrentWindow: () => appWindow } }, S: { tabs, tx: new Set(['db']), txUncertain: new Set(), open: new Set(['db']) }, SafeSqlI18n: require('../i18n.js'),
     curTab: () => current, runningTabs, runningTransactions: new Set(), savingTabs: new WeakSet(), editor: {}, syncEditorReadOnly() {}, flushWorkspace: async () => {},
     guard: (fn) => fn(), invoke: () => { calls++; return new Promise((resolve) => { release = resolve; }); },
-    renderChrome() {}, setMsg() {}, $: (id) => elements[id],
+    renderChrome() {}, setMsg() {}, invalidateSchema() {}, $: (id) => elements[id],
   });
-  vm.runInContext(section('async function tx(cmd, label)', '\n$("#btnBegin")'), context);
+  vm.runInContext(section('async function tx(cmd, label)', '\n$("#btnCommit")'), context);
   vm.runInContext(section('if (T?.window?.getCurrentWindow)', '\nS.tabs.push('), context);
-  const pending = context.tx('tx_begin', '開始'); current = second; await context.tx('tx_begin', '開始'); assert.equal(calls, 1);
+  const pending = context.tx('tx_commit', 'コミット'); current = second; await context.tx('tx_commit', 'コミット'); assert.equal(calls, 1);
   callback({ preventDefault() { prevented++; } }); assert.equal(prevented, 1);
   release(true); await pending; assert.equal(context.S.tx.has('db'), true);
   callback({ preventDefault() { prevented++; } }); await nextTurn(); assert.equal(elements['#closeDlg'].open, true);
@@ -390,11 +521,11 @@ test('トランザクション操作と状態照会が失敗したら終了確�
   const tab = { conn: 'db' };
   const context = vm.createContext({
     curTab: () => tab, S: { tabs: [tab], tx: new Set(), open: new Set(['db']) },
-    runningTabs: new WeakSet(), runningTransactions: new Set(), renderChrome() {}, setMsg() {},
+    runningTabs: new WeakSet(), runningTransactions: new Set(), renderChrome() {}, setMsg() {}, invalidateSchema() {},
     guard: async (fn) => { try { await fn(); } catch {} }, invoke: async () => { throw Error('失敗'); },
   });
-  vm.runInContext(section('async function tx(cmd, label)', '\n$("#btnBegin")'), context);
-  await context.tx('tx_begin', '開始');
+  vm.runInContext(section('async function tx(cmd, label)', '\n$("#btnCommit")'), context);
+  await context.tx('tx_commit', 'コミット');
   assert.equal(context.S.tx.has('db'), true);
   assert.equal(context.runningTabs.has(tab), false);
 });
@@ -461,7 +592,7 @@ test('入れ子のコミット後もTxが残る場合は継続中と表示する
     invalidateSchema() {},
     setMsg: (message) => messages.push(message), guard: (fn) => fn(), invoke: async () => inTx,
   });
-  vm.runInContext(section('async function tx(cmd, label)', '\n$("#btnBegin")'), context);
+  vm.runInContext(section('async function tx(cmd, label)', '\n$("#btnCommit")'), context);
   await context.tx('tx_commit', 'コミットしました');
   assert.equal(context.S.tx.has('db'), true);
   assert.match(messages.at(-1), /継続中/);
@@ -474,6 +605,10 @@ test('入れ子のコミット後もTxが残る場合は継続中と表示する
 test('タブ保存失敗時は終了せずエラーを表示する', async () => {
   const f = closeFixture({ flush: async () => { throw Error('disk error'); } });
   f.close(); await nextTurn(); assert.equal(f.destroyed(), 0); assert.match(f.message(), /終了できません/);
+  assert.deepEqual(f.messageArgs().slice(1), [true, true]);
+  const i18n = require('../i18n.js');
+  try { i18n.setLanguage('en'); assert.equal(i18n.translateStatus(f.message()), 'Could not exit: Error: disk error'); }
+  finally { i18n.setLanguage('ja'); }
 });
 test('未コミット確認中の編集は終了確定時に再度保存する', async () => {
   let saves = 0; const f = closeFixture({ tx: true, flush: async () => { saves++; } });
@@ -504,6 +639,43 @@ test('ツリーは1000件ずつ表示し、区切り文字を含むパスを区�
   assert.notEqual(context.keys[0], context.keys[1]);
 });
 
+test('tree search filters connections, fetches collapsed branches and avoids disconnected databases', async () => {
+  const root = {innerHTML:'', classList:{remove(){}}, scrollTop:0};
+  const filter = {value:'labaccess'};
+  const connections = [{id:'a',name:'LabAccess',kind:'odbc'},{id:'s',name:'LabSQLite',kind:'sqlite'}];
+  const db = {label:'main',kind:'db',key:'db:main',expandable:true};
+  const folder = {label:'tables',kind:'folder',key:'folder:tables',expandable:true};
+  const customers = {label:'customers',kind:'table',key:'table:customers',expandable:true};
+  const invocations = [];
+  const S = {conns:connections,open:new Set(['a']),busy:new Set(),kids:new Map(),treeLimits:new Map(),exp:new Set(),tabs:[]};
+  const pk = (id,parts) => id + '/' + parts.join('/');
+  const ctx = vm.createContext({
+    S, pk, ICON:{}, KIND_LABEL:{}, $:selector => selector==='#tree' ? root : filter,
+    conn:id => connections.find(c=>c.id===id), esc:String, SAVED_RESULTS_ID:'saved',
+    runningTransactions:new Set(), SafeSqlI18n:require('../i18n.js'),
+    async loadKids(id,path) {
+      invocations.push(pk(id,path));
+      const found = [db,folder,customers].slice(path.length,path.length+1);
+      S.kids.set(pk(id,path),found);
+      return found;
+    },
+  });
+  vm.runInContext(section('function leafMatch(', '\nasync function toggleNode'),ctx);
+  ctx.renderTree();
+  assert.match(root.innerHTML,/LabAccess/);
+  assert.doesNotMatch(root.innerHTML,/LabSQLite/);
+  filter.value='customers';
+  await vm.runInContext('activeTreeSearch={query:"customers",pending:true}; loadTreeSearchBranches(activeTreeSearch)',ctx);
+  assert.deepEqual(invocations,['a/','a/db:main','a/db:main/folder:tables']);
+  assert.match(root.innerHTML,/LabAccess[\s\S]*customers/);
+  assert.doesNotMatch(root.innerHTML,/LabSQLite/);
+  assert.equal(S.exp.size,0);
+  filter.value='';
+  ctx.renderTree();
+  assert.match(root.innerHTML,/LabSQLite/);
+  assert.doesNotMatch(root.innerHTML,/customers/);
+});
+
 test('同名Accessインデックスのメニューは内部キーではなく表示名を挿入する', () => {
   let handler, menu, inserted;
   const index = { dataset: { c: 'db', p: JSON.stringify(['db:test', 'folder:indexes', 'index:["表:一","名前:一"]']), k: 'index' }, querySelector: () => ({ textContent: '名前:一' }) };
@@ -512,7 +684,7 @@ test('同名Accessインデックスのメニューは内部キーではなく�
     S: { open: new Set(), kids: new Map() }, conn: () => ({}), pk: () => 'key', renderTree() {},
     showMenu: (x, y, items) => { menu = items; }, insertAtCursor: (text) => { inserted = text; },
   });
-  vm.runInContext(section('$("#tree").addEventListener("contextmenu"', '\nasync function clip('), context);
+  vm.runInContext(section('for (const treeRoot of [$("#tree"), $("#macroLogTree")].filter(root => typeof root?.addEventListener === "function")) treeRoot.addEventListener("contextmenu"', '\nasync function clip('), context);
   handler({ target: { closest: () => index }, preventDefault() {}, clientX: 0, clientY: 0 });
   menu[0].fn();
   assert.equal(inserted, '名前:一');
@@ -538,11 +710,34 @@ test('Accessインデックスの取得不能案内は検索中も残り、更�
     pk: (cid, path) => cid + '/' + path.join('/'), renderTree() {}, invalidateSchema() {}, setMsg() {}, identifierDialect: () => 'access',
     showMenu: (x, y, items) => { menu = items; }, loadKids: async (cid, path) => { loaded = Array.from(path); },
   });
-  vm.runInContext(section('$("#tree").addEventListener("contextmenu"', '\nasync function clip('), eventContext);
+  vm.runInContext(section('for (const treeRoot of [$("#tree"), $("#macroLogTree")].filter(root => typeof root?.addEventListener === "function")) treeRoot.addEventListener("contextmenu"', '\nasync function clip('), eventContext);
   handler({ target: { closest: () => element }, preventDefault() {}, clientX: 0, clientY: 0 });
   await menu[0].fn();
   assert.deepEqual(loaded, parent);
   assert.equal(eventContext.S.kids.has('db/db:test'), false);
+});
+
+test('folder warnings translate while database object comments remain unchanged', () => {
+  const i18n = require('../i18n.js');
+  const warning = 'ACE OLE DBを利用できないか、ファイルがロックされている可能性があります';
+  const context = vm.createContext({SafeSqlI18n:i18n, warning});
+  const tree = section('function leafMatch(', 'function renderTree()');
+  vm.runInContext(`const esc = (s) => String(s); const pk = (cid, path) => cid + '/' + path.join('/');
+    const S = {kids:new Map(),treeLimits:new Map(),exp:new Set(),sel:''}, ICON = {};
+    ${tree}
+    S.kids.set(pk('c',[]), [
+      {kind:'folder',key:'folder:indexes',label:'インデックス（取得できません）',comment:warning,expandable:false},
+      {kind:'table',key:'table:t',label:'t',comment:warning,expandable:false}
+    ]);`, context);
+  try {
+    for (const lang of ['ja','en','zh-CN','ko','es','de','fr','ar','pt-BR','hi']) {
+      i18n.setLanguage(lang);
+      const html = vm.runInContext("treeHtml('c',[],1,'')", context);
+      assert.ok(html.includes(i18n.translate('legacy_8000000000f3')), lang);
+      assert.ok(html.includes(i18n.translate('legacy_8000000000f4')), lang);
+      assert.ok(html.includes(`title="${warning}"`), lang + ': database comment');
+    }
+  } finally { i18n.setLanguage('ja'); }
 });
 
 test('Accessのツリー更新は再接続せず反映遅延の可能性を案内する', async () => {
@@ -556,7 +751,7 @@ test('Accessのツリー更新は再接続せず反映遅延の可能性を案�
     showMenu: (x, y, items) => {menu = items;},
     disconnectConn: () => {throw new Error('再接続してはいけません');},
   });
-  vm.runInContext(section('$("#tree").addEventListener("contextmenu"', '\nasync function clip('), context);
+  vm.runInContext(section('for (const treeRoot of [$("#tree"), $("#macroLogTree")].filter(root => typeof root?.addEventListener === "function")) treeRoot.addEventListener("contextmenu"', '\nasync function clip('), context);
   const element = {dataset:{c:'db',p:JSON.stringify(['db:test']),k:'db'}};
   handler({target:{closest:()=>element},preventDefault(){},clientX:0,clientY:0});
   await menu[0].fn();
@@ -573,8 +768,8 @@ test('主キー情報が取れない列に状態を表示する', () => {
     const S = {kids:new Map(),treeLimits:new Map(),exp:new Set(),sel:''}, ICON = {};
     ${tree}
     S.kids.set(pk('c',['table:t']), [
-      {kind:'column', key:'column:id', label:'id', sub:'INTEGER', comment:'INTEGER（主キー情報は取得できません）'},
-      {kind:'column', key:'column:name', label:'name', sub:'TEXT', comment:'TEXT'},
+      {kind:'column', key:'column:id', label:'id', sub:'INTEGER', comment:'INTEGER（主キー情報は取得できません）', pk_info_unavailable:true},
+      {kind:'column', key:'column:name', label:'name', sub:'TEXT', comment:'主キー情報は取得できません', pk_info_unavailable:false},
     ]);
     globalThis.html = treeHtml('c',['table:t'],1,'');`, context);
   assert.equal((context.html.match(/主キー不明/g) || []).length, 1);
@@ -629,7 +824,7 @@ test('Accessとそれ以外のODBCは適切なDDLと引用方法を使う', asyn
 test('Accessの角括弧内の区切り文字やパラメータをSQLと誤認しない', () => {
   const context = vm.createContext({ conn: () => ({kind: 'odbc', odbc_conn_str: 'Driver={Microsoft Access Driver (*.mdb, *.accdb)};'}), curTab: () => ({conn: 'access'}) });
   vm.runInContext(section('function quoteIdent(', '\nfunction qualified('), context);
-  vm.runInContext(section('const isPostgresTab =', '\n$("#btnParams")'), context);
+  vm.runInContext(section('const isPostgresTab =', '\nfunction openParamSettings('), context);
   vm.runInContext(section('const maskSql = ', '// ---------------- パラメータ入力'), context);
   const sql = 'SELECT [x"; :not_a_param] FROM [表]; SELECT :actual';
   const bracketMode = vm.runInContext('isMssqlTab()', context);
@@ -648,19 +843,36 @@ test('全タブExcelは成功した結果を集めエラーを除く', async () 
       { outcomes: [{ status: 'ok', result: result(1) }, { status: 'err', message: 'error' }] },
       { outcomes: [{ status: 'ok', result: result(2) }] },
     ] },
-    guard: (fn) => fn(), pickSavePath: async () => 'test.xlsx', connectionMetadata: () => ({connection:'db',database:'test',kind:'sqlite'}),
+    fileChoice: async () => "separate", guard: (fn) => fn(), pickSavePath: async () => 'test.xlsx', connectionMetadata: () => ({connection:'db',database:'test',kind:'sqlite'}),
     invoke: async (command, args) => calls.push({ command, args }), setMsg: () => {},
   });
   vm.runInContext(section('const numericWarningCache', 'function cell('), context);
   vm.runInContext(section('function exceedsExcelRowLimit', '$("#btnExcel").onclick'), context);
-  vm.runInContext(section('$("#btnExcelAll").onclick', '\n$("#btnCopy").onclick'), context);
-  await button.onclick();
+  vm.runInContext(section('async function exportAllTabResults(', '\nasync function copyResult('), context);
+  await context.exportAllTabResults();
   assert.equal(calls.length, 1);
   assert.equal(calls[0].command, 'export_xlsx');
   assert.equal(calls[0].args.path, 'test.xlsx');
   assert.equal(calls[0].args.sheets.length, 2);
   assert.equal(calls[0].args.sheets[0][1].rows[0][0].v, 1);
   assert.equal(calls[0].args.sheets[1][1].rows[0][0].v, 2);
+});
+
+test('additional UI locales use a supported export language and retain result data', async () => {
+  const button = {}, calls = [];
+  const result = {columns:['value'], rows:[[{t:'Text',v:'原文 SQL'}]], warnings:[]};
+  const context = vm.createContext({
+    $:() => button, S:{tabs:[{outcomes:[{status:'ok', result}]}]},
+    SafeSqlI18n:{getLanguage:()=>'es', translateText:text=>text, translate:key=>key},
+    guard:fn=>fn(), pickSavePath:async()=>'test.xlsx', connectionMetadata:()=>({}),
+    invoke:async(command,args)=>calls.push({command,args}), setMsg() {},
+  });
+  vm.runInContext(section('const numericWarningCache', 'function cell('), context);
+  vm.runInContext(section('function exceedsExcelRowLimit', '$("#btnExcel").onclick'), context);
+  vm.runInContext(section('async function exportAllTabResults(', '\nasync function copyResult('), context);
+  await context.exportAllTabResults();
+  assert.equal(calls[0].args.language, 'es');
+  assert.equal(calls[0].args.sheets[0][1].rows[0][0].v, '原文 SQL');
 });
 
 test('ODBCのExcelヘッダーにはDB識別子だけを抽出し、資格情報を含めない', () => {
@@ -681,19 +893,21 @@ test('Excel保存先の選択中に結果を切り替えても選択時の名前
   const tab = { rtab: 0, outcomes: [{ status: 'ok', result: first }, { status: 'ok', result: second }] };
   let resolvePath;
   const context = vm.createContext({
-    $: () => button, curTab: () => tab, guard: (fn) => fn(), setMsg() {}, connectionMetadata: () => ({connection:'db',database:'test',kind:'sqlite'}),
+    fileChoice: async () => "separate", $: () => button, curTab: () => tab, guard: (fn) => fn(), setMsg() {}, connectionMetadata: () => ({connection:'db',database:'test',kind:'sqlite'}),
     pickSavePath: () => new Promise((resolve) => { resolvePath = resolve; }),
     invoke: async (command, args) => calls.push({ command, args }),
   });
   vm.runInContext(section('const numericWarningCache', 'function cell('), context);
   vm.runInContext(section('function exceedsExcelRowLimit', '$("#btnExcel").onclick'), context);
-  vm.runInContext(section('$("#btnExcel").onclick', '$("#btnExcelAll").onclick'), context);
+  vm.runInContext(section('$("#btnExcel").onclick', 'async function exportAllTabResults('), context);
   const pending = button.onclick();
+  await new Promise(setImmediate);
   tab.rtab = 1;
   resolvePath('test.xlsx');
   await pending;
-  assert.equal(calls[0].args.sheets[0][0], '結果1');
+  assert.equal(calls[0].args.sheets[0][0], '結果 1');
   assert.equal(calls[0].args.sheets[0][1], first);
+  assert.equal(calls[0].args.sheets.length, 2);
 });
 
 test('Excel保存先の選択中に接続や結果が変われば出力を中止する', async () => {
@@ -706,8 +920,8 @@ test('Excel保存先の選択中に接続や結果が変われば出力を中止
       invoke:async (...args)=>calls.push(args), setMsg:message=>messages.push(message)});
     vm.runInContext(section('function hasForeignResults(', 'function updateResultSafety('), context);
     vm.runInContext(section('function exceedsExcelRowLimit', '$("#btnExcel").onclick'), context);
-    vm.runInContext(section('$("#btnExcel").onclick', '\n$("#btnCopy").onclick'), context);
-    const pending = buttons[kind.startsWith('all') ? '#btnExcelAll' : '#btnExcel'].onclick();
+    vm.runInContext(section('$("#btnExcel").onclick', '\nasync function copyResult('), context);
+    const pending = kind.startsWith('all') ? context.exportAllTabResults() : buttons['#btnExcel'].onclick();
     if (kind === 'connection') tab.conn='other';
     if (kind === 'result' || kind === 'all') tab.outcomes=[];
     if (kind === 'running') running.set(tab,{});
@@ -727,8 +941,8 @@ test('大きな結果のコピー準備中に結果が変わればコピーを�
     setTimeout:fn=>{resume=fn;}, setMsg:m=>messages.push(m), clip:async v=>copies.push(v)});
   vm.runInContext(section('function hasForeignResults(', 'function updateResultSafety('), context);
   vm.runInContext(section('function exceedsExcelRowLimit', '$("#btnExcel").onclick'), context);
-  vm.runInContext(section('$("#btnCopy").onclick', '\n// ---------------- エディタ'), context);
-  const pending=button.onclick(); tab.outcomes=[]; resume(); await pending;
+  vm.runInContext(section('async function copyResult(', '\n// ---------------- エディタ'), context);
+  const pending=context.copyResult(); tab.outcomes=[]; resume(); await pending;
   assert.equal(copies.length,0); assert.match(messages.at(-1),/コピーを中止/);
 });
 
@@ -737,7 +951,7 @@ test('大きな整数と欠落したFloatを警告し、全タブExcelでも注�
   const safe = { columns: ['x'], rows: [[{ t: 'Int', v: Number.MAX_SAFE_INTEGER }, { t: 'Float', v: 0.25 }]] };
   const risky = { columns: ['x'], rows: [[{ t: 'Int', v: 9007199254740992 }, { t: 'Float', v: null }]] };
   const context = vm.createContext({
-    safe, risky, $: () => button,
+    safe, risky, fileChoice: async () => "separate", $: () => button,
     S: { tabs: [{ outcomes: [{ status: 'ok', result: safe }, { status: 'ok', result: risky }] }] },
     guard: (fn) => fn(), pickSavePath: async () => 'test.xlsx', connectionMetadata: () => ({connection:'db',database:'test',kind:'sqlite'}),
     invoke: async () => {}, setMsg: (message, error) => messages.push({ message, error }),
@@ -746,8 +960,8 @@ test('大きな整数と欠落したFloatを警告し、全タブExcelでも注�
   vm.runInContext(section('function exceedsExcelRowLimit', '$("#btnExcel").onclick'), context);
   assert.equal((await vm.runInContext('numericWarnings(safe)', context)).length, 0);
   assert.equal((await vm.runInContext('numericWarnings(risky)', context)).length, 2);
-  vm.runInContext(section('$("#btnExcelAll").onclick', '\n$("#btnCopy").onclick'), context);
-  await button.onclick();
+  vm.runInContext(section('async function exportAllTabResults(', '\nasync function copyResult('), context);
+  await context.exportAllTabResults();
   assert.match(messages.at(-1).message, /数値の精度を確認/);
   assert.equal(messages.at(-1).error, true);
 });
@@ -781,8 +995,8 @@ test('Excelの合計が100万行を超えると保存画面とデータ転送の
   vm.runInContext(section('function exceedsExcelRowLimit', '$("#btnExcel").onclick'), context);
   assert.equal(context.exceedsExcelRowLimit([['a', result(1_000_000)], ['ignored', result(10, [])]]), false);
   assert.equal(context.exceedsExcelRowLimit([['a', result(1_000_000)], ['b', result(1)]]), true);
-  vm.runInContext(section('$("#btnExcelAll").onclick', '\n$("#btnCopy").onclick'), context);
-  await button.onclick();
+  vm.runInContext(section('async function exportAllTabResults(', '\nasync function copyResult('), context);
+  await context.exportAllTabResults();
   assert.deepEqual(calls, []);
   assert.match(messages.at(-1).message, /100万行まで/);
   assert.equal(messages.at(-1).error, true);
@@ -799,8 +1013,8 @@ test('結果コピーで欠落したFloatとNULLを区別し数値の精度を�
     clip: async (text) => copies.push(text), setMsg: (message, error) => messages.push({ message, error }),
   });
   vm.runInContext(section('const numericWarningCache', 'function cell('), context);
-  vm.runInContext(section('$("#btnCopy").onclick', '// ---------------- エディタ'), context);
-  await button.onclick();
+  vm.runInContext(section('async function copyResult(', '// ---------------- エディタ'), context);
+  await context.copyResult();
   assert.equal(copies[0], 'large\tfloat\tnull\n9007199254740992\t取得不可\t');
   assert.match(messages[0].message, /数値の精度を確認/);
   assert.equal(messages[0].error, true);
@@ -959,14 +1173,17 @@ test('未取得のスキーマは最初の補完要求で取得して共有す�
 });
 
 test('接続完了は補完スキーマ取得を待たない', async () => {
-  const calls = [], state = {open:new Set(), busy:new Set(), schemas:{}};
+  const calls = [], notices = [], state = {open:new Set(), busy:new Set(), schemas:{}};
   const context = vm.createContext({S:state, invoke:async (command) => {calls.push(command);},
-    renderTree(){}, renderChrome(){}, setMsg(){}, conn:() => ({name:'test'})});
-  vm.runInContext(section('async function connectConn(cid)', '\nasync function disconnectConn'), context);
+    renderTree(){}, renderChrome(){}, setMsg(message){notices.push(message);},
+    conn:() => ({name:'test',kind:'mssql',read_only:true})});
+  vm.runInContext(section('function isBestEffortReadOnly(', '\nfunction updateReadOnlyProtectionNotice') +
+    section('async function connectConn(', '\nasync function disconnectConn'), context);
   await context.connectConn('db');
   assert.deepEqual(calls, ['connect']);
   assert.equal(state.open.has('db'), true);
   assert.equal(state.schemas.db, undefined);
+  assert.match(notices.at(-1), /test.*ベストエフォート/);
 });
 
 test('SQLからの自動接続後はツリー取得より先にSQLを実行する', async () => {
@@ -1014,10 +1231,47 @@ test('複数DB結合は全接続を保護し結果と各トランザクション
   assert.ok(messages.some((message) => /状態を確認できず/.test(message)));
 });
 
+test('複数DB結合は必要な接続だけを開き、接続できない場合はSQLを送らずログに接続名を表示する', async () => {
+  for (const fail of [false,true]) {
+    const calls = [], tab = {conn:'a',outcomes:[]};
+    const state = {tabs:[tab], open:new Set(), tx:new Set(), txUncertain:new Set(),
+      conns:[{id:'a',name:'LabSQLite'},{id:'b',name:'LabPostgreSQL'},{id:'c',name:'Unused'}]};
+    const context = vm.createContext({
+      S:state, curTab:()=>tab, editor:{value:'SELECT * FROM LabSQLite.x JOIN LabPostgreSQL.y',selectionStart:0,selectionEnd:0},
+      runningTabs:new WeakSet(), runningTransactions:new Set(), isPostgresTab:()=>false, isMssqlTab:()=>false, isMysqlTab:()=>false,
+      maskSql:s=>s, findParams:()=>[], setMsg(){}, renderChrome(){}, renderResults(){},
+      $:selector => selector==='#federatedMode' ? {checked:true} : {}, guard:fn=>fn(),
+      async connectConn(id) {
+        calls.push('connect '+id);
+        assert.equal(state.federatedBusy.size,2);
+        if (fail && id==='b') throw Error('private diagnostic');
+        state.open.add(id);
+      },
+      async invoke(command) {
+        calls.push(command);
+        if (command==='resolve_federated_sources') return ['a','b'];
+        assert.equal(command,'prepare_federated_sql');
+        assert.deepEqual([...state.open],['a','b']);
+        return {connections:[],outcomes:[{status:'ok',result:{columns:['id'],rows:[]}}]};
+      },
+    });
+    vm.runInContext(section('async function run(mode)', '\nfunction fmtNum'),context);
+    await context.run('all');
+    assert.deepEqual(calls,['resolve_federated_sources','connect a','connect b',...(fail ? [] : ['prepare_federated_sql'])]);
+    assert.equal(state.federatedBusy.size,0);
+    assert.equal(tab.outcomes[0].status,fail ? 'err' : 'ok');
+    if (fail) {
+      assert.equal(tab.logActive,true);
+      assert.match(tab.outcomes[0].message,/LabPostgreSQL.*SQLを実行しませんでした/);
+      assert.doesNotMatch(tab.outcomes[0].message,/private diagnostic/);
+    }
+  }
+});
+
 test('複数DB結合でPostgreSQLを停止したら対象だけ不明にし再接続を案内する', async () => {
   const messages = [], tab = {conn:'a', outcomes:[]};
   const state = {tabs:[tab], open:new Set(['a','b']), tx:new Set(), txUncertain:new Set(), conns:[{id:'a',name:'SQLite',kind:'sqlite'},{id:'b',name:'PostgreSQL',kind:'postgres'}]};
-  const context = vm.createContext({S:state, curTab:() => tab, editor:{value:'SELECT * FROM a.x JOIN b.y',selectionStart:0,selectionEnd:0},
+  const context = vm.createContext({S:state, curTab:() => tab, editor:{value:'SELECT * FROM SQLite.x JOIN PostgreSQL.y',selectionStart:0,selectionEnd:0},
     runningTabs:new WeakSet(), runningTransactions:new Set(), isPostgresTab:() => false, isMssqlTab:() => false, isMysqlTab:() => false,
     maskSql:s => s, findParams:() => [], setMsg:m => messages.push(m), renderChrome(){}, renderResults(){},
     $:selector => selector === '#federatedMode' ? {checked:true} : {}, guard:fn => fn(),
@@ -1031,7 +1285,7 @@ test('複数DB結合でPostgreSQLを停止したら対象だけ不明にし再�
 
 test('複数DB結合が使用中の接続を拒否しても他の実行の保護を解除しない', async () => {
   const calls = [], tab = {conn:'a',outcomes:[]};
-  const state = {tabs:[tab],open:new Set(['a','b']),tx:new Set(),txUncertain:new Set(),federatedBusy:new Set(['b'])};
+  const state = {tabs:[tab],conns:[{id:'a',name:'a'},{id:'b',name:'b'}],open:new Set(['a','b']),tx:new Set(),txUncertain:new Set(),federatedBusy:new Set(['b'])};
   const context = vm.createContext({S:state,curTab:() => tab,editor:{value:'SELECT * FROM a.x JOIN b.y',selectionStart:0,selectionEnd:0},
     runningTabs:new WeakSet(),runningTransactions:new Set(),isPostgresTab:() => false,isMssqlTab:() => false,isMysqlTab:() => false,
     maskSql:(s) => s,findParams:() => [],setMsg(){},renderChrome(){},renderResults(){},$:(selector) => selector === '#federatedMode' ? {checked:true} : {},guard:(fn) => fn(),
@@ -1056,6 +1310,111 @@ test('接続使用中のSQL拒否を通知し、自動再実行しない', async
   assert.deepEqual(calls, ['run_sql']);
   assert.ok(messages.some((message) => /接続が使用中/.test(message)));
   assert.equal(runningTabs.has(tab), false);
+});
+
+test('キー情報取得の待機が上限を超えた更新は送信せず、後からも実行しない', async () => {
+  const calls = [], tab = {conn:'db', outcomes:[]}, messages = [];
+  let finish;
+  const pending = new Promise(resolve => { finish = resolve; });
+  const context = vm.createContext({S:{tabs:[tab],open:new Set(['db']),tx:new Set()}, curTab:() => tab,
+    editor:{value:'UPDATE t SET n=2',selectionStart:0,selectionEnd:0}, runningTabs:new WeakSet(), runningTransactions:new Set(),
+    isPostgresTab:() => false, isMssqlTab:() => false, isMysqlTab:() => false, maskSql:s => s, findParams:() => [],
+    waitForResultKeyLookup:async () => { pending.then(() => {}); return false; },
+    setMsg:message => messages.push(String(message)), renderChrome(){}, renderResults(){}, $:() => ({}),
+    guard:async fn => { await fn(); }, invoke:async command => { calls.push(command); },
+  });
+  vm.runInContext(section('async function run(mode)', '\nfunction fmtNum'), context);
+  await context.run('all');
+  finish(); await pending; await Promise.resolve();
+  assert.deepEqual(calls, []);
+  assert.match(messages.at(-1), /使用中/);
+});
+
+test('キー情報の待機は完了を待ち、上限を超えたら中止する', async () => {
+  const context = vm.createContext({setTimeout, clearTimeout});
+  vm.runInContext(section('const resultKeyLookups =', '\nfunction loadResultKeys('), context);
+  let finish;
+  const pending = new Promise(resolve => { finish = resolve; });
+  context.pending = pending;
+  vm.runInContext('pendingResultKeyLookups.set("db", new Set([pending]))', context);
+  assert.equal(await context.waitForResultKeyLookup('db', 10), false);
+  const next = context.waitForResultKeyLookup('db', 1000);
+  vm.runInContext('pendingResultKeyLookups.delete("db")', context);
+  finish();
+  assert.equal(await next, true);
+  assert.equal(await context.waitForResultKeyLookup('other', 10), true);
+  context.slow = new Promise(() => {});
+  vm.runInContext('pendingResultKeyLookups.set("db", new Set([Promise.resolve(), slow]))', context);
+  assert.equal(await context.waitForResultKeyLookup('db', 10), false);
+  vm.runInContext('pendingResultKeyLookups.clear(); globalThis.pendingBackgroundMetadata = new Map([["db", new Set([slow])]])', context);
+  assert.equal(await context.waitForResultKeyLookup('db', 10), false);
+});
+
+test('同じ接続でSQLの準備中はキー情報取得を開始せず、終了後に取得する', async () => {
+  const runningTabs = new WeakSet(), tab = {conn:'db'}, calls = [];
+  const context = vm.createContext({setTimeout, clearTimeout, T:{}, S:{tabs:[tab]}, runningTabs, gridActive:null,
+    hasForeignResults:() => false, invoke:async command => { calls.push(command); return null; }});
+  vm.runInContext(section('const resultKeyLookups =', '\nfunction activeGridSelection('), context);
+  const grid = {tab,result:{columns:['id']}}, outcome = {connectionId:'db',statement:'SELECT id FROM t'};
+  runningTabs.add(tab);
+  context.loadResultKeys(grid, outcome);
+  assert.deepEqual(calls, []);
+  runningTabs.delete(tab);
+  context.loadResultKeys(grid, outcome);
+  await Promise.resolve();
+  assert.deepEqual(calls, ['result_key_metadata']);
+});
+
+test('スキーマ取得は接続単位で完了・失敗まで追跡し、SQL自体は追跡しない', async () => {
+  let finish, reject;
+  const context = vm.createContext({T:null, mockInvoke:(command) => command === 'get_schema'
+    ? new Promise(resolve => { finish = resolve; }) : command === 'list_children'
+      ? new Promise((_, fail) => { reject = fail; }) : Promise.resolve('ok')});
+  vm.runInContext(section('const pendingBackgroundMetadata =', '\nconst pickSavePath'), context);
+  const schema = vm.runInContext('invoke("get_schema", {id:"a"})', context);
+  const tree = vm.runInContext('invoke("list_children", {id:"b"})', context);
+  const sql = vm.runInContext('invoke("run_sql", {id:"c"})', context);
+  assert.equal(vm.runInContext('pendingBackgroundMetadata.get("a").size', context), 1);
+  assert.equal(vm.runInContext('pendingBackgroundMetadata.get("b").size', context), 1);
+  assert.equal(vm.runInContext('pendingBackgroundMetadata.has("c")', context), false);
+  finish('schema'); reject(new Error('offline'));
+  assert.equal(await schema, 'schema'); await assert.rejects(tree, /offline/); await sql;
+  assert.equal(vm.runInContext('pendingBackgroundMetadata.size', context), 0);
+});
+
+test('キー情報待機中にタブが閉じられたSQLは実行しない', async () => {
+  const calls = [], tab = {conn:'db', outcomes:[]}, state = {tabs:[tab],open:new Set(['db']),tx:new Set()};
+  let finish;
+  const pending = new Promise(resolve => { finish = resolve; });
+  const context = vm.createContext({S:state, curTab:() => tab,
+    editor:{value:'UPDATE t SET n=2',selectionStart:0,selectionEnd:0}, runningTabs:new WeakSet(), runningTransactions:new Set(),
+    isPostgresTab:() => false, isMssqlTab:() => false, isMysqlTab:() => false, maskSql:s => s, findParams:() => [],
+    waitForResultKeyLookup:() => pending, setMsg(){}, renderChrome(){}, renderResults(){}, $:() => ({}),
+    guard:async fn => { await fn(); }, invoke:async command => { calls.push(command); },
+  });
+  vm.runInContext(section('async function run(mode)', '\nfunction fmtNum'), context);
+  const run = context.run('all');
+  await Promise.resolve();
+  state.tabs = [];
+  finish(true);
+  await run;
+  assert.deepEqual(calls, []);
+});
+
+test('情報取得待ちを停止した更新は、取得完了後も実行しない', async () => {
+  const calls=[], tab={conn:'db',outcomes:[]}, state={stopping:false}, activities=new WeakMap([[tab,state]]);
+  const context=vm.createContext({S:{tabs:[tab],open:new Set(['db']),tx:new Set()},curTab:()=>tab,
+    editor:{value:'UPDATE t SET n=2',selectionStart:0,selectionEnd:0},runningTabs:new WeakSet(),runningTransactions:new Set(),runActivity:activities,
+    isPostgresTab:()=>false,isMssqlTab:()=>false,isMysqlTab:()=>false,maskSql:s=>s,findParams:()=>[],
+    waitForResultKeyLookup:async (_id,_ms,cancelled)=>{await cancelled;return false;},setRunPhase(){},setMsg(){},renderChrome(){},renderResults(){},$:()=>({}),
+    guard:async fn=>{await fn();},invoke:async command=>{calls.push(command);}});
+  vm.runInContext(section('async function run(mode)', '\nfunction fmtNum'),context);
+  const execution=context.run('all');
+  await Promise.resolve();
+  assert.equal(typeof state.cancelMetadataWait,'function');
+  state.stopping=true; state.cancelMetadataWait();
+  await execution;
+  assert.deepEqual(calls,[]);
 });
 
 test('DDL送信時は失敗しても補完用スキーマを無効化する', async () => {
@@ -1183,7 +1542,7 @@ test('トランザクション終了時は補完用スキーマを無効化す�
     runningTabs: new WeakSet(), runningTransactions: new Set(), renderChrome() {}, setMsg() {},
     invalidateSchema: (id) => invalidated.push(id), guard: (fn) => fn(), invoke: async () => false,
   });
-  vm.runInContext(section('async function tx(cmd, label)', '\n$("#btnBegin")'), context);
+  vm.runInContext(section('async function tx(cmd, label)', '\n$("#btnCommit")'), context);
   await context.tx('tx_rollback', 'ロールバック');
   assert.deepEqual(invalidated, ['db']);
 });
@@ -1210,6 +1569,33 @@ test('F5は画面を再読み込みせず、ダイアログ中や修飾キー付
   assert.equal(press({ ctrlKey: true }), true);
   assert.equal(press({ defaultPrevented: true }), true);
   assert.deepEqual(runs, ['all']);
+});
+
+test('マクロ停止中のみ F10 でステップ、F8 で続行する', () => {
+  let handler, modal=false, tab={kind:'macro',macroDebugPaused:true}; const actions=[];
+  const context=vm.createContext({addEventListener:(_type,cb)=>{handler=cb;},
+    document:{querySelector:()=>modal?{}:null},curTab:()=>tab,
+    $:selector=>({click:()=>actions.push(selector)})});
+  vm.runInContext(section('\naddEventListener("keydown", (e) => {', '\n// ---------------- 接続ダイアログ'),context);
+  const press=(key,extra={})=>{const e={key,defaultPrevented:false,preventDefault(){this.defaultPrevented=true;},...extra};handler(e);return e.defaultPrevented;};
+  assert.equal(press('F10'),true);assert.equal(press('F8'),true);
+  assert.deepEqual(actions,['#macroDebugStep','#macroDebugContinue']);
+  assert.equal(press('F8',{ctrlKey:true}),false);
+  modal=true;assert.equal(press('F10'),false);modal=false;
+  tab={kind:'macro',macroDebugPaused:false};assert.equal(press('F8'),false);
+  tab={kind:'sql',macroDebugPaused:true};assert.equal(press('F10'),false);
+  assert.equal(actions.length,2);
+});
+
+test('実行行の背景はスクロールと同期し、停止解除で消える', () => {
+  const overlay={hidden:true,style:{}}, gutter={style:{}}, hl={};
+  const editor={scrollTop:40,scrollLeft:15}; let tab={kind:'macro',macroDebugPaused:true,macroDebugLine:5};
+  const elements={'#hl':hl,'#gutter':gutter,'#macroDebugLineHighlight':overlay};
+  const context=vm.createContext({$:selector=>elements[selector],editor,curTab:()=>tab});
+  vm.runInContext(section('function syncScroll()', '\nfunction updatePos()'),context);
+  context.syncScroll();assert.equal(overlay.hidden,false);assert.equal(overlay.style.top,'52px');
+  assert.equal(gutter.scrollTop,40);assert.equal(hl.scrollLeft,15);assert.match(gutter.style.backgroundImage,/52px/);
+  tab.macroDebugPaused=false;context.syncScroll();assert.equal(overlay.hidden,true);assert.equal(gutter.style.backgroundImage,'');
 });
 
 test('同じタブのSQLは処理中に重複実行せず、失敗やキャンセル後に再実行できる', async () => {
@@ -1248,13 +1634,15 @@ test('同じタブのSQLは処理中に重複実行せず、失敗やキャン�
 test('複数SQLからSELECTのみを再実行し表示中の結果をExcelに渡す', async () => {
   const sql = 'UPDATE t SET n = n + 1;SELECT n FROM t;';
   const start = sql.indexOf('SELECT');
-  const editor = { value: sql, selectionStart: start, selectionEnd: start };
+  let rightClick, menu;
+  const editor = { value: sql, selectionStart: start, selectionEnd: sql.length, addEventListener: (_, handler) => { rightClick = handler; } };
   const tab = { conn: 'db', outcomes: [], rtab: 0 }, buttons = {}, calls = [];
   const context = vm.createContext({
     curTab: () => tab, editor, runningTabs: new WeakSet(), runningTransactions: new Set(),
     isPostgresTab: () => false, isMssqlTab: () => false, isMysqlTab: () => false,
     S: { tabs:[tab], open: new Set(['db']), tx: new Set(), conns:[{id:'db', name:'Access', kind:'odbc', database:'', odbc_conn_str:'Driver={x};DBQ={C:\\test;one.accdb};PWD=secret;'}] },
     setMsg() {}, renderChrome() {}, renderResults() {}, guard: async (fn) => fn(),
+    showMenu: (_x, _y, items) => { menu = items; }, formatAction() {}, toggleLineComment() {}, toggleBlockComment() {}, cutSelectionSafely() {},
     $: (id) => buttons[id] ||= {}, pickSavePath: async () => 'result.xlsx',
     invoke: async (command, args) => {
       calls.push({ command, args });
@@ -1267,9 +1655,10 @@ test('複数SQLからSELECTのみを再実行し表示中の結果をExcelに渡
   vm.runInContext(section('function exceedsExcelRowLimit', '$("#btnExcel").onclick'), context);
   vm.runInContext(section('function hasForeignResults(', 'function updateResultSafety('), context);
   vm.runInContext(section('async function run(mode)', '\nfunction fmtNum'), context);
-  vm.runInContext(section('$("#btnRun").onclick', '$("#btnFormat").onclick'), context);
-  vm.runInContext(section('$("#btnExcel").onclick', '$("#btnExcelAll").onclick'), context);
-  await buttons['#btnRunCurrent'].onclick();
+  vm.runInContext(section('editor.addEventListener("contextmenu"', '$("#btnRun").onclick'), context);
+  vm.runInContext(section('$("#btnExcel").onclick', 'async function exportAllTabResults('), context);
+  rightClick({ preventDefault() {} });
+  await menu[0].fn();
   assert.equal(calls[0].command, 'run_sql');
   assert.equal(calls[0].args.sql, 'SELECT n FROM t;');
   assert.equal(tab.outcomes[0].result.rows[0][0].v, 42);
@@ -1625,16 +2014,15 @@ test('複数DBの名前挿入は接続名とDB別のスキーマ・DB名を生�
   assert.equal(context.qualified('pg',['db:sales','schema:public','table:orders']),'"public"."orders"');
 });
 
-test('複数DBプレビューはLIMITを使い、通常モードの編集タブとは分ける', async () => {
-  const S={tabs:[],cur:0},mode={checked:false};let runs=0;
-  const context=vm.createContext({S,$:()=>mode,document:{querySelector:()=>null},pk:(id,path)=>JSON.stringify([id,path]),conn:()=>({kind:'mssql'}),
+test('テーブルプレビューは接続先のSQLを使い、開いているタブを再利用する', async () => {
+  const S={tabs:[],cur:0};let runs=0;
+  const context=vm.createContext({S,document:{querySelector:()=>null},pk:(id,path)=>JSON.stringify([id,path]),conn:()=>({kind:'mssql'}),
     qualified:(_id,_path,federated)=>federated?'"MS"."sales"."dbo"."t"':'[sales].[dbo].[t]',
     newTab:(title,sql,conn)=>{S.tabs.push({title,sql,conn});S.cur=S.tabs.length-1;},curTab:()=>S.tabs[S.cur],selectTab:i=>S.cur=i,run:async()=>runs++});
   vm.runInContext(section('async function openSelect(', 'async function ddlText('),context);
   const path=['db:sales','schema:dbo','table:t'];
-  await context.openSelect('ms',path);S.tabs[0].sql='SELECT 42;';mode.checked=true;
-  await context.openSelect('ms',path);assert.equal(S.tabs.length,2);assert.match(S.tabs[1].sql,/LIMIT 100/);assert.doesNotMatch(S.tabs[1].sql,/TOP/);
-  mode.checked=false;await context.openSelect('ms',path);assert.equal(S.cur,0);assert.equal(S.tabs[0].sql,'SELECT 42;');assert.equal(runs,2);
+  await context.openSelect('ms',path);assert.match(S.tabs[0].sql,/TOP 100/);S.tabs[0].sql='SELECT 42;';
+  await context.openSelect('ms',path);assert.equal(S.tabs.length,1);assert.equal(S.cur,0);assert.equal(S.tabs[0].sql,'SELECT 42;');assert.equal(runs,1);
 });
 
 test('読み取り専用ファイルもエディターで編集できる', () => {
@@ -1793,6 +2181,25 @@ test('読み取り専用ファイルは別名保存へ誘導する', async () =>
   assert.equal(tab.file.path, 'copy.sql');
 });
 
+test('encoding save failure uses each UI language without changing the file state', async () => {
+  const i18n=require('../i18n.js');
+  const tab={title:'input.sql',sql:'SELECT 😀',savedText:'old',encoding:'shift_jis',bom:false,eol:'lf',file:{id:1,path:'input.sql',mtime_ms:10}};
+  const messages=[];
+  const context=vm.createContext({SafeSqlI18n:i18n,curTab:()=>tab,editor:{value:tab.sql},T:{},S:{tabs:[tab]},savingTabs:new WeakSet(),savingPaths:new Set(),
+    invoke:async()=>{throw {code:'unmappable',message:'1行8列の文字を指定の文字コードで保存できません'};},
+    renderChrome(){},saveEditor(){},setMsg:message=>messages.push(message)});
+  vm.runInContext(section('function isTabDirty(', '\nfunction newTab('),context);
+  try {
+    for(const lang of ['ja','en','zh-CN','ko','es','de','fr','ar','pt-BR','hi']) {
+      i18n.setLanguage(lang);
+      assert.equal(await context.saveTabFile(tab),false,lang);
+      assert.equal(messages.at(-1),i18n.translate('file_unmappable_position',{line:'1',column:'8'}),lang);
+      assert.equal(tab.savedText,'old',lang);
+      assert.equal(tab.file.mtime_ms,10,lang);
+    }
+  } finally {i18n.setLanguage('ja');}
+});
+
 test('外部変更を上書きすると明示した場合だけ確認条件を外して再保存する', async () => {
   const tab = { title: 'test.sql', sql: 'local', encoding: 'utf8', bom: false, eol: 'lf', file: { id: 1, path: 'test.sql', mtime_ms: 10 } };
   const calls = [];
@@ -1822,4 +2229,155 @@ test('履歴保存に失敗してもSQLファイルの保存は成功として�
   assert.equal(tab.savedText, 'local');
   assert.match(message, /保存しました.*履歴を保存できません/);
   assert.equal(error, true);
+});
+
+test('a disconnected database is selected on single click and connected on double click or via its menu', async () => {
+  const events = {};
+  const node = {
+    dataset: { c: 'db', p: '[]', k: 'conn' },
+    classList: { add() {} },
+    querySelector: () => null,
+  };
+  const tree = {
+    addEventListener: (type, listener) => { events[type] = listener; },
+    querySelector: () => node,
+  };
+  node.classList.remove = () => {};
+  const open = new Set();
+  const connect = [];
+  const tab = { conn: 'db' };
+  let menu;
+  const context = vm.createContext({
+    S: { open, busy: new Set(), exp: new Set() },
+    SAVED_RESULTS_ID: 'internal',
+    $: selector => selector === '#tree' ? tree : {},
+    curTab: () => tab,
+    pk: (id, path) => JSON.stringify([id, path]),
+    renderTree() {},
+    connectConn: async id => { if (!open.has(id)) connect.push(id); open.add(id); },
+    loadKids: async () => [],
+    guard: task => task(),
+    conn: () => ({ name: 'Database' }),
+    showMenu: (_x, _y, items) => { menu = items; },
+  });
+  vm.runInContext(section('async function toggleNode(', 'function quoteIdent('), context);
+  const menuStart = source.indexOf('for (const treeRoot of [$("#tree"), $("#macroLogTree")].filter(root => typeof root?.addEventListener === "function")) treeRoot.addEventListener("contextmenu"');
+  vm.runInContext(source.slice(menuStart, source.indexOf('async function clip(', menuStart)), context);
+  const target = { closest: selector => selector === '.node' ? node : null };
+  await events.click({ target, detail: 1 });
+  assert.equal(context.S.activeConn, 'db');
+  assert.deepEqual(connect, []);
+  await events.click({ target, detail: 2 });
+  assert.deepEqual(connect, ['db']);
+  open.clear();
+  context.S.exp.clear();
+  events.contextmenu({ target, preventDefault() {} });
+  assert.equal(menu[0].menuKey, 'connect');
+  await menu[0].fn();
+  assert.deepEqual(connect, ['db', 'db']);
+});
+
+test('SQL declarations bind SELECT and UPDATE, while only undeclared parameters open the dialog', async () => {
+  const script = '-- @param id = 9007199254740993\n-- @param value = "更新済"\n-- 明細\nSELECT id FROM t WHERE id = :id;\nUPDATE t SET label = :value WHERE id = :id;';
+  const calls = [], prompts = [], messages = [], history = [], tab = {conn:'db',outcomes:[]};
+  const editor = {value:script,selectionStart:0,selectionEnd:0};
+  const context = vm.createContext({
+    $, editor, curTab:() => tab, S:{tabs:[tab],open:new Set(['db']),tx:new Set(), conns:[{id:'db',name:'History DB'}]},
+    VeqSqlQueryHistory:{ record:entry=>history.push(entry) },
+    runningTabs:new WeakSet(),runningTransactions:new Set(),
+    isPostgresTab:()=>false,isMssqlTab:()=>false,isMysqlTab:()=>false,
+    guard:fn=>fn(), renderChrome(){}, renderResults(){}, setMsg:msg=>messages.push(msg),
+    askParams:async (_tab, names) => { prompts.push([...names]); return [{name:'missing',type:'int',value:'5'}]; },
+    invoke:async (cmd,args) => { calls.push({cmd,args}); return {outcomes:[], in_transaction:true}; },
+  });
+  function $() { return {}; }
+  vm.runInContext(section('const maskSql = ', '// ---------------- パラメータ入力'),context);
+  vm.runInContext(section('async function run(mode)', '\nfunction fmtNum'),context);
+  await context.run('all');
+  assert.equal(calls.length, 1);
+  assert.deepEqual(prompts, []);
+  assert.equal(calls[0].cmd, 'run_sql');
+  assert.deepEqual(JSON.parse(JSON.stringify(calls[0].args.params)), [
+    {name:'id',type:'int',value:'9007199254740993'}, {name:'value',type:'text',value:'更新済'},
+  ]);
+  assert.match(calls[0].args.sql, /SELECT[\s\S]+UPDATE/);
+  assert.doesNotMatch(calls[0].args.sql, /@param|9007199254740993|更新済/);
+  editor.value = script + '\nSELECT :missing;';
+  editor.selectionStart = editor.value.indexOf('UPDATE');
+  editor.selectionEnd = editor.value.length;
+  await context.run('sel');
+  assert.deepEqual(prompts, [['missing']]);
+  assert.deepEqual(Array.from(calls[1].args.params, p => p.name), ['value','id','missing']);
+  assert.deepEqual(history.map(({connectionId, connection, kind}) => [connectionId, connection, kind]), [
+    ['db', 'History DB', 'all'], ['db', 'History DB', 'selection'],
+  ]);
+  assert.equal(history[0].sql, calls[0].args.sql);
+  assert.equal(history[1].sql, calls[1].args.sql);
+  for (const entry of history) {
+    assert.equal(Object.hasOwn(entry, 'params'), false);
+    assert.doesNotMatch(entry.sql, /@param|9007199254740993|更新済|SELECT 5/);
+  }
+  editor.value = '-- @param id = 1\n-- @param id = 2\nSELECT :id;';
+  await context.run('all');
+  assert.equal(calls.length,2);
+  assert.equal(history.length,2);
+  assert.match(messages.at(-1), /宣言が正しくありません/);
+});
+
+test('directive-like text inside a quoted literal or nested comment does not bind anything', () => {
+  const context=vm.createContext({});
+  vm.runInContext(section('const maskSql = ', '// ---------------- パラメータ入力'),context);
+  for (const input of [
+    "SELECT 'before\n-- @param value = 1\nafter' AS name, :value;",
+    "/* outer /* inner */\n-- @param value = 1\n */ SELECT :value;",
+    "SELECT $$before\n-- @param value = 1\nafter$$, :value;",
+  ]) {
+    const binding = context.inlineParameters(input,input,0,true,false,false);
+    assert.equal(binding.values.size,0);
+    assert.equal(binding.sql,input);
+  }
+});
+
+test('複数結果のExcel出力はシート形式を選べキャンセルできる', async () => {
+  for (const choice of ['combined', 'separate', null]) {
+    const buttons = {}, calls = [];
+    const result = value => ({columns:['x'], rows:[[{t:'Int',v:value}]], warnings:[]});
+    const tab = {rtab:0, outcomes:[{status:'ok',result:result(1)},{status:'ok',result:result(2)}]};
+    const context = vm.createContext({$:id=>buttons[id] ||= {}, curTab:()=>tab, S:{tabs:[tab]},
+      guard:fn=>fn(), fileChoice:async()=>choice, pickSavePath:async()=> 'test.xlsx',
+      connectionMetadata:()=>({}), invoke:async(command,args)=>calls.push({command,args}), setMsg() {}});
+    vm.runInContext(section('const numericWarningCache', 'function cell('), context);
+    vm.runInContext(section('function exceedsExcelRowLimit', '$("#btnExcel").onclick'), context);
+    vm.runInContext(section('$("#btnExcel").onclick', 'async function exportAllTabResults('), context);
+    await buttons['#btnExcel'].onclick();
+    assert.equal(calls.length, choice === null ? 0 : 1);
+    if (choice !== null) { assert.equal(calls[0].args.sheets.length, 2); assert.equal(calls[0].args.separateSheets, choice === 'separate'); }
+  }
+});
+test('single Excel action offers and exports all query tabs without the removed toolbar button',async()=>{
+  const button={},calls=[],choices=[],result=n=>({columns:['id'],rows:[[{t:'Int',v:n}]],warnings:[]});
+  const a={conn:'a',rtab:0,outcomes:[{status:'ok',connectionId:'a',result:result(1)}]};
+  const b={conn:'b',rtab:0,outcomes:[{status:'ok',connectionId:'b',result:result(2)}]};
+  const context=vm.createContext({$:()=>button,S:{tabs:[a,b]},curTab:()=>a,guard:fn=>fn(),
+    fileChoice:async(_title,_message,options)=>{choices.push(options.map(x=>x[0]));return choices.length===1?'all':'separate';},
+    pickSavePath:async()=> 'result.xlsx',connectionMetadata:()=>({}),numericWarnings:async()=>[],
+    invoke:async(command,args)=>calls.push({command,args}),setMsg(){}});
+  vm.runInContext(section('function exceedsExcelRowLimit','$("#btnExcel").onclick'),context);
+  vm.runInContext(section('$("#btnExcel").onclick','\nasync function copyResult('),context);
+  await button.onclick();assert.deepEqual(Array.from(choices[0]),['current','all',null]);
+  assert.equal(calls.length,1);assert.equal(calls[0].command,'export_xlsx');
+  assert.equal(calls[0].args.sheets.length,2);assert.equal(calls[0].args.sheets[0][1].rows[0][0].v,1);assert.equal(calls[0].args.sheets[1][1].rows[0][0].v,2);
+  const html=fs.readFileSync(path.join(__dirname,'..','index.html'),'utf8');assert.doesNotMatch(html,/id="btnExcelAll"/);
+});
+test('scope selection rejects stale all-tab results but allows the current tab when another is busy',async()=>{
+  const button={},calls=[],messages=[],running=new WeakMap(),result=n=>({columns:['id'],rows:[[{t:'Int',v:n}]],warnings:[]});
+  const a={conn:'a',rtab:0,outcomes:[{status:'ok',connectionId:'a',result:result(1)}]},b={conn:'b',rtab:0,outcomes:[{status:'ok',connectionId:'b',result:result(2)}]};
+  let choose,scope='current';const context=vm.createContext({$:()=>button,S:{tabs:[a,b]},curTab:()=>a,guard:fn=>fn(),runActivity:running,hasForeignResults:()=>false,
+    fileChoice:()=>scope==='current'?Promise.resolve('current'):new Promise(resolve=>{choose=resolve;}),pickSavePath:async()=> 'result.xlsx',connectionMetadata:()=>({}),numericWarnings:async()=>[],
+    invoke:async(command,args)=>calls.push({command,args}),setMsg:message=>messages.push(message)});
+  vm.runInContext(section('function exceedsExcelRowLimit','$("#btnExcel").onclick'),context);
+  vm.runInContext(section('$("#btnExcel").onclick','\nasync function copyResult('),context);
+  running.set(b,{});await button.onclick();assert.equal(calls.length,1);assert.equal(calls[0].args.sheets.length,1);
+  calls.length=0;running.delete(b);scope='all';const pending=button.onclick();b.outcomes[0].result=result(3);choose('all');await pending;
+  assert.equal(calls.length,0);assert.ok(messages.length>0);
 });

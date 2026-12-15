@@ -16,7 +16,7 @@ fn config() -> ConnConfig {
         odbc_conn_str: format!("Driver={{Microsoft Access Driver (*.mdb, *.accdb)}};DBQ={path};"),
         read_only: false,
         ssl_mode: None,
-        ssl_root_cert: None,
+        ssl_root_cert: None, default_schema: None,
         password: None,
     }
 }
@@ -1402,11 +1402,8 @@ async fn access_long_text_is_clipped_and_overflow_is_rejected() {
     let Value::Text(text) = &result.rows[0][0] else {
         panic!("文字列が必要")
     };
-    assert_eq!(
-        text.chars().count(),
-        100_000 + "…(切り詰め)".chars().count()
-    );
-    assert!(text.ends_with("…(切り詰め)"));
+    assert_eq!(text.chars().count(), 100_000);
+    assert!(!text.ends_with("…(切り詰め)"));
     assert!(result.truncated);
     assert!(result
         .warnings

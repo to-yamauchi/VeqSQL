@@ -2,6 +2,8 @@
 mod mssql;
 #[cfg(feature = "mysql")]
 mod mysql;
+#[cfg(feature = "mysql")]
+pub use mysql::MysqlCancellation;
 #[cfg(all(feature = "odbc", windows))]
 mod odbc;
 #[cfg(feature = "postgres")]
@@ -58,19 +60,23 @@ pub trait Driver: Send {
     }
     #[cfg(feature = "postgres")]
     fn mark_postgres_cancellation_uncertain(&mut self) {}
+    #[cfg(feature = "mysql")]
+    fn mysql_cancellation(&self) -> Option<MysqlCancellation> { None }
+    #[cfg(feature = "mysql")]
+    fn mark_mysql_cancellation_uncertain(&mut self) {}
     /// 明示的な緊急終了用。終了後のDB結果・未コミット状態は不明。
-    #[cfg(all(windows, feature = "odbc-worker-experimental"))]
+    #[cfg(feature = "odbc-worker-experimental")]
     fn experimental_terminator(&self) -> Option<crate::experimental_odbc_worker::WorkerTerminator> {
         None
     }
-    #[cfg(all(windows, feature = "odbc-worker-experimental"))]
+    #[cfg(feature = "odbc-worker-experimental")]
     async fn experimental_shutdown(&mut self) -> Result<()> {
         Err(crate::Error::Unsupported(
             "試作ワーカーではありません".into(),
         ))
     }
     /// Caller must confirm that uncommitted changes may be lost.
-    #[cfg(all(windows, feature = "odbc-worker-experimental"))]
+    #[cfg(feature = "odbc-worker-experimental")]
     async fn experimental_discard(&mut self) -> Result<()> {
         Err(crate::Error::Unsupported(
             "試作ワーカーではありません".into(),
@@ -93,6 +99,13 @@ pub trait Driver: Send {
     fn cancellation_flag(&self) -> Option<std::sync::Arc<std::sync::atomic::AtomicBool>> {
         None
     }
+    fn cancellation_outcome_uncertain(&self) -> bool { false }
+    /// Whether an in-flight execute future can be interrupted after it is dropped.
+    fn supports_inflight_interrupt(&self) -> bool { false }
+    /// Any attempted interruption makes the physical connection unusable.
+    async fn interrupt_inflight(&mut self) -> Result<()> {
+        Err(crate::Error::OutcomeUnknown)
+    }
     /// 1文を実行する。SELECT系は行を `max_rows` まで保持（超過は truncated=true）。
     /// 更新系は affected に影響行数を入れる。
     ///
@@ -104,6 +117,37 @@ pub trait Driver: Send {
         args: &[BindValue],
         max_rows: usize,
     ) -> Result<QueryResult>;
+
+    /// Runs an internally generated review query, which may request row locks.
+    async fn execute_review_read(
+        &mut self,
+        sql: &str,
+        args: &[BindValue],
+        max_rows: usize,
+    ) -> Result<QueryResult> {
+        self.execute(sql, args, max_rows).await
+    }
+
+    async fn execute_reviewed_mutation(
+        &mut self,
+        sql: &str,
+        args: &[BindValue],
+        max_rows: usize,
+    ) -> Result<QueryResult> {
+        self.execute(sql, args, max_rows).await
+    }
+
+    /// SQL Server用の推定計画。通常SQLを実行せず、設定復元まで責任を持つ。
+    async fn estimated_plan(
+        &mut self,
+        _sql: &str,
+        _args: &[BindValue],
+        _max_rows: usize,
+    ) -> Result<QueryResult> {
+        Err(crate::Error::Unsupported(
+            "この接続の推定計画取得には対応していません".into(),
+        ))
+    }
 
     /// このDBが使うプレースホルダの書式。
     fn placeholder_style(&self) -> Placeholder;
@@ -121,6 +165,13 @@ pub trait Driver: Send {
     /// 階層はDBごとに異なる（docs/specs/06-catalog-tree.md）。
     async fn list_children(&mut self, path: &[String]) -> Result<Vec<Node>>;
 
+    async fn access_index_keys(
+        &mut self,
+        _table: &str,
+    ) -> Result<Option<Vec<(String, String, u32)>>> {
+        Ok(None)
+    }
+
     /// 補完用のテーブル/列一覧。
     async fn schema(&mut self) -> Result<Schema>;
 
@@ -129,6 +180,9 @@ pub trait Driver: Send {
 }
 
 pub(crate) fn uses_access_sql(cfg: &ConnConfig) -> bool {
+    if crate::direct_db_kind(cfg) == Some(true) {
+        return true;
+    }
     #[cfg(all(feature = "odbc", windows))]
     {
         cfg.kind == DbKind::Odbc && odbc::is_access_config(cfg)
@@ -141,6 +195,9 @@ pub(crate) fn uses_access_sql(cfg: &ConnConfig) -> bool {
 }
 
 pub(crate) fn uses_oracle_sql(cfg: &ConnConfig) -> bool {
+    if crate::direct_db_kind(cfg) == Some(false) {
+        return true;
+    }
     #[cfg(all(feature = "odbc", windows))]
     {
         cfg.kind == DbKind::Odbc && odbc::is_oracle_config(cfg)
@@ -251,6 +308,16 @@ pub fn oracle_odbc_drivers() -> Result<Vec<String>> {
 ///   Mssql    -> tiberius
 ///   Odbc     -> odbc-api（Access/Oracle。Windows向け）
 pub async fn connect(cfg: &ConnConfig) -> Result<Box<dyn Driver>> {
+    if cfg.default_schema_name()?.is_some() && cfg.kind != DbKind::Postgres && !uses_oracle_sql(cfg) {
+        return Err(crate::Error::Config("Default schema is not supported for this connection".into()));
+    }
+    #[cfg(feature = "direct-worker")]
+    if crate::direct_db_kind(cfg).is_some() {
+        return Ok(Box::new(
+            crate::direct_db::DirectDriver::connect(cfg, &crate::direct_db::bundled_root()?)
+                .await?,
+        ));
+    }
     match cfg.kind {
         #[cfg(feature = "sqlite")]
         DbKind::Sqlite => Ok(Box::new(sqlite::SqliteDriver::connect(cfg).await?)),
@@ -279,4 +346,49 @@ pub async fn connect(cfg: &ConnConfig) -> Result<Box<dyn Driver>> {
             "ODBCはWindows版でのみ利用できます".into(),
         )),
     }
+}
+
+/// Owns a separate Oracle connection used only for PLAN_TABLE and never the business transaction.
+#[cfg(feature = "odbc-worker-experimental")]
+pub(crate) async fn oracle_isolated_plan(
+    driver: &mut dyn Driver,
+    sql: &str,
+    args: &[BindValue],
+    max_rows: usize,
+) -> Result<QueryResult> {
+    driver.begin().await?;
+    let id = format!("VQPLAN_{:016X}", crate::conn::next_session_instance()?);
+    let created = driver
+        .execute(
+            &format!("EXPLAIN PLAN SET STATEMENT_ID = '{id}' FOR {sql}"),
+            args,
+            1,
+        )
+        .await;
+    let result=match created {Ok(_)=>driver.execute(&format!("SELECT PLAN_TABLE_OUTPUT FROM TABLE(DBMS_XPLAN.DISPLAY('PLAN_TABLE','{id}','TYPICAL +PREDICATE'))"),&[],max_rows).await,Err(error)=>Err(error)};
+    let rollback = driver.rollback().await;
+    let closed = if rollback.is_ok() {
+        driver.experimental_shutdown().await
+    } else {
+        driver.experimental_discard().await
+    };
+    if closed.is_err() {
+        return Err(crate::Error::Sql("Oracleの計画用接続の終了を確認できません。業務用接続のトランザクションは変更していません。".into()));
+    }
+    result.map_err(|error|if matches!(error,crate::Error::Cancelled|crate::Error::CancellationOutcomeUnknown){crate::Error::Cancelled}else{crate::Error::Sql("Oracleの推定計画を取得できません。SQL・PLAN_TABLEの権限とDBMS_XPLANの利用権限を確認してください。計画用接続は終了しました。".into())})
+}
+
+/// Only the fixed, generated PLAN_TABLE statement uses a non-row result protocol.
+#[cfg(feature = "odbc-worker-experimental")]
+pub(crate) fn is_internal_oracle_plan(sql: &str) -> bool {
+    sql.strip_prefix("EXPLAIN PLAN SET STATEMENT_ID = 'VQPLAN_")
+        .and_then(|s| s.split_once("' FOR "))
+        .is_some_and(|(id, query)| {
+            id.len() == 16
+                && id.bytes().all(|c| c.is_ascii_hexdigit())
+                && (query.starts_with("SELECT ")
+                    || query.starts_with("WITH ")
+                    || query.starts_with("select ")
+                    || query.starts_with("with "))
+        })
 }

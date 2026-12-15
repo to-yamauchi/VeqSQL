@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 256" width="760" height="256">
+  <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#5a78ff"/><stop offset="1" stop-color="#2a3fb0"/></linearGradient>
+    <mask id="cut" maskUnits="userSpaceOnUse" x="0" y="0" width="256" height="256">
+      <rect width="256" height="256" fill="#fff"/>
+      <path d="M58 38 L128 216 L198 38" fill="none" stroke="#000" stroke-width="36" stroke-linecap="round" stroke-linejoin="round"/>
+    </mask>
+  </defs>
+  
+  <g mask="url(#cut)" fill="none" stroke="url(#g)" stroke-width="12" stroke-linecap="round"><path d="M20 80 Q128 140 236 80" opacity="1"/><path d="M30 124 Q128 182 226 124" opacity="0.8"/><path d="M42 168 Q128 222 214 168" opacity="0.6"/></g>
+  <path d="M58 38 L128 216 L198 38" fill="none" stroke="url(#g)" stroke-width="24" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <text x="270" y="162" font-family="'Zen Kaku Gothic New','Inter','Segoe UI',sans-serif" font-size="112" font-weight="800" letter-spacing="-2" fill="#e8ebf2">Veq<tspan fill="#9aabff">SQL</tspan></text>
+</svg>

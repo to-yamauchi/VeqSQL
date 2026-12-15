@@ -1,0 +1,22 @@
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const vm=require('node:vm');
+const fs=require('node:fs');
+const path=require('node:path');
+const source=fs.readFileSync(path.join(__dirname,'../app.js'),'utf8');
+test('toolbar creates uniquely named folders; rename and delete preserve connections',async()=>{
+ const handlers={},nodes={};let id=0,saves=0;
+ for(const name of ['#btnConnectionFolders','#connectionFolderAdd','#connectionFolderName','#connectionFolderStatus','#connectionFoldersDlg'])nodes[name]={value:'',textContent:'',dataset:{},addEventListener:(kind,fn)=>handlers[name+kind]=fn,showModal(){this.open=true},close(){this.open=false},focus(){},select(){}};
+ const context=vm.createContext({$:key=>nodes[key],T:true,workspaceAvailable:true,SafeSqlI18n:{translate:key=>key==='connection_folder_new'?'New folder':key},S:{conns:[{id:'a'}]},crypto:{randomUUID:()=>`folder-${++id}`},queueWorkspaceSave(){saves++},renderTree(){},confirmConnectionAction:async()=>true});
+ const start=source.indexOf('const folderText ='),end=source.indexOf('\nfunction quoteIdent(',start);
+ vm.runInContext('let connectionFolders=[], connectionFolderAssignments=Object.create(null);\n'+source.slice(start,end),context);
+ handlers['#btnConnectionFoldersclick'](); handlers['#btnConnectionFoldersclick']();
+ assert.deepEqual(Array.from(vm.runInContext('connectionFolders.map(f=>f.name)',context)),['New folder','New folder (2)']);
+ vm.runInContext('connectionFolderAssignments.a="folder-1"; renameConnectionFolder("folder-1")',context);
+ assert.equal(nodes['#connectionFolderName'].value,'New folder');
+ nodes['#connectionFolderName'].value='Production';handlers['#connectionFolderAddclick']();
+ assert.equal(vm.runInContext('connectionFolders[0].name',context),'Production');
+ await vm.runInContext('deleteConnectionFolder("folder-1")',context);
+ assert.equal(vm.runInContext('connectionFolderAssignments.a',context),undefined);
+ assert.equal(context.S.conns.length,1); assert.equal(saves,4);
+});

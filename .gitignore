@@ -10,3 +10,15 @@ src-tauri/gen/
 /vendor/tiberius/docker/certs/server.key
 /vendor/tiberius/docker/certs/server.pem
 /vendor/tiberius/docker/certs/passphrase.txt
+
+# Generated portable direct DB runtime / worker (source and pinned jars are retained)
+src-tauri/direct-db/runtime/
+src-tauri/direct-db/lib/veqsql-direct.jar
+src-tauri/direct-db/bundle-manifest.json
+src-tauri/licenses/third-party.json
+
+# Qiita credentials and private-sharing state
+/リリース/Qiita/自動配信/.env
+/リリース/Qiita/自動配信/posted.json
+/リリース/Qiita/自動配信/__pycache__/
+/tests/qiita/__pycache__/

@@ -3,7 +3,615 @@
 
 //! Tauri 側は「UIとコアの橋渡し」だけを担当する。DB処理のロジックは safesql-core に置く。
 
+mod demo_profile;
 mod file_commands;
+mod profile_commands;
+mod query_history;
+#[cfg(all(windows, feature = "pro-macros"))]
+mod macro_cli;
+#[cfg(feature = "pro-macros")]
+mod scheduler;
+#[cfg(feature = "pro-macros")]
+mod holiday_fetch;
+#[cfg(feature = "pro-macros")]
+mod tray;
+
+#[tauri::command]
+async fn set_tray_language(app: tauri::AppHandle, state: tauri::State<'_, AppState>, language: String) -> Result<(), String> {
+    #[cfg(feature = "pro-macros")]
+    { tray::set_language(&app, &language).map_err(|error| error.to_string())?; }
+    #[cfg(not(feature = "pro-macros"))]
+    { let _ = app; }
+    let path = state.config_path.lock().await;
+    let dir = path.parent().ok_or("アプリの保存先が見つかりません")?;
+    profile_commands::save_startup_language(dir, &language).map_err(|error| error.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+fn macro_feature_enabled() -> bool {
+    cfg!(feature = "pro-macros")
+}
+
+#[tauri::command]
+fn app_edition() -> &'static str {
+    if option_env!("VEQSQL_EDITION") == Some("Free") { "Free" } else { "Standard" }
+}
+
+#[tauri::command]
+fn tray_available(st: State<'_, AppState>) -> bool { st.tray_ready.load(Ordering::Acquire) }
+
+#[tauri::command]
+fn hide_main_to_tray(window: tauri::WebviewWindow, st: State<'_, AppState>) -> Result<(), String> {
+    if !st.tray_ready.load(Ordering::Acquire) { return Err("Tray is unavailable".into()); }
+    window.hide().map_err(|_| "Cannot hide window".into())
+}
+
+#[cfg(feature = "pro-macros")]
+#[derive(Serialize)]
+struct MacroTimezoneSettings { timezone:Option<String>, needs_recovery:bool, rules_version:String, zones:Vec<String> }
+
+#[cfg(feature = "pro-macros")]
+#[tauri::command]
+async fn get_macro_timezone_settings(st:State<'_,AppState>)->Result<MacroTimezoneSettings,String> {
+    let path=st.workspace_path.lock().await.clone();
+    if !path.is_absolute() { return Err("Workspace path is unavailable".into()); }
+    let timezone=match safesql_core::workspace::macro_timezone(&path).await {
+        Ok(zone)=>Some(zone),
+        Err(error) if error=="Invalid macro time zone" || error=="Invalid macro time-zone data" => None,
+        Err(error)=>return Err(error),
+    };
+    let needs_recovery=timezone.is_none();
+    Ok(MacroTimezoneSettings {timezone,needs_recovery,rules_version:safesql_core::macro_clock::rules_version().into(),zones:safesql_core::macro_clock::available_zones().into_iter().map(str::to_owned).collect()})
+}
+
+#[cfg(feature = "pro-macros")]
+#[tauri::command]
+async fn set_macro_timezone(st:State<'_,AppState>,timezone:String)->Result<(),String> {
+    let path=st.workspace_path.lock().await.clone();
+    if !path.is_absolute() { return Err("Workspace path is unavailable".into()); }
+    safesql_core::workspace::set_macro_timezone(&path,&timezone).await
+}
+
+#[cfg(feature = "pro-macros")]
+#[tauri::command]
+fn validate_macro_syntax(source: String) -> Result<safesql_core::macro_language::MacroDefinition, safesql_core::macro_language::ParseError> {
+    safesql_core::macro_language::parse(&source)
+}
+
+#[cfg(feature = "pro-macros")]
+#[tauri::command]
+async fn create_macro_query(st: State<'_, AppState>, name: String, sql: String, connection_id: Option<String>) -> Result<(), String> {
+    if let Some(id) = connection_id.as_deref() {
+        let connections = configured_connections(&st).await?;
+        if connections.iter().filter(|c| c.id == id).count() != 1 {
+            return Err("Query connection was not found or is ambiguous".into());
+        }
+    }
+    let workspace = st.workspace_path.lock().await.clone();
+    if !workspace.is_absolute() { return Err("Workspace path is unavailable".into()); }
+    let path = workspace.parent().ok_or("Workspace path is unavailable")?.join("macro-queries.sqlite3");
+    safesql_core::macro_queries::create_with_connection(&path, &name, &sql, connection_id.as_deref()).await
+}
+
+#[cfg(feature = "pro-macros")]
+#[tauri::command]
+async fn set_macro_query_connection(st: State<'_, AppState>, name: String, expected_sql: String,
+    expected_connection: Option<String>, connection_id: Option<String>) -> Result<(), String> {
+    if let Some(id) = connection_id.as_deref() {
+        let connections = configured_connections(&st).await?;
+        if connections.iter().filter(|c| c.id == id).count() != 1 {
+            return Err("Query connection was not found or is ambiguous".into());
+        }
+    }
+    let (_, store) = macro_paths(&st).await?;
+    safesql_core::macro_queries::set_connection_if_unchanged(&store, &name, &expected_sql,
+        expected_connection.as_deref(), connection_id.as_deref()).await
+}
+
+#[cfg(feature = "pro-macros")]
+#[tauri::command]
+async fn list_macro_queries(st: State<'_, AppState>) -> Result<Vec<safesql_core::macro_queries::RegisteredQuery>, String> {
+    let workspace = st.workspace_path.lock().await.clone();
+    if !workspace.is_absolute() { return Err("Workspace path is unavailable".into()); }
+    let path = workspace.parent().ok_or("Workspace path is unavailable")?.join("macro-queries.sqlite3");
+    safesql_core::macro_queries::list(&path).await
+}
+
+#[cfg(feature = "pro-macros")]
+#[derive(Serialize)]
+struct MacroFileLink { path:String, available:bool, label:Option<String> }
+
+#[cfg(feature = "pro-macros")]
+#[tauri::command]
+async fn remember_macro_file(st:State<'_,AppState>,access:State<'_,file_commands::FileAccess>,file_id:u64)->Result<(),String> {
+    let file=access.path(file_id).map_err(|_|"Macro file was not selected")?;
+    let (_,store)=macro_paths(&st).await?;
+    safesql_core::macro_links::remember(&store,&file).await
+}
+
+#[cfg(feature = "pro-macros")]
+#[tauri::command]
+async fn list_macro_file_links(st:State<'_,AppState>)->Result<Vec<MacroFileLink>,String> {
+    let (registry,store)=macro_paths(&st).await?;
+    let mut paths=safesql_core::macro_links::list(&store).await?;
+    paths.extend(safesql_core::macro_registry::registered_paths(&registry).await?);
+    paths.sort();paths.dedup();
+    let labels:std::collections::HashMap<_,_>=safesql_core::macro_links::labels(&store).await?.into_iter().collect();
+    Ok(paths.into_iter().map(|path| {let available=std::path::Path::new(&path).is_file();let label=labels.get(&path).cloned(); MacroFileLink{path,available,label}}).collect())
+}
+
+#[cfg(feature = "pro-macros")]
+#[tauri::command]
+async fn rename_macro_file_link(st:State<'_,AppState>,path:String,expected:Option<String>,label:String)->Result<(),String> {
+    let file=std::path::Path::new(&path);let (registry,store)=macro_paths(&st).await?;
+    let known=safesql_core::macro_links::contains(&store,file).await? || safesql_core::macro_registry::registered_paths(&registry).await?.iter().any(|p|p==&path);
+    if !file.is_absolute() || !known {return Err("Macro file link unavailable".into());}
+    safesql_core::macro_links::rename(&store,file,expected.as_deref(),&label).await
+}
+
+#[cfg(feature = "pro-macros")]
+#[tauri::command]
+async fn rename_macro_query(st:State<'_,AppState>,name:String,expected:String,expected_connection:Option<String>,new_name:String)->Result<(),String> {
+    let (_,store)=macro_paths(&st).await?;
+    safesql_core::macro_queries::rename_if_unchanged_and_connection(&store,&name,&expected,expected_connection.as_deref(),&new_name).await
+}
+
+#[cfg(feature = "pro-macros")]
+#[tauri::command]
+async fn open_macro_file_link(st:State<'_,AppState>,access:State<'_,file_commands::FileAccess>,path:String)->Result<file_commands::SelectedFile,String> {
+    let file=std::path::Path::new(&path);
+    let (registry,store)=macro_paths(&st).await?;
+    let known=safesql_core::macro_links::contains(&store,file).await? || safesql_core::macro_registry::registered_paths(&registry).await?.iter().any(|p|p==&path);
+    if !file.is_absolute() || !known || !file.is_file() {return Err("Macro file link unavailable".into());}
+    access.grant(file.to_owned())
+}
+
+#[cfg(feature = "pro-macros")]
+#[tauri::command]
+async fn update_macro_query(st: State<'_, AppState>, name: String, expected: String, expected_connection:Option<String>, sql: String) -> Result<(), String> {
+    let workspace = st.workspace_path.lock().await.clone();
+    if !workspace.is_absolute() { return Err("Workspace path is unavailable".into()); }
+    let path = workspace.parent().ok_or("Workspace path is unavailable")?.join("macro-queries.sqlite3");
+    safesql_core::macro_queries::update_if_unchanged_and_connection(&path, &name, &expected, expected_connection.as_deref(), &sql).await
+}
+
+#[cfg(feature = "pro-macros")]
+#[tauri::command]
+async fn delete_macro_query(st: State<'_, AppState>, name: String, expected: String, expected_connection:Option<String>) -> Result<(), String> {
+    let workspace=st.workspace_path.lock().await.clone();
+    if !workspace.is_absolute() { return Err("Workspace path is unavailable".into()); }
+    let path=workspace.parent().ok_or("Workspace path is unavailable")?.join("macro-queries.sqlite3");
+    safesql_core::macro_queries::delete_if_unchanged_and_connection(&path,&name,&expected,expected_connection.as_deref()).await
+}
+
+#[cfg(feature = "pro-macros")]
+#[derive(Serialize)]
+struct MacroReferenceCheck {
+    connection_matches: usize,
+    connection_supported: Option<bool>,
+    missing_queries: Vec<String>,
+    missing_query_connections: Vec<String>,
+    ambiguous_query_connections: Vec<String>,
+    unsupported_query_connections: Vec<String>,
+    time_zone: String,
+}
+
+#[cfg(feature = "pro-macros")]
+#[tauri::command]
+async fn check_macro_references(st: State<'_, AppState>, source: String) -> Result<MacroReferenceCheck, String> {
+    let definition = safesql_core::macro_language::parse(&source).map_err(|_| "Invalid macro syntax")?;
+    let connections = configured_connections(&st).await?;
+    let workspace = st.workspace_path.lock().await.clone();
+    check_macro_references_inner(&definition, &connections, &workspace).await
+}
+
+#[cfg(feature = "pro-macros")]
+async fn check_macro_references_inner(definition: &safesql_core::macro_language::MacroDefinition, connections: &[ConnConfig], workspace: &std::path::Path) -> Result<MacroReferenceCheck, String> {
+    let matched: Vec<_> = connections.iter().filter(|config| config.name == definition.connection).collect();
+    let connection_matches = matched.len();
+    let connection_supported = if matched.len() == 1 { Some(safesql_core::macro_runner::supports_connection(matched[0])) } else { None };
+    if !workspace.is_absolute() { return Err("Workspace path is unavailable".into()); }
+    let path = workspace.parent().ok_or("Workspace path is unavailable")?.join("macro-queries.sqlite3");
+    let (missing_queries, bindings) = safesql_core::macro_queries::inspect_references(&path,&definition.queries).await?;
+    let mut missing_query_connections = Vec::new();
+    let mut ambiguous_query_connections = Vec::new();
+    let mut unsupported_query_connections = Vec::new();
+    for (query_name, id) in bindings {
+        let mut found = connections.iter().filter(|c| c.id == id);
+        match (found.next(), found.next()) {
+            (None, _) => missing_query_connections.push(query_name),
+            (Some(_), Some(_)) => ambiguous_query_connections.push(query_name),
+            (Some(config), None) if !safesql_core::macro_runner::supports_connection(config) => unsupported_query_connections.push(query_name),
+            _ => {}
+        }
+    }
+    let time_zone=safesql_core::workspace::macro_timezone(&workspace).await?;
+    Ok(MacroReferenceCheck { connection_matches, connection_supported, missing_queries,
+        missing_query_connections, ambiguous_query_connections, unsupported_query_connections, time_zone })
+}
+
+#[cfg(feature = "pro-macros")]
+struct PendingMacroApproval {
+    prepared: safesql_core::macro_execution::PreparedApproval,
+    created: Instant,
+}
+
+#[cfg(feature = "pro-macros")]
+struct PendingMacroRevocation {
+    snapshot:safesql_core::macro_registry::RevocationSnapshot,
+    registry:PathBuf,
+    created:Instant,
+}
+
+#[cfg(feature = "pro-macros")]
+#[derive(Serialize)]
+struct MacroRevocationResponse {token:String,name:String}
+
+#[cfg(feature = "pro-macros")]
+#[tauri::command]
+async fn list_macro_revocations_for_file(st:State<'_,AppState>,access:State<'_,file_commands::FileAccess>,file_id:u64,after:Option<String>)->Result<safesql_core::macro_registry::ApprovalPage,String> {
+    let path=access.path(file_id).map_err(|_|"Macro file was not selected")?;
+    let (registry,_)=macro_paths(&st).await?;
+    safesql_core::macro_registry::approvals_for_file(&registry,&path,after.as_deref()).await
+}
+
+#[cfg(feature = "pro-macros")]
+#[tauri::command]
+async fn prepare_macro_revocation(st:State<'_,AppState>,access:State<'_,file_commands::FileAccess>,file_id:u64,name:String)->Result<MacroRevocationResponse,String> {
+    let path=access.path(file_id).map_err(|_|"Macro file was not selected")?;
+    let (registry,_)=macro_paths(&st).await?;
+    let snapshot=safesql_core::macro_registry::prepare_revocation(&registry,&name,&path).await?;
+    let name=snapshot.name().to_owned();
+    let mut pending=st.pending_macro_revocations.lock().await;
+    pending.retain(|_,p|p.created.elapsed()<Duration::from_secs(120));
+    if pending.len()>=16 { return Err("Too many pending macro reviews".into()); }
+    let token=st.next_macro_approval.fetch_add(1,Ordering::Relaxed).to_string();
+    pending.insert(token.clone(),PendingMacroRevocation{snapshot,registry,created:Instant::now()});
+    Ok(MacroRevocationResponse{token,name})
+}
+
+#[cfg(feature = "pro-macros")]
+#[tauri::command]
+async fn confirm_macro_revocation(st:State<'_,AppState>,token:String)->Result<(),String> {
+    confirm_macro_revocation_inner(&st,&token).await
+}
+
+#[cfg(feature = "pro-macros")]
+async fn confirm_macro_revocation_inner(st:&AppState,token:&str)->Result<(),String> {
+    let pending=st.pending_macro_revocations.lock().await.remove(token).ok_or("Macro review expired")?;
+    if pending.created.elapsed()>=Duration::from_secs(120) { return Err("Macro review expired".into()); }
+    let (registry,_)=macro_paths(&st).await?;
+    if registry!=pending.registry { return Err("Macro approval changed; review it again".into()); }
+    safesql_core::macro_registry::confirm_revocation(&registry,pending.snapshot).await
+}
+
+#[cfg(feature = "pro-macros")]
+#[derive(Serialize)]
+struct MacroApprovalResponse {
+    token: String,
+    preview: safesql_core::macro_execution::ApprovalPreview,
+}
+
+#[cfg(feature = "pro-macros")]
+async fn macro_paths(st: &AppState) -> Result<(PathBuf, PathBuf), String> {
+    let workspace = st.workspace_path.lock().await.clone();
+    if !workspace.is_absolute() { return Err("Workspace path is unavailable".into()); }
+    let dir = workspace.parent().ok_or("Workspace path is unavailable")?;
+    Ok((dir.join("macro-registry.sqlite3"), dir.join("macro-queries.sqlite3")))
+}
+
+#[cfg(feature = "pro-macros")]
+async fn macro_schedule_path(st: &AppState) -> Result<PathBuf, String> {
+    let (registry, _) = macro_paths(st).await?;
+    Ok(registry.parent().ok_or("Workspace path is unavailable")?.join("macro-schedule.sqlite3"))
+}
+
+#[cfg(feature = "pro-macros")]
+async fn business_calendar_path(st:&AppState)->Result<PathBuf,String> {
+    let (registry,_)=macro_paths(st).await?;
+    Ok(registry.parent().ok_or("Workspace path is unavailable")?.join("business-calendar.sqlite3"))
+}
+
+#[cfg(feature = "pro-macros")]
+async fn initialized_business_calendar(st:&AppState)->Result<safesql_core::business_calendar::Snapshot,String> {
+    let path=business_calendar_path(st).await?;
+    safesql_core::business_calendar::select_country(&path,safesql_core::business_calendar::system_country().unwrap_or(""),true).await?;
+    safesql_core::business_calendar::load(&path).await
+}
+
+#[cfg(feature = "pro-macros")]
+#[tauri::command]
+async fn load_business_calendar(st:State<'_,AppState>)->Result<safesql_core::business_calendar::Snapshot,String> {
+    initialized_business_calendar(&st).await
+}
+
+#[cfg(feature = "pro-macros")]
+#[tauri::command]
+async fn set_business_country(st:State<'_,AppState>,country:String)->Result<(),String> {
+    if !country.is_empty() && !holiday_fetch::supported(&country) {return Err("Unsupported holiday country".into());}
+    safesql_core::business_calendar::select_country(&business_calendar_path(&st).await?,&country,false).await
+}
+
+#[cfg(feature = "pro-macros")]
+#[tauri::command]
+async fn save_business_rules(st:State<'_,AppState>,weekdays:[bool;7],overrides:std::collections::BTreeMap<u8,bool>)->Result<(),String> {
+    safesql_core::business_calendar::save_rules(&business_calendar_path(&st).await?,weekdays,&overrides).await
+}
+
+#[cfg(feature = "pro-macros")]
+#[tauri::command]
+async fn save_business_manual(st:State<'_,AppState>,date:String,business:bool,owner:Option<String>)->Result<(),String> {
+    safesql_core::business_calendar::save_manual_iso(&business_calendar_path(&st).await?,&date,business,owner.as_deref()).await
+}
+
+#[cfg(feature = "pro-macros")]
+#[tauri::command]
+async fn remove_business_manual(st:State<'_,AppState>,date:String)->Result<(),String> {
+    safesql_core::business_calendar::remove_manual_iso(&business_calendar_path(&st).await?,&date).await
+}
+
+#[cfg(feature = "pro-macros")]
+#[tauri::command]
+async fn refresh_business_holidays(st:State<'_,AppState>)->Result<(),String> {
+    let path=business_calendar_path(&st).await?;
+    let country=safesql_core::business_calendar::load(&path).await?.selected_country.ok_or("Holiday country is not selected")?;
+    holiday_fetch::refresh(&path,&country).await
+}
+
+#[cfg(feature = "pro-macros")]
+fn macro_task_limit() -> safesql_core::macro_schedule::TaskLimit {
+    safesql_core::macro_schedule::TaskLimit::Unlimited
+}
+
+#[cfg(feature = "pro-macros")]
+#[tauri::command]
+async fn list_macro_tasks(st: State<'_, AppState>) -> Result<Vec<safesql_core::macro_schedule::Task>, String> {
+    safesql_core::macro_schedule::list(&macro_schedule_path(&st).await?).await
+}
+
+#[cfg(feature = "pro-macros")]
+#[tauri::command]
+async fn list_macro_calendars(st: State<'_, AppState>) -> Result<std::collections::BTreeMap<String,safesql_core::macro_calendar::CalendarSchedule>, String> {
+    safesql_core::macro_schedule::calendars(&macro_schedule_path(&st).await?).await
+}
+
+#[cfg(feature = "pro-macros")]
+#[tauri::command]
+async fn list_macro_business_plans(st: State<'_, AppState>) -> Result<std::collections::BTreeMap<String,safesql_core::macro_schedule::BusinessPlan>, String> {
+    let business=initialized_business_calendar(&st).await.ok().map(|value|value.calendar);
+    safesql_core::macro_schedule::business_plans(&macro_schedule_path(&st).await?,business.as_ref()).await
+}
+
+#[cfg(feature = "pro-macros")]
+#[tauri::command]
+async fn create_macro_task(st: State<'_, AppState>, access: State<'_, file_commands::FileAccess>,
+    file_id: u64, macro_name: String, task_name: String, interval_seconds: i64,
+    calendar: Option<safesql_core::macro_calendar::CalendarSchedule>, next_business_day:Option<bool>) -> Result<(), String> {
+    let path = access.path(file_id).map_err(|_| "Macro file was not selected")?;
+    let (registry, queries) = macro_paths(&st).await?;
+    let key = safesql_core::macro_key::load(&registry).map_err(|_| "Macro approval key is unavailable")?;
+    let connections = configured_connections(&st).await?;
+    let workspace=st.workspace_path.lock().await.clone();
+    let zone=safesql_core::workspace::macro_timezone(&workspace).await?;
+    let verified=safesql_core::macro_execution::resolve_verified_for_zone(&registry,&queries,&macro_name,&key,&connections,&zone).await?;
+    if Path::new(&verified.registration_path) != path { return Err("The selected file is not the registered macro".into()); }
+    if !safesql_core::macro_runner::supports_connection(&verified.connection) || verified.query_connections.iter().any(|c| !safesql_core::macro_runner::supports_connection(c)) { return Err("This macro connection is not supported yet".into()); }
+    let task=safesql_core::macro_schedule::Task { id:task_name, macro_id:macro_name, interval_seconds };
+    if calendar.as_ref().is_some_and(|value| value.zone != zone) { return Err("Schedule time zone does not match macro time zone".into()); }
+    let business=if next_business_day.unwrap_or(false) {
+        Some(initialized_business_calendar(&st).await?.calendar)
+    } else {None};
+    safesql_core::macro_schedule::add_with_business(&macro_schedule_path(&st).await?,&task,macro_task_limit(),&verified.approval_tag,calendar.as_ref(),business.as_ref(),Some(&zone)).await
+}
+
+#[cfg(feature = "pro-macros")]
+#[tauri::command]
+async fn remove_macro_task(st: State<'_, AppState>, id: String) -> Result<bool, String> {
+    scheduler::remove(&st,&id).await
+}
+
+#[cfg(feature = "pro-macros")]
+#[tauri::command]
+async fn select_free_macro_task(st: State<'_, AppState>, id: String) -> Result<(), String> {
+    safesql_core::macro_schedule::select_free(&macro_schedule_path(&st).await?,&id).await
+}
+
+#[cfg(feature = "pro-macros")]
+#[tauri::command]
+async fn selected_free_macro_task(st: State<'_, AppState>) -> Result<Option<String>, String> {
+    safesql_core::macro_schedule::selected_free(&macro_schedule_path(&st).await?).await
+}
+
+#[cfg(feature = "pro-macros")]
+#[tauri::command]
+async fn list_macro_history(st: State<'_, AppState>) -> Result<Vec<safesql_core::macro_history::RunSummary>, String> {
+    let (registry, _) = macro_paths(&st).await?;
+    let dir = registry.parent().ok_or("Workspace path is unavailable")?;
+    safesql_core::macro_history::recent(&dir.join("macro-history.sqlite3")).await
+}
+
+#[cfg(feature = "pro-macros")]
+#[tauri::command]
+async fn macro_emergency_summary(st: State<'_, AppState>) -> Result<safesql_core::macro_history::EmergencySummary, String> {
+    let (registry, _) = macro_paths(&st).await?;
+    let dir = registry.parent().ok_or("Workspace path is unavailable")?.join("macro-emergency");
+    tokio::task::spawn_blocking(move || safesql_core::macro_history::emergency_summary(&dir)).await
+        .map_err(|_| "Cannot read emergency macro records")?
+}
+
+#[cfg(feature = "pro-macros")]
+#[tauri::command]
+async fn prepare_macro_approval(st: State<'_, AppState>, access: State<'_, file_commands::FileAccess>,
+    file_id: u64, name: String) -> Result<MacroApprovalResponse, String> {
+    let path = access.path(file_id).map_err(|_| "Macro file was not selected")?;
+    let (registry, queries) = macro_paths(&st).await?;
+    let connections = configured_connections(&st).await?;
+    let workspace=st.workspace_path.lock().await.clone();
+    let zone=safesql_core::workspace::macro_timezone(&workspace).await?;
+    let prepared = safesql_core::macro_execution::prepare_guarded_approval_for_zone(&path, &name, &registry, &queries, &connections,&zone).await?;
+    if prepared.preview.name != name { return Err("Macro name changed; review it again".into()); }
+    let preview = prepared.preview.clone();
+    let mut pending = st.pending_macro_approvals.lock().await;
+    pending.retain(|_, p| p.created.elapsed() < Duration::from_secs(120));
+    if pending.len() >= 16 { return Err("Too many pending macro approvals".into()); }
+    let token = st.next_macro_approval.fetch_add(1, Ordering::Relaxed).to_string();
+    pending.insert(token.clone(), PendingMacroApproval { prepared, created:Instant::now() });
+    Ok(MacroApprovalResponse {token, preview})
+}
+
+#[cfg(feature = "pro-macros")]
+#[tauri::command]
+async fn confirm_macro_approval(st: State<'_, AppState>, token: String) -> Result<(), String> {
+    confirm_macro_approval_inner(&st, &token).await
+}
+
+#[cfg(feature = "pro-macros")]
+async fn take_macro_approval(st: &AppState, token: &str) -> Result<PendingMacroApproval, String> {
+    // Consume before any fallible or asynchronous work: retries require a new review.
+    let pending = st.pending_macro_approvals.lock().await.remove(token).ok_or("Macro review expired")?;
+    if pending.created.elapsed() >= Duration::from_secs(120) { return Err("Macro review expired".into()); }
+    Ok(pending)
+}
+
+#[cfg(feature = "pro-macros")]
+async fn confirm_macro_approval_inner(st: &AppState, token: &str) -> Result<(), String> {
+    let pending = take_macro_approval(st, token).await?;
+    let (registry, queries) = macro_paths(&st).await?;
+    let connections = configured_connections(&st).await?;
+    let key = safesql_core::macro_key::load_or_initialize(&registry).await?;
+    let workspace=st.workspace_path.lock().await.clone();
+    let zone=safesql_core::workspace::macro_timezone(&workspace).await?;
+    safesql_core::macro_execution::confirm_approval_for_zone(pending.prepared, &registry, &queries, &key, &connections,&zone).await
+}
+
+#[cfg(feature = "pro-macros")]
+#[derive(Serialize)]
+struct MacroResultPreview { columns: Vec<String>, rows: Vec<Vec<Value>>, total_rows: usize, total_columns: usize }
+#[cfg(feature = "pro-macros")]
+#[derive(Serialize)]
+struct MacroRunPreview { run_id: String, results: Vec<MacroResultPreview>, total_results: usize, comparisons: Vec<safesql_core::macro_comparison::MacroComparison>, baseline_stopped: bool, exports: Vec<String>, time_zone:String }
+
+#[cfg(feature = "pro-macros")]
+#[tauri::command]
+async fn run_registered_macro(st: State<'_, AppState>, access: State<'_, file_commands::FileAccess>,
+    file_id: u64, name: String, debug_breakpoints: Option<Vec<usize>>) -> Result<MacroRunPreview, String> {
+    if name.is_empty() || name.len() > 256 { return Err("Invalid macro name".into()); }
+    let stop = Arc::new(AtomicBool::new(false));
+    let _active = register_active_macro(&st, &name, stop.clone(), None)?;
+    let mut debug_endpoint = if let Some(points) = debug_breakpoints {
+        let (handle, endpoint)=safesql_core::macro_debug::channel(points).map_err(str::to_owned)?;
+        let mut active=st.active_macros.lock().map_err(|_| "Macro state is unavailable")?;
+        active.get_mut(&name).ok_or("Macro is not running")?.debug=Some(handle);
+        Some(endpoint)
+    } else { None };
+    let (registry, queries) = macro_paths(&st).await?;
+    let parent = registry.parent().ok_or("Workspace path is unavailable")?;
+    let history=parent.join("macro-history.sqlite3"); let emergency=parent.join("macro-emergency");
+    let workspace=st.workspace_path.lock().await.clone();
+    let zone=match safesql_core::workspace::macro_timezone(&workspace).await {
+        Ok(zone)=>zone,
+        Err(_)=>{
+            safesql_core::macro_runner::record_preflight_unknown_zone(&history,&emergency,&name).await?;
+            return Err("Macro time zone is unavailable".into());
+        }
+    };
+    let path = match access.path(file_id) {
+        Ok(path)=>path,
+        Err(_)=>{
+            safesql_core::macro_runner::record_preflight_for_zone(&history,&emergency,&name,"PATH_MISMATCH",false,&zone).await?;
+            return Err("Macro file was not selected".into());
+        }
+    };
+    match safesql_core::macro_registry::load(&registry, &name).await {
+        Ok(Some(_))=>{},
+        Ok(None)=>{
+            safesql_core::macro_runner::record_preflight_for_zone(&history,&emergency,&name,"NOT_APPROVED",false,&zone).await?;
+            return Err("Macro is not approved".into());
+        },
+        Err(_)=>{
+            safesql_core::macro_runner::record_preflight_for_zone(&history,&emergency,&name,"APPROVAL_UNAVAILABLE",false,&zone).await?;
+            return Err("Macro approval is unavailable".into());
+        }
+    }
+    let connections = match configured_connections(&st).await {
+        Ok(connections)=>connections,
+        Err(_)=>{
+            safesql_core::macro_runner::record_preflight_for_zone(&history,&emergency,&name,"APPROVAL_UNAVAILABLE",false,&zone).await?;
+            return Err("Macro approval is unavailable".into());
+        }
+    };
+    let key = match safesql_core::macro_key::load(&registry) {
+        Ok(key)=>key,
+        Err(_)=>{
+            safesql_core::macro_runner::record_preflight_for_zone(&history,&emergency,&name,"KEY_UNAVAILABLE",false,&zone).await?;
+            return Err("Macro approval key is unavailable".into());
+        }
+    };
+    let saved_path = saved_results_path(&st).await?;
+    let result = if let Some(endpoint)=debug_endpoint.as_mut() {
+        safesql_core::macro_runner::run_for_zone_debug(&registry,&queries,&history,&emergency,&saved_path,
+            &name,&path,&key,&connections,&zone,&stop,endpoint).await
+    } else {
+        safesql_core::macro_runner::run_for_zone_with_cancel(&registry, &queries, &history,
+            &emergency, &saved_path, &name, &path, &key, &connections,&zone,&stop).await
+    };
+    let output = result?;
+    let total_results = output.results.len();
+    let results = output.results.into_iter().take(20).map(|result| MacroResultPreview {
+        total_rows:result.rows.len(), total_columns:result.columns.len(),
+        columns:result.columns.into_iter().take(20).collect(),
+        rows:result.rows.into_iter().take(20).map(|r| r.into_iter().take(20).map(|value| match value {
+            Value::Text(text) if text.chars().count() > 200 => Value::Text(format!("{}…", text.chars().take(200).collect::<String>())),
+            other => other,
+        }).collect()).collect(),
+    }).collect();
+    Ok(MacroRunPreview {run_id:output.run_id, results, total_results, comparisons:output.comparisons, baseline_stopped:output.baseline_stopped, exports:output.exports,time_zone:zone})
+}
+
+#[cfg(feature = "pro-macros")]
+fn active_debug(st:&AppState,name:&str)->Result<safesql_core::macro_debug::DebugHandle,String> {
+    let running=st.active_macros.lock().map_err(|_| "Macro state is unavailable")?;
+    running.get(name).and_then(|entry|entry.debug.clone()).ok_or_else(||"Debugger is not running".into())
+}
+
+#[cfg(feature = "pro-macros")]
+#[tauri::command]
+fn macro_debug_status(st:State<'_,AppState>,name:String)->Result<safesql_core::macro_debug::DebugStatus,String> {
+    active_debug(&st,&name)?.status().map_err(str::to_owned)
+}
+
+#[cfg(feature = "pro-macros")]
+#[tauri::command]
+async fn macro_debug_inspect(st:State<'_,AppState>,name:String,variable:String)->Result<safesql_core::macro_debug::DebugValue,String> {
+    let handle=active_debug(&st,&name)?;
+    handle.inspect(variable).await.map_err(str::to_owned)
+}
+
+#[cfg(feature = "pro-macros")]
+#[tauri::command]
+fn macro_debug_resume(st:State<'_,AppState>,name:String,step:bool)->Result<(),String> {
+    active_debug(&st,&name)?.resume(step).map_err(str::to_owned)
+}
+
+#[cfg(feature = "pro-macros")]
+#[tauri::command]
+async fn cancel_registered_macro(st: State<'_, AppState>, name: String) -> Result<(), String> {
+    let running = st.active_macros.lock().map_err(|_| "Macro state is unavailable")?;
+    let entry = running.get(&name).filter(|entry| entry.task_id.is_none()).ok_or("Macro is not running")?;
+    entry.stop.store(true, Ordering::Release);
+    Ok(())
+}
+
+#[cfg(feature = "pro-macros")]
+#[tauri::command]
+async fn cancel_scheduled_macro(st: State<'_, AppState>, id: String) -> Result<(), String> {
+    let running = st.active_macros.lock().map_err(|_| "Macro state is unavailable")?;
+    let entry = running.values().find(|entry| entry.task_id.as_deref() == Some(id.as_str()))
+        .ok_or("Task is not running")?;
+    entry.stop.store(true, Ordering::Release);
+    Ok(())
+}
 
 use safesql_core::{
     complete::{self, Candidate},
@@ -13,7 +621,7 @@ use safesql_core::{
 use serde::Serialize;
 use std::{
     collections::{HashMap, HashSet, VecDeque},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
         Arc, Condvar, Mutex as StdMutex,
@@ -23,8 +631,71 @@ use std::{
 use tauri::{async_runtime::Mutex, Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 
+#[tauri::command]
+fn ddl_compatibility() -> &'static str {
+    include_str!("../../core/tests/fixtures/ddl-compatibility.json")
+}
+
+#[tauri::command]
+fn app_version(app: tauri::AppHandle) -> String {
+    let version = &app.package_info().version;
+    match option_env!("VEQSQL_RELEASE_CANDIDATE").filter(|label| !label.is_empty()) {
+        Some(label) => format!("{version} {label}"),
+        None => version.to_string(),
+    }
+}
+
+#[derive(serde::Serialize)]
+struct SupportInformation {
+    id: String,
+    first_created_utc: String,
+    os: String,
+    os_version: String,
+    app_version: String,
+    edition: String,
+}
+
+fn support_os_version() -> String {
+    #[cfg(target_os = "windows")]
+    let output = {
+        use std::os::windows::process::CommandExt;
+        std::process::Command::new("cmd.exe").args(["/d", "/c", "ver"]).creation_flags(0x08000000).output()
+    };
+    #[cfg(target_os = "macos")]
+    let output = std::process::Command::new("/usr/bin/sw_vers").arg("-productVersion").output();
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    let output = std::process::Command::new("uname").arg("-r").output();
+    output.ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim().chars().take(160).collect()).filter(|s: &String| !s.is_empty()).unwrap_or_else(|| "unknown".into())
+}
+
+#[tauri::command]
+async fn support_information(app: tauri::AppHandle, st: State<'_, AppState>) -> CmdResult<SupportInformation> {
+    if st.demo.is_some() { return Err("Unavailable in the isolated demo profile".into()); }
+    let version=app_version(app);
+    tauri::async_runtime::spawn_blocking(move || {
+        let identity=safesql_core::support_identity::load_or_create()?;
+        Ok(SupportInformation { id:identity.id, first_created_utc:identity.first_created_utc, os:std::env::consts::OS.into(), os_version:support_os_version(), app_version:version, edition:app_edition().into() })
+    }).await.map_err(|_| "Cannot obtain support information".to_string())?
+}
+
+#[tauri::command]
+async fn third_party_licenses(app: tauri::AppHandle) -> Result<String, String> {
+    let path = app
+        .path()
+        .resolve("licenses/third-party.json", tauri::path::BaseDirectory::Resource)
+        .map_err(|error| error.to_string())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        std::fs::read_to_string(path).map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
 #[derive(Default)]
 struct AppState {
+    tray_ready: AtomicBool,
+    scheduler_exit: Mutex<SchedulerExit>,
+    demo: Option<demo_profile::DemoProfile>,
     /// 接続ID -> セッション
     sessions: Mutex<HashMap<String, Arc<Mutex<Option<Session>>>>>,
     config_path: Mutex<PathBuf>,
@@ -37,6 +708,126 @@ struct AppState {
     next_apply: AtomicU64,
     pending_federated: Mutex<HashMap<String, PendingFederated>>,
     next_federated: AtomicU64,
+    native_reviews: Arc<Mutex<HashMap<String, NativeReview>>>,
+    next_native_review: AtomicU64,
+    #[cfg(feature = "pro-macros")]
+    pending_macro_approvals: Mutex<HashMap<String, PendingMacroApproval>>,
+    #[cfg(feature = "pro-macros")]
+    active_macros: StdMutex<HashMap<String, ActiveMacro>>,
+    #[cfg(feature = "pro-macros")]
+    pending_macro_revocations: Mutex<HashMap<String, PendingMacroRevocation>>,
+    #[cfg(feature = "pro-macros")]
+    next_macro_approval: AtomicU64,
+}
+
+#[cfg(feature = "pro-macros")]
+struct ActiveMacro { stop: Arc<AtomicBool>, task_id: Option<String>, debug: Option<safesql_core::macro_debug::DebugHandle> }
+
+#[cfg(feature = "pro-macros")]
+struct ActiveMacroGuard<'a> { state: &'a AppState, name: String, stop: Arc<AtomicBool> }
+
+#[cfg(feature = "pro-macros")]
+impl Drop for ActiveMacroGuard<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut running) = self.state.active_macros.lock() {
+            if running.get(&self.name).is_some_and(|entry| Arc::ptr_eq(&entry.stop, &self.stop)) {
+                running.remove(&self.name);
+            }
+        }
+    }
+}
+
+#[cfg(feature = "pro-macros")]
+fn register_active_macro<'a>(state: &'a AppState, name: &str, stop: Arc<AtomicBool>, task_id: Option<String>) -> Result<ActiveMacroGuard<'a>, String> {
+    let mut running = state.active_macros.lock().map_err(|_| "Macro state is unavailable")?;
+    if running.contains_key(name) { return Err("Macro is already running".into()); }
+    running.insert(name.to_owned(), ActiveMacro { stop: stop.clone(), task_id, debug:None });
+    Ok(ActiveMacroGuard { state, name: name.to_owned(), stop })
+}
+
+#[derive(Default)]
+struct SchedulerExit { running: usize, quitting: bool }
+
+impl SchedulerExit {
+    fn begin(&mut self) -> bool {
+        if self.quitting || self.running >= 4 { return false; }
+        self.running+=1;
+        true
+    }
+    fn finish(&mut self) { self.running=self.running.saturating_sub(1); }
+    fn prepare(&mut self) -> bool {
+        if self.running != 0 { return false; }
+        self.quitting=true;
+        true
+    }
+}
+
+#[cfg(test)]
+mod scheduler_exit_tests {
+    use super::SchedulerExit;
+    #[test]
+    fn task_and_exit_cannot_begin_at_the_same_time() {
+        let mut state=SchedulerExit::default();
+        assert!(state.begin());
+        assert!(state.begin());assert!(state.begin());assert!(state.begin());
+        assert!(!state.begin());
+        assert!(!state.prepare());
+        state.finish();assert!(state.begin());assert!(!state.prepare());
+        state.finish();state.finish();state.finish();state.finish();
+        assert!(state.prepare());
+        assert!(!state.begin());
+        state.quitting=false;
+        assert!(state.begin());
+    }
+}
+
+#[tauri::command]
+async fn prepare_scheduler_exit(st: State<'_, AppState>) -> Result<bool, String> {
+    let mut state=st.scheduler_exit.lock().await;
+    Ok(state.prepare())
+}
+
+#[tauri::command]
+async fn cancel_scheduler_exit(st: State<'_, AppState>) -> Result<(), String> {
+    st.scheduler_exit.lock().await.quitting=false;
+    Ok(())
+}
+
+struct NativeReview {
+    id: String,
+    execution_id: String,
+    confirmation: String,
+    answer: tauri::async_runtime::Sender<bool>,
+}
+
+#[tauri::command]
+async fn answer_write_review(
+    st: State<'_, AppState>,
+    id: String,
+    execution_id: String,
+    token: String,
+    confirmation: Option<String>,
+) -> CmdResult<()> {
+    answer_write_review_inner(&st, &id, &execution_id, &token, confirmation).await
+}
+
+async fn answer_write_review_inner(
+    st: &AppState,
+    id: &str,
+    execution_id: &str,
+    token: &str,
+    confirmation: Option<String>,
+) -> CmdResult<()> {
+    let answer = {
+        let mut reviews = st.native_reviews.lock().await;
+        let review = reviews.get(token).ok_or("更新確認の期限が切れました")?;
+        if review.id != id || review.execution_id != execution_id
+            || confirmation.as_ref().is_some_and(|input| input != &review.confirmation) {
+            return Err("実行前確認の接続または入力内容が一致しません".into());
+        }
+        reviews.remove(token).expect("review still present").answer
+    };
+    answer.send(confirmation.is_some()).await.map_err(|_| "更新の実行はすでに終了しました".into())
 }
 
 struct PendingFederated {
@@ -110,7 +901,7 @@ fn preview_sample(result: &QueryResult, preferred: &[String]) -> QueryResult {
                     .collect()
             })
             .collect(),
-        truncated: result.rows.len() > 50 || result.columns.len() > 50,
+        truncated: result.truncated || result.rows.len() > 50 || result.columns.len() > 50,
         ..Default::default()
     }
 }
@@ -149,13 +940,14 @@ struct ActiveSql {
     script: Arc<AtomicBool>,
     force_attempted: bool,
     postgres_cancel: Option<Arc<safesql_core::drivers::PgCancellation>>,
+    mysql_cancel: Option<Arc<safesql_core::drivers::MysqlCancellation>>,
     postgres_cancel_attempted: bool,
     postgres_cancel_failed: bool,
     postgres_cancel_pending: Option<Arc<CancelRequestWait>>,
     federated_postgres: Option<FederatedPostgres>,
-    #[cfg(all(windows, feature = "experimental-odbc-worker"))]
+    #[cfg(feature = "experimental-odbc-worker")]
     terminator: Option<safesql_core::experimental_odbc_worker::WorkerTerminator>,
-    #[cfg(all(windows, feature = "experimental-odbc-worker"))]
+    #[cfg(feature = "experimental-odbc-worker")]
     federated_force: Option<FederatedForce>,
 }
 
@@ -204,7 +996,7 @@ struct FederatedPostgres {
     requested_index: Arc<AtomicUsize>,
 }
 
-#[cfg(all(windows, feature = "experimental-odbc-worker"))]
+#[cfg(feature = "experimental-odbc-worker")]
 struct FederatedForce {
     activity: Arc<safesql_core::federated::FederatedActivity>,
     workers: Vec<(
@@ -374,6 +1166,7 @@ impl AppState {
                 Arc<safesql_core::drivers::PgCancellation>,
                 Arc<CancelRequestWait>,
             ),
+            SendMysql(Arc<safesql_core::drivers::MysqlCancellation>, Arc<CancelRequestWait>),
         }
         let action = {
             let mut active = self.active_sql.lock().await;
@@ -411,6 +1204,11 @@ impl AppState {
                     running.postgres_cancel_attempted = true;
                     running.postgres_cancel_pending = Some(wait.clone());
                     Action::Send(cancel, wait)
+                } else if let Some(cancel) = running.mysql_cancel.clone() {
+                    let wait = Arc::new(CancelRequestWait::default());
+                    running.postgres_cancel_attempted = true;
+                    running.postgres_cancel_pending = Some(wait.clone());
+                    Action::SendMysql(cancel, wait)
                 } else {
                     Action::Return(if running.driver.is_some() {
                         "database"
@@ -444,6 +1242,18 @@ impl AppState {
                     "database_failed"
                 })
             }
+            Action::SendMysql(cancel, wait) => {
+                let completion = CancelRequestCompletion(wait.clone());
+                let success = cancel.request().await;
+                if let Some(running) = self.active_sql.lock().await.get_mut(id) {
+                    if running.execution_id == execution_id {
+                        running.postgres_cancel_failed = !success;
+                    }
+                }
+                wait.complete(success);
+                drop(completion);
+                Ok(if success { "database" } else { "database_failed" })
+            }
         }
     }
 
@@ -470,13 +1280,14 @@ impl AppState {
                 script,
                 force_attempted: false,
                 postgres_cancel: None,
+                mysql_cancel: None,
                 postgres_cancel_attempted: false,
                 postgres_cancel_failed: false,
                 postgres_cancel_pending: None,
                 federated_postgres: None,
-                #[cfg(all(windows, feature = "experimental-odbc-worker"))]
+                #[cfg(feature = "experimental-odbc-worker")]
                 terminator: None,
-                #[cfg(all(windows, feature = "experimental-odbc-worker"))]
+                #[cfg(feature = "experimental-odbc-worker")]
                 federated_force: None,
             },
         );
@@ -499,6 +1310,16 @@ impl AppState {
         if let Some(run) = self.active_sql.lock().await.get_mut(id) {
             if run.execution_id == execution_id {
                 run.postgres_cancel = cancel.map(Arc::new);
+            }
+        }
+    }
+    async fn attach_mysql_cancellation(
+        &self, id: &str, execution_id: &str,
+        cancel: Option<safesql_core::drivers::MysqlCancellation>,
+    ) {
+        if let Some(run) = self.active_sql.lock().await.get_mut(id) {
+            if run.execution_id == execution_id {
+                run.mysql_cancel = cancel.map(Arc::new);
             }
         }
     }
@@ -550,7 +1371,7 @@ impl AppState {
             })
     }
 
-    #[cfg(all(windows, feature = "experimental-odbc-worker"))]
+    #[cfg(feature = "experimental-odbc-worker")]
     async fn attach_terminator(
         &self,
         id: &str,
@@ -564,7 +1385,7 @@ impl AppState {
         }
     }
 
-    #[cfg(all(windows, feature = "experimental-odbc-worker"))]
+    #[cfg(feature = "experimental-odbc-worker")]
     async fn attach_federated_force(&self, id: &str, execution_id: &str, force: FederatedForce) {
         if let Some(active) = self.active_sql.lock().await.get_mut(id) {
             if active.execution_id == execution_id {
@@ -573,7 +1394,7 @@ impl AppState {
         }
     }
 
-    #[cfg(all(windows, feature = "experimental-odbc-worker"))]
+    #[cfg(feature = "experimental-odbc-worker")]
     async fn federated_force_target(
         &self,
         id: &str,
@@ -597,7 +1418,7 @@ impl AppState {
         })
     }
 
-    #[cfg(all(windows, feature = "experimental-odbc-worker"))]
+    #[cfg(feature = "experimental-odbc-worker")]
     async fn request_federated_termination(
         &self,
         id: &str,
@@ -663,7 +1484,7 @@ impl AppState {
         }
     }
 
-    #[cfg(all(windows, feature = "experimental-odbc-worker"))]
+    #[cfg(feature = "experimental-odbc-worker")]
     async fn request_force_termination(
         &self,
         id: &str,
@@ -743,9 +1564,9 @@ async fn drop_blocking<T: Send + 'static>(value: T) -> CmdResult<()> {
 }
 
 async fn close_session(session: &mut Session) -> CmdResult<()> {
-    #[cfg(not(all(windows, feature = "experimental-odbc-worker")))]
+    #[cfg(not(feature = "experimental-odbc-worker"))]
     let _ = &session;
-    #[cfg(all(windows, feature = "experimental-odbc-worker"))]
+    #[cfg(feature = "experimental-odbc-worker")]
     if session.experimental_terminator().is_some() {
         let result = if session.in_transaction() || session.transaction_state_uncertain() {
             session.experimental_discard().await
@@ -779,8 +1600,38 @@ enum StmtOutcome {
     },
 }
 
+/// Expand result sets only after cancellation and error handling, so an uncertain
+/// execution cannot leave some of its sets displayed as successful.
+fn expand_result_sets(outcomes: Vec<StmtOutcome>) -> Vec<StmtOutcome> {
+    let mut expanded = Vec::new();
+    for outcome in outcomes {
+        match outcome {
+            StmtOutcome::Ok { mut result, statement } => {
+                let additional = std::mem::take(&mut result.additional_results);
+                let elapsed = result.elapsed_ms;
+                expanded.push(StmtOutcome::Ok { result, statement: statement.clone() });
+                expanded.extend(additional.into_iter().map(|mut result| {
+                    result.elapsed_ms = elapsed;
+                    StmtOutcome::Ok { result, statement: statement.clone() }
+                }));
+            }
+            other => expanded.push(other),
+        }
+    }
+    expanded
+}
+
 fn mark_postgres_cancel_outcome(session: &mut Session, outcomes: &mut Vec<StmtOutcome>) {
     session.mark_postgres_cancellation_uncertain();
+    mark_cancel_outcome_unknown(outcomes);
+}
+
+fn mark_mysql_cancel_outcome(session: &mut Session, outcomes: &mut Vec<StmtOutcome>) {
+    session.mark_mysql_cancellation_uncertain();
+    mark_cancel_outcome_unknown(outcomes);
+}
+
+fn mark_cancel_outcome_unknown(outcomes: &mut Vec<StmtOutcome>) {
     match outcomes.last_mut() {
         Some(last @ StmtOutcome::Ok { .. }) => {
             let statement = match last {
@@ -802,7 +1653,7 @@ fn mark_postgres_cancel_outcome(session: &mut Session, outcomes: &mut Vec<StmtOu
     }
 }
 
-#[cfg(all(windows, feature = "experimental-odbc-worker"))]
+#[cfg(feature = "experimental-odbc-worker")]
 fn mark_forced_outcome(session: &mut Session, outcomes: &mut Vec<StmtOutcome>) {
     session.mark_experimental_termination_uncertain();
     let statement = outcomes
@@ -828,11 +1679,42 @@ fn mark_forced_outcome(session: &mut Session, outcomes: &mut Vec<StmtOutcome>) {
 #[derive(Serialize)]
 struct ScriptOutcome {
     outcomes: Vec<StmtOutcome>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    automatic_comparisons: Vec<AutomaticComparisonRef>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    comparison_session: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    comparison_token: Option<String>,
     in_transaction: bool,
     transaction_state_uncertain: bool,
     cancel_requested: bool,
     cancel_after_statement: bool,
     transfer_id: Option<String>,
+}
+
+/// Before/after rows live in the same bounded transfer as ordinary results.
+/// Their indices refer to appended outcomes and must be consumed before the UI
+/// constructs the normal result tabs.
+#[derive(Serialize)]
+struct AutomaticComparisonRef {
+    statement: String,
+    before_index: usize,
+    after_index: usize,
+    keys: Vec<usize>,
+    comparison: safesql_core::comparison::Comparison,
+}
+
+fn append_automatic_comparisons(
+    outcomes: &mut Vec<StmtOutcome>,
+    comparisons: Vec<(String, safesql_core::write_review::ComparedWrite)>,
+) -> Vec<AutomaticComparisonRef> {
+    comparisons.into_iter().map(|(statement, compared)| {
+        let before_index=outcomes.len();
+        outcomes.push(StmtOutcome::Ok { result:compared.before, statement:statement.clone() });
+        let after_index=outcomes.len();
+        outcomes.push(StmtOutcome::Ok { result:compared.after, statement:statement.clone() });
+        AutomaticComparisonRef { statement, before_index, after_index, keys:compared.keys, comparison:compared.comparison }
+    }).collect()
 }
 
 #[derive(Serialize)]
@@ -855,10 +1737,149 @@ struct FederatedOutcome {
 
 // ---------- 接続設定 ----------
 
+const SAVED_RESULTS_ID: &str = "__veqsql_saved_results";
+const SAVED_RESULTS_NAME: &str = "VEQSQL";
+#[cfg(feature = "pro-macros")]
+const MACRO_HISTORY_ID: &str = "__veqsql_macro_history";
+#[cfg(feature = "pro-macros")]
+const MACRO_HISTORY_NAME: &str = "VEQSQL_LOG";
+
+#[cfg(feature = "pro-macros")]
+async fn macro_history_config(st: &AppState) -> CmdResult<ConnConfig> {
+    let workspace = st.workspace_path.lock().await.clone();
+    let dir = workspace.parent().filter(|p| !p.as_os_str().is_empty()).ok_or("Macro history path is unavailable")?;
+    let path = dir.join("macro-history.sqlite3");
+    let database = path.to_str().ok_or("Macro history path is unavailable")?;
+    Ok(ConnConfig { id: MACRO_HISTORY_ID.into(), name: MACRO_HISTORY_NAME.into(),
+        kind: safesql_core::DbKind::Sqlite, host: String::new(), port: None,
+        database: database.into(), user: String::new(), odbc_conn_str: String::new(),
+        read_only: true, ssl_mode: None, ssl_root_cert: None, default_schema: None, password: None })
+}
+
+async fn saved_results_path(st: &AppState) -> CmdResult<PathBuf> {
+    st.config_path
+        .lock()
+        .await
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .map(|dir| dir.join("saved-results.sqlite3"))
+        .ok_or_else(|| "アプリの保存先が見つかりません".into())
+}
+
+async fn saved_results_config(st: &AppState) -> CmdResult<ConnConfig> {
+    let path = saved_results_path(st).await?;
+    let database = path
+        .to_str()
+        .ok_or("保存した結果のSQLiteパスを使用できません")?;
+    Ok(ConnConfig {
+        id: SAVED_RESULTS_ID.into(),
+        name: SAVED_RESULTS_NAME.into(),
+        kind: safesql_core::DbKind::Sqlite,
+        host: String::new(),
+        port: None,
+        database: database.into(),
+        user: String::new(),
+        odbc_conn_str: String::new(),
+        read_only: true,
+        ssl_mode: None,
+        ssl_root_cert: None, default_schema: None,
+        password: None,
+    })
+}
+
+#[tauri::command]
+async fn save_query_result(
+    st: State<'_, AppState>,
+    name: String,
+    result: QueryResult,
+    statement: Option<String>,
+    indexes: Option<Vec<usize>>,
+) -> CmdResult<()> {
+    safesql_core::saved_results::save_with_indexes(&saved_results_path(&st).await?, &name, &result, statement.as_deref(), indexes.as_deref().unwrap_or_default())
+        .await
+        .map_err(s)
+}
+
+#[tauri::command]
+async fn saved_result_info(st: State<'_, AppState>, name: String) -> CmdResult<Option<safesql_core::saved_results::SavedResultInfo>> {
+    safesql_core::saved_results::info(&saved_results_path(&st).await?, &name).await.map_err(s)
+}
+
+#[tauri::command]
+async fn delete_saved_result(st: State<'_, AppState>, name: String) -> CmdResult<()> {
+    safesql_core::saved_results::delete(&saved_results_path(&st).await?, &name)
+        .await
+        .map_err(s)
+}
+
+#[tauri::command]
+async fn format_result_sql(name: String, result: QueryResult) -> CmdResult<String> {
+    tauri::async_runtime::spawn_blocking(move || safesql_core::saved_results::export_sql(&name, &result))
+        .await
+        .map_err(s)?
+        .map_err(s)
+}
+
+#[tauri::command]
+async fn format_result_dml(
+    st: State<'_, AppState>,
+    id: String,
+    statement: String,
+    columns: Vec<String>,
+    rows: Vec<Vec<Value>>,
+    selected: Vec<usize>,
+    operation: safesql_core::result_keys::dml::Operation,
+) -> CmdResult<String> {
+    let slot = st.session_slot(&id).await;
+    let mut guard = slot.try_lock().map_err(|_| "同じ接続で別のSQLが実行中です".to_owned())?;
+    let session = guard.as_mut().ok_or("未接続です")?;
+    safesql_core::result_keys::dml::format_selection(session, &statement, &columns, &rows, &selected, operation)
+        .await
+        .map_err(s)
+}
+
 #[tauri::command]
 async fn list_connections(st: State<'_, AppState>) -> CmdResult<Vec<ConnConfig>> {
+    let mut configs = configured_connections(&st).await?;
+    configs.push(saved_results_config(&st).await?);
+    #[cfg(feature = "pro-macros")]
+    {
+        if configs.iter().any(|c| c.id == MACRO_HISTORY_ID || c.name.eq_ignore_ascii_case(MACRO_HISTORY_NAME)) {
+            return Err("Macro history connection name is reserved".into());
+        }
+        configs.push(macro_history_config(&st).await?);
+    }
+    Ok(configs)
+}
+
+async fn configured_connections(st: &AppState) -> CmdResult<Vec<ConnConfig>> {
     let p = st.config_path.lock().await.clone();
-    load_configs(&p).map_err(s)
+    let mut configs = load_configs(&p).map_err(s)?;
+    if let Some(demo) = &st.demo {
+        configs.extend(demo.connections.iter().cloned().map(|mut config| {
+            config.password = None;
+            config
+        }));
+    }
+    Ok(configs)
+}
+
+#[tauri::command]
+fn demo_autoconnect_ids(st: State<'_, AppState>) -> Vec<String> {
+    st.demo
+        .iter()
+        .flat_map(|demo| demo.connections.iter().map(|config| config.id.clone()))
+        .collect()
+}
+
+#[tauri::command]
+fn demo_connection_completed(st: State<'_, AppState>, connected: usize) {
+    if let Some(demo) = &st.demo {
+        let total = demo.connections.len();
+        if connected <= total {
+            demo_profile::signal(&format!("VEQSQL_DEMO_CONNECTED {connected} {total}"));
+        }
+    }
 }
 
 #[tauri::command]
@@ -878,15 +1899,19 @@ async fn oracle_odbc_drivers() -> CmdResult<Vec<String>> {
 }
 
 #[tauri::command]
-async fn choose_connection_file(app: tauri::AppHandle, kind: String) -> CmdResult<Option<String>> {
-    if cfg!(target_os = "macos") && matches!(kind.as_str(), "access" | "oracle-tns") {
+async fn choose_connection_file(
+    app: tauri::AppHandle,
+    kind: String,
+    all_files: Option<String>,
+) -> CmdResult<Option<String>> {
+    if cfg!(target_os = "macos") && matches!(kind.as_str(), "oracle-tns") {
         return Err(MACOS_ODBC_UNAVAILABLE.into());
     }
     let dialog = app.dialog().file();
     let dialog = match kind.as_str() {
         "sqlite" => dialog
             .add_filter("SQLite", &["db", "sqlite", "sqlite3", "db3"])
-            .add_filter("All files", &["*"]),
+            .add_filter(file_commands::safe_dialog_label(all_files.as_deref(), "All files"), &["*"]),
         "access" => dialog.add_filter("Access", &["accdb", "mdb"]),
         "oracle-tns" => dialog.add_filter("Oracle Net", &["ora"]),
         _ => return Err("ファイルの種類が不正です".into()),
@@ -916,7 +1941,10 @@ const MACOS_SQL_SERVER_USER_REQUIRED: &str =
     "macOSでSQL Serverに接続するにはSQL Server認証のユーザー名を入力してください";
 
 fn validate_desktop_connection(config: &ConnConfig) -> safesql_core::Result<()> {
-    if cfg!(target_os = "macos") && config.kind == safesql_core::DbKind::Odbc {
+    if cfg!(target_os = "macos")
+        && config.kind == safesql_core::DbKind::Odbc
+        && safesql_core::direct_db_kind(config).is_none()
+    {
         return Err(safesql_core::Error::Unsupported(
             MACOS_ODBC_UNAVAILABLE.into(),
         ));
@@ -938,6 +1966,10 @@ const RELEASE_ODBC_RESTRICTION: &str =
 
 #[cfg(all(windows, feature = "release-safe"))]
 fn validate_release_connection(config: &ConnConfig) -> safesql_core::Result<()> {
+    #[cfg(feature = "direct-worker")]
+    if safesql_core::direct_db_kind(config).is_some() {
+        return Ok(());
+    }
     if config.kind == safesql_core::DbKind::Odbc
         && !safesql_core::drivers::release_is_supported_access(config)
         && !safesql_core::drivers::release_is_supported_oracle(config)
@@ -951,6 +1983,10 @@ fn validate_release_connection(config: &ConnConfig) -> safesql_core::Result<()> 
 
 async fn open_application_session(config: ConnConfig) -> safesql_core::Result<Session> {
     validate_desktop_connection(&config)?;
+    #[cfg(feature = "direct-worker")]
+    if safesql_core::direct_db_kind(&config).is_some() {
+        return Session::open(config).await;
+    }
     #[cfg(all(windows, feature = "release-safe"))]
     validate_release_connection(&config)?;
     #[cfg(all(windows, feature = "experimental-odbc-worker"))]
@@ -1063,6 +2099,20 @@ async fn save_connection_inner(
     mut config: ConnConfig,
     password: Option<String>,
 ) -> CmdResult<()> {
+    if config.id == SAVED_RESULTS_ID || config.name.eq_ignore_ascii_case(SAVED_RESULTS_NAME) {
+        return Err("VEQSQLは保存した結果に予約された接続名です".into());
+    }
+    #[cfg(feature = "pro-macros")]
+    if config.id == MACRO_HISTORY_ID || config.name.eq_ignore_ascii_case(MACRO_HISTORY_NAME) {
+        return Err("Macro history connection name is reserved".into());
+    }
+    if st.demo.as_ref().is_some_and(|demo| {
+        demo.connections.iter().any(|entry| {
+            entry.id == config.id || entry.name.eq_ignore_ascii_case(&config.name)
+        })
+    }) {
+        return Err("デモの接続設定はセットアップで管理されます".into());
+    }
     // 接続中に設定だけ変わると、画面の接続先や読取専用設定と実際のSessionが食い違う。
     // 処理中の接続は待たずに拒否し、未コミットの変更を捨てる自動切断はしない。
     let slot = st.session_slot(&config.id).await;
@@ -1112,6 +2162,14 @@ fn persist_with_credential_rollback(
 
 #[tauri::command]
 async fn delete_connection(st: State<'_, AppState>, id: String) -> CmdResult<()> {
+    #[cfg(feature = "pro-macros")]
+    if id == MACRO_HISTORY_ID { return Err("Macro history connection is managed by VeqSQL".into()); }
+    if id == SAVED_RESULTS_ID {
+        return Err("VEQSQLはアプリ専用の接続です".into());
+    }
+    if st.demo.as_ref().is_some_and(|demo| demo.connections.iter().any(|entry| entry.id == id)) {
+        return Err("デモの接続設定はセットアップで管理されます".into());
+    }
     let slot = st.session_slot(&id).await;
     let mut session = slot.lock().await;
     if let Some(connection) = session.as_mut() {
@@ -1147,12 +2205,32 @@ async fn connect(st: State<'_, AppState>, id: String) -> CmdResult<safesql_core:
     if let Some(session) = session.as_ref() {
         return Ok(session.tls_state());
     }
-    let p = st.config_path.lock().await.clone();
-    let cfg = load_configs(&p)
-        .map_err(s)?
-        .into_iter()
-        .find(|c| c.id == id)
-        .ok_or("接続設定が見つかりません")?;
+    let cfg = if id == SAVED_RESULTS_ID {
+        let cfg = saved_results_config(&st).await?;
+        let path = Path::new(&cfg.database);
+        if !path.is_file() {
+            safesql_core::saved_results::initialize(path).await.map_err(s)?;
+        }
+        cfg
+    } else if cfg!(feature = "pro-macros") && id == "__veqsql_macro_history" {
+        #[cfg(feature = "pro-macros")]
+        {
+            let cfg = macro_history_config(&st).await?;
+            safesql_core::macro_history::initialize(Path::new(&cfg.database)).await?;
+            cfg
+        }
+        #[cfg(not(feature = "pro-macros"))]
+        { return Err("Macro history is unavailable".into()); }
+    } else if let Some(config) = st.demo.as_ref().and_then(|demo| demo.connections.iter().find(|entry| entry.id == id)) {
+        config.clone()
+    } else {
+        let p = st.config_path.lock().await.clone();
+        load_configs(&p)
+            .map_err(s)?
+            .into_iter()
+            .find(|c| c.id == id)
+            .ok_or("接続設定が見つかりません")?
+    };
     let sess = open_application_session(cfg).await.map_err(s)?;
     let tls_state = sess.tls_state();
     *session = Some(sess);
@@ -1182,10 +2260,17 @@ fn ensure_federation_available() -> CmdResult<()> {
 }
 
 #[tauri::command]
-async fn resolve_federated_sources(st: State<'_, AppState>, sql: String) -> CmdResult<Vec<String>> {
+async fn resolve_federated_sources(st: State<'_, AppState>, id: String, sql: String) -> CmdResult<Vec<String>> {
     ensure_federation_available()?;
-    let path = st.config_path.lock().await.clone();
-    let configs = load_configs(&path).map_err(s)?;
+    let mut configs = configured_connections(&st).await?;
+    configs.retain(|c| !c.name.eq_ignore_ascii_case(SAVED_RESULTS_NAME));
+    configs.push(saved_results_config(&st).await?);
+    #[cfg(feature = "pro-macros")]
+    configs.push(macro_history_config(&st).await?);
+    let selected = configs.iter().find(|config| config.id == id).ok_or("接続設定が見つかりません")?;
+    if !safesql_core::federated_names::uses_registered_connection(&sql, selected, &configs) {
+        return Ok(Vec::new());
+    }
     resolve_federated_source_ids(&sql, &configs)
 }
 
@@ -1393,12 +2478,12 @@ async fn run_federated_inner_mode(
     }) {
         return Err("SQLで参照しない接続が指定されています".into());
     }
-    #[cfg(all(windows, feature = "experimental-odbc-worker"))]
+    #[cfg(feature = "experimental-odbc-worker")]
     let cancellable = sessions.iter().all(|session| {
         session.config.kind == safesql_core::DbKind::Sqlite
             || session.experimental_terminator().is_some()
     });
-    #[cfg(not(all(windows, feature = "experimental-odbc-worker")))]
+    #[cfg(not(feature = "experimental-odbc-worker"))]
     let cancellable = sessions
         .iter()
         .all(|session| session.config.kind == safesql_core::DbKind::Sqlite);
@@ -1435,7 +2520,8 @@ async fn run_federated_inner_mode(
     }
     let cancellation = Arc::new(AtomicBool::new(false));
     let driver_cancel = if let Some(target) = target_index {
-        sessions[target].cancellation_flag()
+        if sessions[target].config.kind == safesql_core::DbKind::Mssql { None }
+        else { sessions[target].cancellation_flag() }
     } else {
         cancellable.then(|| cancellation.clone())
     };
@@ -1476,9 +2562,9 @@ async fn run_federated_inner_mode(
         },
     )
     .await;
-    #[cfg(all(windows, feature = "experimental-odbc-worker"))]
+    #[cfg(feature = "experimental-odbc-worker")]
     let forced_index = Arc::new(AtomicUsize::new(0));
-    #[cfg(all(windows, feature = "experimental-odbc-worker"))]
+    #[cfg(feature = "experimental-odbc-worker")]
     st.attach_federated_force(
         &id,
         &execution_id,
@@ -1548,7 +2634,7 @@ async fn run_federated_inner_mode(
             session.mark_postgres_cancellation_uncertain();
         }
     }
-    #[cfg(all(windows, feature = "experimental-odbc-worker"))]
+    #[cfg(feature = "experimental-odbc-worker")]
     if let Some(index) = forced_index.load(Ordering::Acquire).checked_sub(1) {
         if let Some(session) = sessions.get_mut(index) {
             session.mark_experimental_termination_uncertain();
@@ -1585,7 +2671,7 @@ async fn run_federated_inner_mode(
         );
         let preview = FederatedPreview {
             token: token.clone(),
-            target_id: id.clone(),
+            target_id: prepared.request.target_id.clone(),
             target_name: prepared.target_connection.clone(),
             table: prepared
                 .request
@@ -1793,7 +2879,7 @@ async fn apply_result_plan_inner(
         .await;
     st.attach_postgres_cancellation(&id, &execution_id, session.postgres_cancellation())
         .await;
-    #[cfg(all(windows, feature = "experimental-odbc-worker"))]
+    #[cfg(feature = "experimental-odbc-worker")]
     st.attach_terminator(&id, &execution_id, session.experimental_terminator())
         .await;
     let started = Instant::now();
@@ -1834,14 +2920,17 @@ async fn apply_result_plan_inner(
     if requested && session.config.kind == safesql_core::DbKind::Postgres {
         mark_postgres_cancel_outcome(session, &mut outcomes);
     }
-    #[cfg(all(windows, feature = "experimental-odbc-worker"))]
+    #[cfg(feature = "experimental-odbc-worker")]
     if forced {
         mark_forced_outcome(session, &mut outcomes);
     }
-    #[cfg(not(all(windows, feature = "experimental-odbc-worker")))]
+    #[cfg(not(feature = "experimental-odbc-worker"))]
     let _ = forced;
     Ok(ScriptOutcome {
         outcomes,
+        automatic_comparisons: Vec::new(),
+        comparison_session: None,
+        comparison_token: None,
         in_transaction: session.in_transaction(),
         transaction_state_uncertain: session.transaction_state_uncertain(),
         cancel_requested: requested,
@@ -1857,8 +2946,23 @@ async fn run_sql(
     execution_id: String,
     sql: String,
     params: Vec<Param>,
+    review_channel: tauri::ipc::Channel<serde_json::Value>,
+    review_limit: Option<serde_json::Value>,
+    reject_unverified: Option<bool>,
+    automatic_writes: Option<bool>,
+    production_review: Option<bool>,
+    tab_kind: Option<String>,
 ) -> CmdResult<ScriptOutcome> {
-    run_sql_inner(st.inner(), id, execution_id, sql, params).await
+    check_sql_tab_kind(tab_kind.as_deref())?;
+    run_sql_inner_with_review(st.inner(), id, execution_id, sql, params, None,
+        Some((review_channel, safesql_core::write_review::ReviewLimit::from_saved(review_limit.as_ref()), reject_unverified.unwrap_or(false), production_review.unwrap_or(false))), automatic_writes.unwrap_or(false)).await
+}
+
+fn check_sql_tab_kind(kind: Option<&str>) -> CmdResult<()> {
+    match kind {
+        Some("sql") => Ok(()),
+        _ => Err("マクロタブからSQLを実行できません".into()),
+    }
 }
 
 #[tauri::command]
@@ -1869,25 +2973,26 @@ async fn run_comparison_selects(
     statements: Vec<String>,
     params: Vec<Param>,
 ) -> CmdResult<ScriptOutcome> {
-    if cfg!(feature = "release-safe") {
-        return Err(
-            "このリリースでは自動比較を利用できません。SELECT再実行の安全性を検証中です".into(),
-        );
-    }
     if statements.is_empty() {
         return Err("比較できるSELECTがありません".into());
     }
+    let comparison = if cfg!(feature = "release-safe") {
+        ComparisonReplay::LocalAccess(statements)
+    } else {
+        ComparisonReplay::Legacy(statements)
+    };
     run_sql_inner_mode(
         st.inner(),
         id,
         execution_id,
         String::new(),
         params,
-        Some(statements),
+        Some(comparison),
     )
     .await
 }
 
+#[cfg(test)]
 async fn run_sql_inner(
     st: &AppState,
     id: String,
@@ -1898,32 +3003,70 @@ async fn run_sql_inner(
     run_sql_inner_mode(st, id, execution_id, sql, params, None).await
 }
 
+enum ComparisonReplay {
+    LocalAccess(Vec<String>),
+    Legacy(Vec<String>),
+}
+
 async fn run_sql_inner_mode(
+    st: &AppState,
+    id: String,
+    execution_id: String,
+    sql: String,
+    params: Vec<Param>,
+    comparison: Option<ComparisonReplay>,
+) -> CmdResult<ScriptOutcome> {
+    run_sql_inner_with_review(st, id, execution_id, sql, params, comparison, None, false).await
+}
+
+async fn run_sql_inner_with_review(
     st: &AppState,
     id: String,
     execution_id: String,
     mut sql: String,
     params: Vec<Param>,
-    comparison: Option<Vec<String>>,
+    comparison: Option<ComparisonReplay>,
+    review_channel: Option<(tauri::ipc::Channel<serde_json::Value>, safesql_core::write_review::ReviewLimit, bool, bool)>,
+    automatic_writes: bool,
 ) -> CmdResult<ScriptOutcome> {
+    if automatic_writes && (review_channel.is_none() || comparison.is_some()) {
+        return Err("自動比較には更新前の確認が必要です".into());
+    }
     let slot = st.session_slot(&id).await;
     let mut guard = try_sql_session(&slot)?;
     let sess = guard.as_mut().ok_or("未接続です")?;
-    if let Some(input) = comparison {
-        let validated: Vec<_> = input
-            .iter()
-            .map(|statement| sess.comparison_select(statement))
-            .collect::<safesql_core::Result<_>>()
-            .map_err(s)?;
+    sess.settle_acknowledged_comparison().await.map_err(s)?;
+    if let Some(comparison) = comparison {
+        let mut validated = Vec::new();
+        match comparison {
+            ComparisonReplay::LocalAccess(input) => {
+                for statement in input {
+                    validated.push(safesql_core::result_keys::dml::comparison_access_select(sess, &statement).await.map_err(s)?);
+                }
+            }
+            ComparisonReplay::Legacy(input) => {
+                for statement in input {
+                    validated.push(sess.comparison_select(&statement).map_err(s)?);
+                }
+            }
+        }
         sql = validated.join("\n;\n");
         if sess.split_script(&sql).len() != validated.len() {
             return Err("SELECTの区切りを確認できません".into());
         }
     }
     let statements = sess.split_script(&sql);
+    let statement_count = statements.len();
+    let kinds:Vec<_>=statements.iter().map(|statement|sess.progress_statement_kind(statement)).collect();
+    let checkpoint_eligible=automatic_writes && matches!(sess.config.kind,safesql_core::DbKind::Sqlite|safesql_core::DbKind::Postgres) && !sess.config.read_only
+        && kinds.iter().any(|kind|matches!(*kind,"INSERT"|"UPDATE"|"DELETE"))
+        && kinds.iter().all(|kind|matches!(*kind,"SELECT"|"INSERT"|"UPDATE"|"DELETE"));
+    if checkpoint_eligible { sess.prepare_delivery_checkpoint().await.map_err(s)?; }
     let cancel = sess.cancellation_flag();
     let postgres_cancel = sess.postgres_cancellation();
     let postgres_can_cancel = postgres_cancel.is_some();
+    let mysql_cancel = sess.mysql_cancellation();
+    let mysql_can_cancel = mysql_cancel.is_some();
     let script_stop = sess.script_stop_flag();
     let progress = st
         .register_execution(
@@ -1944,12 +3087,86 @@ async fn run_sql_inner_mode(
     .await;
     st.attach_postgres_cancellation(&id, &execution_id, postgres_cancel)
         .await;
-    #[cfg(all(windows, feature = "experimental-odbc-worker"))]
+    st.attach_mysql_cancellation(&id, &execution_id, mysql_cancel).await;
+    #[cfg(feature = "experimental-odbc-worker")]
     st.attach_terminator(&id, &execution_id, sess.experimental_terminator())
         .await;
-    let mut outcomes: Vec<StmtOutcome> = sess
-        .run_script_with_progress(&sql, &params, Some(progress))
-        .await
+    let review_expired = Arc::new(AtomicBool::new(false));
+    let mut pending_comparisons = Vec::new();
+    let results = if let Some((channel, limit, reject_unverified, production_review)) = review_channel {
+        let mut review = |preview: safesql_core::write_review::Preview| {
+            let channel = channel.clone();
+            let id = id.clone();
+            let execution_id = execution_id.clone();
+            let script_stop = script_stop.clone();
+            let progress = progress.clone();
+            let reviews = st.native_reviews.clone();
+            let expired = review_expired.clone();
+            let token = st.next_native_review.fetch_add(1, Ordering::Relaxed).to_string();
+            let task = async move {
+                let (answer, mut receiver) = tauri::async_runtime::channel(1);
+                let Some(confirmation) = preview.rows.map(|rows| rows.to_string())
+                    .or_else(|| preview.unverified.then(|| "RUN".to_owned()))
+                    .or_else(|| preview.object_names.clone()) else { return false; };
+                reviews.lock().await.insert(token.clone(), NativeReview {
+                    id, execution_id, confirmation: confirmation.clone(), answer,
+                });
+                let sent = channel.send(serde_json::json!({
+                    "token": token, "target_name": preview.target_name,
+                    "table": preview.table, "operation": preview.operation,
+                    "rows": preview.rows, "before": preview_sample(&preview.before, &preview.after.columns),
+                    "object_names": preview.object_names,
+                    "unverified": preview.unverified,
+                    "comparison_reason": preview.comparison_reason,
+                    "confirmation": confirmation,
+                    "after": preview_sample(&preview.after, &[]),
+                    "native": true, "unlimited": limit.unlimited() && preview.rows.is_some(),
+                    "statement_index": progress.load(Ordering::Acquire),
+                    "statement_count": statement_count,
+                })).is_ok();
+                let mut confirmed = false;
+                if sent {
+                    let deadline = Instant::now() + Duration::from_secs(120);
+                    while !script_stop.load(Ordering::Acquire) {
+                        let remaining = deadline.saturating_duration_since(Instant::now());
+                        if remaining.is_zero() {
+                            expired.store(true, Ordering::Release);
+                            break;
+                        }
+                        if let Ok(answer) = tokio::time::timeout(remaining.min(Duration::from_millis(200)), receiver.recv()).await {
+                            if Instant::now() >= deadline {
+                                expired.store(true, Ordering::Release);
+                                break;
+                            }
+                            confirmed = answer.unwrap_or(false);
+                            break;
+                        }
+                    }
+                }
+                reviews.lock().await.remove(&token);
+                confirmed
+            };
+            Box::pin(task) as std::pin::Pin<Box<dyn std::future::Future<Output = bool> + Send>>
+        };
+        if automatic_writes {
+            use safesql_core::write_review::AutomaticWriteResult;
+            sess.run_script_with_automatic_write_comparison(&sql, &params, Some(progress.clone()), limit, reject_unverified, &mut review).await
+                .into_iter().map(|outcome| match outcome.result {
+                    Ok(AutomaticWriteResult::Normal(result) | AutomaticWriteResult::Uncompared(result)) => Ok(result),
+                    Ok(AutomaticWriteResult::Compared(mut compared)) => {
+                        let result=std::mem::take(&mut compared.result);
+                        pending_comparisons.push((outcome.statement, compared));
+                        Ok(result)
+                    },
+                    Err(error) => Err(error),
+                }).collect()
+        } else {
+            sess.run_script_with_production_review(&sql, &params, Some(progress.clone()), limit, reject_unverified, production_review, &mut review).await
+        }
+    } else {
+        sess.run_script_with_auto_transaction(&sql, &params, Some(progress)).await
+    };
+    let mut outcomes: Vec<StmtOutcome> = results
         .into_iter()
         .enumerate()
         .map(|(i, r)| match r {
@@ -1959,7 +3176,9 @@ async fn run_sql_inner_mode(
             },
             Err(e) => StmtOutcome::Err {
                 cancelled: matches!(e, safesql_core::Error::Cancelled),
-                message: if cancel.is_none() && matches!(e, safesql_core::Error::Cancelled) {
+                message: if matches!(e, safesql_core::Error::Cancelled) && review_expired.load(Ordering::Acquire) {
+                    "更新前確認の待ち時間が120秒を超えたため、このSQLと後続SQLを中止しました。".into()
+                } else if cancel.is_none() && matches!(e, safesql_core::Error::Cancelled) {
                     "停止要求により、このSQLと後続SQLは実行されませんでした".into()
                 } else {
                     e.to_string()
@@ -1972,19 +3191,49 @@ async fn run_sql_inner_mode(
     if requested && postgres_can_cancel {
         mark_postgres_cancel_outcome(sess, &mut outcomes);
     }
-    #[cfg(all(windows, feature = "experimental-odbc-worker"))]
+    if requested && mysql_can_cancel {
+        mark_mysql_cancel_outcome(sess, &mut outcomes);
+    }
+    if requested && sess.config.kind == safesql_core::DbKind::Mssql
+        && matches!(outcomes.last(), Some(StmtOutcome::Ok { .. })) {
+        sess.mark_inflight_cancellation_uncertain().await;
+        if let Some(StmtOutcome::Ok { statement, .. }) = outcomes.pop() {
+            outcomes.push(StmtOutcome::Err { message: safesql_core::Error::CancellationOutcomeUnknown.to_string(), statement, cancelled: false });
+        }
+    }
+    #[cfg(feature = "experimental-odbc-worker")]
     if forced {
         mark_forced_outcome(sess, &mut outcomes);
     }
-    #[cfg(not(all(windows, feature = "experimental-odbc-worker")))]
+    #[cfg(not(feature = "experimental-odbc-worker"))]
     let _ = forced;
+    let mut outcomes = expand_result_sets(outcomes);
+    let failed=requested || sess.transaction_state_uncertain() || outcomes.iter().any(|outcome| matches!(outcome, StmtOutcome::Err { .. }));
+    if checkpoint_eligible && (failed || pending_comparisons.is_empty()) {
+        sess.finish_delivery_checkpoint(failed).await.map_err(s)?;
+    }
+    // A later error, cancellation or uncertain transaction may invalidate an
+    // earlier snapshot. Never present it as a confirmed pending comparison.
+    if requested || sess.transaction_state_uncertain() || !sess.in_transaction()
+        || outcomes.iter().any(|outcome| matches!(outcome, StmtOutcome::Err { .. })) {
+        if !checkpoint_eligible && !pending_comparisons.is_empty() && sess.in_transaction() {
+            sess.require_rollback_after_failed_comparison().map_err(s)?;
+        }
+        pending_comparisons.clear();
+    }
+    let automatic_comparisons = append_automatic_comparisons(&mut outcomes, pending_comparisons);
+    let comparison_session=(!automatic_comparisons.is_empty()).then(||sess.instance_id().to_string());
+    let comparison_token=if automatic_comparisons.is_empty() {None} else {Some(sess.hold_for_comparison_delivery().map_err(s)?.to_string())};
     let transfer_id = st.stage_transfer(&mut outcomes).await;
     Ok(ScriptOutcome {
         outcomes,
+        automatic_comparisons,
+        comparison_session,
+        comparison_token,
         in_transaction: sess.in_transaction(),
         transaction_state_uncertain: sess.transaction_state_uncertain(),
         cancel_requested: requested,
-        cancel_after_statement: requested && cancel.is_none(),
+        cancel_after_statement: requested && cancel.is_none() && !postgres_can_cancel && !mysql_can_cancel,
         transfer_id,
     })
 }
@@ -2014,7 +3263,7 @@ async fn can_force_experimental_sql(
     id: String,
     execution_id: String,
 ) -> CmdResult<bool> {
-    #[cfg(all(windows, feature = "experimental-odbc-worker"))]
+    #[cfg(feature = "experimental-odbc-worker")]
     {
         let available = st.active_sql.lock().await.get(&id).is_some_and(|running| {
             running.execution_id == execution_id
@@ -2024,7 +3273,7 @@ async fn can_force_experimental_sql(
         });
         Ok(available)
     }
-    #[cfg(not(all(windows, feature = "experimental-odbc-worker")))]
+    #[cfg(not(feature = "experimental-odbc-worker"))]
     {
         let _ = (st, id, execution_id);
         Ok(false)
@@ -2037,11 +3286,11 @@ async fn force_experimental_sql(
     id: String,
     execution_id: String,
 ) -> CmdResult<&'static str> {
-    #[cfg(all(windows, feature = "experimental-odbc-worker"))]
+    #[cfg(feature = "experimental-odbc-worker")]
     {
         st.request_force_termination(&id, &execution_id).await
     }
-    #[cfg(not(all(windows, feature = "experimental-odbc-worker")))]
+    #[cfg(not(feature = "experimental-odbc-worker"))]
     {
         let _ = (st, id, execution_id);
         Err("この接続では緊急終了を利用できません".into())
@@ -2054,11 +3303,11 @@ async fn federated_force_target(
     id: String,
     execution_id: String,
 ) -> CmdResult<Option<FederatedForceTarget>> {
-    #[cfg(all(windows, feature = "experimental-odbc-worker"))]
+    #[cfg(feature = "experimental-odbc-worker")]
     {
         Ok(st.federated_force_target(&id, &execution_id).await)
     }
-    #[cfg(not(all(windows, feature = "experimental-odbc-worker")))]
+    #[cfg(not(feature = "experimental-odbc-worker"))]
     {
         let _ = (st, id, execution_id);
         Ok(None)
@@ -2073,12 +3322,12 @@ async fn force_federated_sql(
     source_id: String,
     generation: String,
 ) -> CmdResult<&'static str> {
-    #[cfg(all(windows, feature = "experimental-odbc-worker"))]
+    #[cfg(feature = "experimental-odbc-worker")]
     {
         st.request_federated_termination(&id, &execution_id, &source_id, &generation)
             .await
     }
-    #[cfg(not(all(windows, feature = "experimental-odbc-worker")))]
+    #[cfg(not(feature = "experimental-odbc-worker"))]
     {
         let _ = (st, id, execution_id, source_id, generation);
         Err("この接続では緊急終了を利用できません".into())
@@ -2108,9 +3357,11 @@ async fn explain_sql(
     let mut guard = try_sql_session(&slot)?;
     let sess = guard.as_mut().ok_or("未接続です")?;
     let plan = sess.explain_statement(&sql).map_err(s)?;
-    let cancel = sess.cancellation_flag();
+    let cancel = if sess.config.kind == safesql_core::DbKind::Mssql { None } else { sess.cancellation_flag() };
     let postgres_cancel = sess.postgres_cancellation();
     let postgres_can_cancel = postgres_cancel.is_some();
+    let mysql_cancel = sess.mysql_cancellation();
+    let mysql_can_cancel = mysql_cancel.is_some();
     let script_stop = sess.script_stop_flag();
     let progress = st
         .register_execution(
@@ -2131,11 +3382,13 @@ async fn explain_sql(
     .await;
     st.attach_postgres_cancellation(&id, &execution_id, postgres_cancel)
         .await;
-    #[cfg(all(windows, feature = "experimental-odbc-worker"))]
-    st.attach_terminator(&id, &execution_id, sess.experimental_terminator())
-        .await;
+    st.attach_mysql_cancellation(&id, &execution_id, mysql_cancel).await;
+    #[cfg(feature = "experimental-odbc-worker")]
+    if !sess.explain_uses_isolated_connection() {
+        st.attach_terminator(&id, &execution_id, sess.experimental_terminator()).await;
+    }
     let mut outcomes: Vec<StmtOutcome> = sess
-        .run_script_with_progress(&plan, &params, Some(progress))
+        .run_explain_with_progress(&sql, &params, Some(progress))
         .await
         .into_iter()
         .map(|r| match r {
@@ -2158,30 +3411,56 @@ async fn explain_sql(
     if requested && postgres_can_cancel {
         mark_postgres_cancel_outcome(sess, &mut outcomes);
     }
-    #[cfg(all(windows, feature = "experimental-odbc-worker"))]
+    if requested && mysql_can_cancel {
+        mark_mysql_cancel_outcome(sess, &mut outcomes);
+    }
+    #[cfg(feature = "experimental-odbc-worker")]
     if forced {
         mark_forced_outcome(sess, &mut outcomes);
     }
-    #[cfg(not(all(windows, feature = "experimental-odbc-worker")))]
+    #[cfg(not(feature = "experimental-odbc-worker"))]
     let _ = forced;
     let transfer_id = st.stage_transfer(&mut outcomes).await;
     Ok(ScriptOutcome {
         outcomes,
+        automatic_comparisons: Vec::new(),
+        comparison_session: None,
+        comparison_token: None,
         in_transaction: sess.in_transaction(),
         transaction_state_uncertain: sess.transaction_state_uncertain(),
         cancel_requested: requested,
-        cancel_after_statement: requested && cancel.is_none(),
+        cancel_after_statement: requested && cancel.is_none() && !postgres_can_cancel && !mysql_can_cancel,
         transfer_id,
     })
 }
 
 #[tauri::command]
-async fn tx_begin(st: State<'_, AppState>, id: String) -> CmdResult<bool> {
-    with(&st, &id, |x| Box::pin(async move { x.begin().await })).await
-}
-#[tauri::command]
 async fn tx_commit(st: State<'_, AppState>, id: String) -> CmdResult<bool> {
     with(&st, &id, |x| Box::pin(async move { x.commit().await })).await
+}
+#[tauri::command]
+async fn failed_comparison_requires_rollback(st: State<'_, AppState>, id: String, session_instance: String, token: String) -> CmdResult<Option<bool>> {
+    failed_comparison_requires_rollback_inner(st.inner(), &id, &session_instance, &token).await
+}
+#[tauri::command]
+async fn acknowledge_comparison_delivery(st: State<'_, AppState>, id: String, session_instance: String, token: String) -> CmdResult<()> {
+    acknowledge_comparison_delivery_inner(st.inner(), &id, &session_instance, &token).await
+}
+async fn acknowledge_comparison_delivery_inner(st: &AppState, id: &str, session_instance: &str, token: &str) -> CmdResult<()> {
+    let token:u64=token.parse().map_err(|_| "接続先が変更されたため実行を中止しました".to_owned())?;
+    let slot=st.session_slot(id).await;
+    let mut guard=slot.try_lock().map_err(|_| "接続が使用中のためトランザクションを操作できません。処理の完了後に再試行してください".to_owned())?;
+    let session=guard.as_mut().ok_or("未接続です")?;
+    if session.instance_id().to_string()!=session_instance {return Err("接続先が変更されたため実行を中止しました".into());}
+    session.acknowledge_comparison_delivery(token).map_err(s)
+}
+async fn failed_comparison_requires_rollback_inner(st: &AppState, id: &str, session_instance: &str, token: &str) -> CmdResult<Option<bool>> {
+    let token:u64=token.parse().map_err(|_| "接続先が変更されたため実行を中止しました".to_owned())?;
+    let slot=st.session_slot(id).await;
+    let mut guard=slot.try_lock().map_err(|_| "接続が使用中のためトランザクションを操作できません。処理の完了後に再試行してください".to_owned())?;
+    let session=guard.as_mut().ok_or("未接続です")?;
+    if session.instance_id().to_string()!=session_instance {return Err("接続先が変更されたため実行を中止しました".into());}
+    session.reject_comparison_delivery(token).await.map_err(s)
 }
 #[tauri::command]
 async fn tx_rollback(st: State<'_, AppState>, id: String) -> CmdResult<bool> {
@@ -2235,12 +3514,16 @@ async fn list_children(
 ) -> CmdResult<Vec<Node>> {
     let slot = st.session_slot(&id).await;
     let mut guard = slot.lock().await;
-    guard
+    let mut nodes = guard
         .as_mut()
         .ok_or("未接続です")?
         .list_children(&path)
         .await
-        .map_err(s)
+        .map_err(s)?;
+    if id == SAVED_RESULTS_ID {
+        nodes.retain(|node| !safesql_core::saved_results::is_internal_table(&node.label));
+    }
+    Ok(nodes)
 }
 
 #[tauri::command]
@@ -2249,15 +3532,45 @@ fn format_sql(sql: String) -> String {
 }
 
 #[tauri::command]
+async fn result_key_metadata(
+    st: State<'_, AppState>,
+    id: String,
+    statement: String,
+    columns: Vec<String>,
+) -> CmdResult<Option<Vec<Vec<safesql_core::result_keys::KeyMark>>>> {
+    let slot = st.session_slot(&id).await;
+    let Ok(mut guard) = slot.try_lock() else { return Ok(None) };
+    let Some(session) = guard.as_mut() else { return Ok(None) };
+    Ok(safesql_core::result_keys::lookup(session, &statement, &columns).await)
+}
+
+#[tauri::command]
+async fn comparison_order_metadata(
+    st: State<'_, AppState>,
+    id: String,
+    statement: String,
+    columns: Vec<String>,
+) -> CmdResult<safesql_core::result_keys::ComparisonOrder> {
+    let slot = st.session_slot(&id).await;
+    let Ok(mut guard) = slot.try_lock() else { return Ok(Default::default()) };
+    let Some(session) = guard.as_mut() else { return Ok(Default::default()) };
+    Ok(safesql_core::result_keys::comparison_order(session, &statement, &columns).await)
+}
+
+#[tauri::command]
 async fn get_schema(st: State<'_, AppState>, id: String) -> CmdResult<Schema> {
     let slot = st.session_slot(&id).await;
     let mut guard = slot.lock().await;
-    guard
+    let mut schema = guard
         .as_mut()
         .ok_or("未接続です")?
         .schema()
         .await
-        .map_err(s)
+        .map_err(s)?;
+    if id == SAVED_RESULTS_ID {
+        schema.tables.retain(|(name, _)| !safesql_core::saved_results::is_internal_table(name));
+    }
+    Ok(schema)
 }
 
 /// 補完は毎キー入力で呼ばれうるので、スキーマはUI側でキャッシュして渡す。
@@ -2274,9 +3587,17 @@ fn export_xlsx(
     metadata: Vec<excel::ExportMetadata>,
     path: String,
     language: Option<excel::ExportLanguage>,
+    format: Option<String>,
+    execution_log: Option<Vec<excel::ExecutionLogEntry>>,
+    separate_sheets: Option<bool>,
 ) -> CmdResult<()> {
-    let bytes = excel::to_xlsx_bytes_localized(&sheets, &metadata, language.unwrap_or_default())
-        .map_err(s)?;
+    let language = language.unwrap_or_default();
+    let log = execution_log.as_deref().unwrap_or_default();
+    let bytes = match format.as_deref().unwrap_or("xlsx") {
+        "xlsx" => excel::results_to_xlsx_layout(&sheets, &metadata, log, language, separate_sheets.unwrap_or(true)),
+        "html" => excel::results_to_html(&sheets, &metadata, log, language),
+        _ => return Err("未対応の結果出力形式です".into()),
+    }.map_err(s)?;
     std::fs::write(path, bytes).map_err(s)
 }
 
@@ -2299,6 +3620,39 @@ fn export_evidence(
 }
 
 #[tauri::command]
+async fn export_evidence_document(
+    pairs: Vec<excel::EvidencePair>,
+    separate_sheets: bool,
+    metadata: Vec<excel::ExportMetadata>,
+    options: Vec<safesql_core::comparison::DisplayOptions>,
+    format: String,
+    path: String,
+    language: Option<excel::ExportLanguage>,
+    execution_log: Option<Vec<excel::ExecutionLogEntry>>,
+) -> CmdResult<()> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let language = language.unwrap_or_default();
+        let log = execution_log.as_deref().unwrap_or_default();
+        let bytes = match format.as_str() {
+            "xlsx" => excel::evidence_to_xlsx_with_log(
+                &pairs,
+                separate_sheets,
+                Some(&metadata),
+                language,
+                &options,
+                log,
+            ),
+            "html" => excel::evidence_to_html_with_log(&pairs, Some(&metadata), language, &options, log),
+            _ => return Err("未対応の比較出力形式です".to_string()),
+        }
+        .map_err(s)?;
+        std::fs::write(path, bytes).map_err(s)
+    })
+    .await
+    .map_err(s)?
+}
+
+#[tauri::command]
 fn compare_evidence(
     before: QueryResult,
     after: QueryResult,
@@ -2307,10 +3661,86 @@ fn compare_evidence(
     safesql_core::comparison::compare(&before, &after, &keys).map_err(s)
 }
 
+#[cfg(windows)]
+fn remove_install_credentials(dir: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
+    let remove_for_profile = |profile: &std::path::Path| -> safesql_core::Result<()> {
+        for config in load_configs(&profile.join("connections.json"))? {
+            config.restore_saved_password(None)?;
+        }
+        Ok(())
+    };
+    remove_for_profile(dir)?;
+    match std::fs::read_dir(dir.join("demo")) {
+        Ok(profiles) => {
+            for profile in profiles {
+                let profile = profile?;
+                if profile.file_type()?.is_dir() {
+                    remove_for_profile(&profile.path())?;
+                }
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
+    }
+    Ok(())
+}
+
 fn main() {
+    let mut context = tauri::generate_context!();
+    #[cfg(windows)]
+    {
+        let mut args = std::env::args_os().skip(1);
+        if args.next().is_some_and(|arg| arg == "--run-macro") {
+            #[cfg(not(feature = "pro-macros"))]
+            std::process::exit(1);
+            #[cfg(feature = "pro-macros")]
+            {
+            let name = args.next().and_then(|value| value.into_string().ok());
+            if args.next().is_some() || name.as_deref().is_none_or(str::is_empty) {
+                std::process::exit(2);
+            }
+            let profile = std::env::var_os("APPDATA").map(PathBuf::from)
+                .filter(|path| path.is_absolute())
+                .map(|path| path.join(&context.config().identifier));
+            let success = match profile {
+                Some(profile) => tauri::async_runtime::block_on(macro_cli::run(&profile, name.as_deref().unwrap())).is_ok(),
+                None => false,
+            };
+            std::process::exit(if success { 0 } else { 1 });
+            }
+        }
+    }
+    #[cfg(windows)]
+    {
+        let mut args = std::env::args_os().skip(1);
+        if args.next().is_some_and(|arg| arg == "--veqsql-remove-install-credentials") {
+            let success = args.next().is_some_and(|appdata| {
+                let appdata = PathBuf::from(appdata);
+                args.next().is_none()
+                    && appdata.is_absolute()
+                    && remove_install_credentials(&appdata.join(&context.config().identifier)).is_ok()
+            });
+            std::process::exit(if success { 0 } else { 2 });
+        }
+    }
+    let demo_requested = cfg!(windows) && std::env::args_os().any(|argument| argument == demo_profile::FLAG);
+    let demo = if demo_requested {
+        let Some(profile) = demo_profile::DemoProfile::read(std::io::stdin().lock()) else {
+            demo_profile::signal("VEQSQL_DEMO_INVALID");
+            return;
+        };
+        let Some(window) = context.config_mut().app.windows.first_mut() else {
+            demo_profile::signal("VEQSQL_DEMO_INVALID");
+            return;
+        };
+        window.create = false;
+        Some(profile)
+    } else {
+        None
+    };
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .manage(AppState::default())
+        .manage(AppState { demo, ..AppState::default() })
         .manage(file_commands::FileAccess::default())
         .on_window_event(|window, event| {
             use tauri::{DragDropEvent, WindowEvent};
@@ -2352,20 +3782,164 @@ fn main() {
             }
         })
         .setup(|app| {
-            let dir = app.path().app_config_dir()?;
-            std::fs::create_dir_all(&dir)?;
             let st = app.state::<AppState>();
+            let mut dir = app.path().app_config_dir()?;
+            if let Some(demo) = &st.demo {
+                let override_root = std::env::var_os("VEQSQL_DEMO_PROFILE_ROOT").map(PathBuf::from);
+                dir = demo_profile::profile_path(&dir, override_root.as_deref(), &demo.project)
+                    .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "Invalid demo profile path"))?;
+                std::fs::create_dir_all(&dir)?;
+                let lock = std::fs::OpenOptions::new()
+                    .create(true)
+                    .read(true)
+                    .write(true)
+                    .truncate(false)
+                    .open(dir.join("session.lock"))?;
+                if lock.try_lock().is_err() {
+                    demo_profile::signal("VEQSQL_DEMO_ALREADY_OPEN");
+                    app.handle().exit(0);
+                    return Ok(());
+                }
+                app.manage(lock);
+            }
+            std::fs::create_dir_all(&dir)?;
+            if !profile_commands::open_profile(app.handle(), &dir)? {
+                return Ok(());
+            }
             *st.config_path.blocking_lock() = dir.join("connections.json");
             *st.workspace_path.blocking_lock() = dir.join("workspace.db");
+            if st.demo.is_none() {
+                tauri::async_runtime::spawn_blocking(|| { let _ = safesql_core::support_identity::load_or_create(); });
+            }
             app.state::<file_commands::FileAccess>()
                 .configure(dir.join("recent_files.json"))
                 .map_err(std::io::Error::other)?;
+            #[cfg(feature = "pro-macros")]
+            tauri::async_runtime::spawn(scheduler::run(app.handle().clone()));
+            #[cfg(feature = "pro-macros")]
+            if st.demo.is_none() { tauri::async_runtime::spawn(holiday_fetch::run_auto(app.handle().clone())); }
+            if st.demo.is_some() {
+                tauri::WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])?
+                    .title("VeqSQL - DB Demo")
+                    .data_directory(dir.join("webview"))
+                    .build()?;
+                demo_profile::signal(demo_profile::READY);
+            }
+            if app_edition()=="Free" && st.demo.is_none() {
+                if let Some(window)=app.get_webview_window("main") { window.set_title("VeqSQL Free")?; }
+            }
+            #[cfg(feature = "pro-macros")]
+            if st.demo.as_ref().is_none_or(|demo| demo.tray) && tray::install(app.handle(), &profile_commands::startup_language(&dir)).is_ok() {
+                st.tray_ready.store(true, Ordering::Release);
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            set_tray_language,
+            macro_feature_enabled,
+            app_edition,
+            support_information,
+            tray_available,
+            hide_main_to_tray,
+            prepare_scheduler_exit,
+            cancel_scheduler_exit,
+            #[cfg(feature = "pro-macros")]
+            list_macro_tasks,
+            #[cfg(feature = "pro-macros")]
+            load_business_calendar,
+            #[cfg(feature = "pro-macros")]
+            set_business_country,
+            #[cfg(feature = "pro-macros")]
+            save_business_rules,
+            #[cfg(feature = "pro-macros")]
+            save_business_manual,
+            #[cfg(feature = "pro-macros")]
+            remove_business_manual,
+            #[cfg(feature = "pro-macros")]
+            refresh_business_holidays,
+            #[cfg(feature = "pro-macros")]
+            create_macro_task,
+            #[cfg(feature = "pro-macros")]
+            remove_macro_task,
+            #[cfg(feature = "pro-macros")]
+            select_free_macro_task,
+            #[cfg(feature = "pro-macros")]
+            selected_free_macro_task,
+            #[cfg(feature = "pro-macros")]
+            get_macro_timezone_settings,
+            #[cfg(feature = "pro-macros")]
+            set_macro_timezone,
+            #[cfg(feature = "pro-macros")]
+            validate_macro_syntax,
+            #[cfg(feature = "pro-macros")]
+            check_macro_references,
+            #[cfg(feature = "pro-macros")]
+            prepare_macro_approval,
+            #[cfg(feature = "pro-macros")]
+            confirm_macro_approval,
+            #[cfg(feature = "pro-macros")]
+            prepare_macro_revocation,
+            #[cfg(feature = "pro-macros")]
+            list_macro_revocations_for_file,
+            #[cfg(feature = "pro-macros")]
+            confirm_macro_revocation,
+            #[cfg(feature = "pro-macros")]
+            run_registered_macro,
+            #[cfg(feature = "pro-macros")]
+            macro_debug_status,
+            #[cfg(feature = "pro-macros")]
+            macro_debug_inspect,
+            #[cfg(feature = "pro-macros")]
+            macro_debug_resume,
+            #[cfg(feature = "pro-macros")]
+            cancel_registered_macro,
+            #[cfg(feature = "pro-macros")]
+            cancel_scheduled_macro,
+            #[cfg(feature = "pro-macros")]
+            list_macro_history,
+            #[cfg(feature = "pro-macros")]
+            macro_emergency_summary,
+            #[cfg(feature = "pro-macros")]
+            create_macro_query,
+            #[cfg(feature = "pro-macros")]
+            set_macro_query_connection,
+            #[cfg(feature = "pro-macros")]
+            list_macro_queries,
+            #[cfg(feature = "pro-macros")]
+            remember_macro_file,
+            #[cfg(feature = "pro-macros")]
+            list_macro_file_links,
+            #[cfg(feature = "pro-macros")]
+            open_macro_file_link,
+            #[cfg(feature = "pro-macros")]
+            rename_macro_file_link,
+            #[cfg(feature = "pro-macros")]
+            rename_macro_query,
+            #[cfg(feature = "pro-macros")]
+            update_macro_query,
+            #[cfg(feature = "pro-macros")]
+            list_macro_calendars,
+            #[cfg(feature = "pro-macros")]
+            list_macro_business_plans,
+            #[cfg(feature = "pro-macros")]
+            delete_macro_query,
+            app_version,
+            ddl_compatibility,
+            third_party_licenses,
             load_workspace,
             save_workspace,
+            profile_commands::export_profile_backup,
+            profile_commands::stage_profile_restore,
+            query_history::list_sql_history,
+            query_history::record_sql_history,
             list_connections,
+            demo_autoconnect_ids,
+            demo_connection_completed,
+            save_query_result,
+            saved_result_info,
+            delete_saved_result,
+            format_result_sql,
+            format_result_dml,
             oracle_odbc_drivers,
             release_restrictions_enabled,
             choose_connection_file,
@@ -2375,6 +3949,7 @@ fn main() {
             connect,
             disconnect,
             run_sql,
+            answer_write_review,
             prepare_federated_sql,
             discard_federated_plan,
             apply_federated_plan,
@@ -2393,16 +3968,20 @@ fn main() {
             take_result_chunk,
             discard_result_transfer,
             explain_sql,
-            tx_begin,
             tx_commit,
+            failed_comparison_requires_rollback,
+            acknowledge_comparison_delivery,
             tx_rollback,
             in_transaction,
             list_children,
+            result_key_metadata,
+            comparison_order_metadata,
             format_sql,
             get_schema,
             complete_sql,
             export_xlsx,
             export_evidence,
+            export_evidence_document,
             compare_evidence,
             file_commands::choose_text_files,
             file_commands::choose_text_save_path,
@@ -2411,13 +3990,600 @@ fn main() {
             file_commands::recent_files,
             file_commands::choose_recent_file,
         ])
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("アプリの起動に失敗しました");
 }
 
 #[cfg(test)]
 mod tests {
+    #[cfg(feature = "pro-macros")]
+    #[test]
+    fn scheduled_tasks_are_unlimited_in_every_edition() {
+        assert!(matches!(super::macro_task_limit(), safesql_core::macro_schedule::TaskLimit::Unlimited));
+    }
+
+    async fn procedure_lab_app_state() -> (std::sync::Arc<super::AppState>, String) {
+        let engine = std::env::var("VEQSQL_PROC_ENGINE").unwrap();
+        let port: u16 = std::env::var("VEQSQL_PROC_PORT").unwrap().parse().unwrap();
+        assert!((27430..=27434).contains(&port));
+        let (kind, user) = match engine.as_str() {
+            "mysql" | "mariadb" => ("mysql", "veqsql_lab"),
+            "sqlserver" => ("mssql", "sa"),
+            _ => panic!("dedicated lab engine required"),
+        };
+        let mut config: safesql_core::ConnConfig = serde_json::from_value(serde_json::json!({
+            "id":"procedure-app-lab", "name":"procedure-app-lab", "kind":kind,
+            "host":"127.0.0.1", "port":port, "database":"veqsql_lab", "user":user, "ssl_mode":"require"
+        })).unwrap();
+        config.password = Some(std::env::var("VEQSQL_PROC_PASSWORD").unwrap());
+        let session = safesql_core::Session::open(config).await.expect("isolated lab connection");
+        let state = std::sync::Arc::new(super::AppState::default());
+        *state.session_slot("procedure-app-lab").await.lock().await = Some(session);
+        (state, engine)
+    }
+
+    #[test]
+    #[ignore = "dedicated disposable procedure lab required"]
+    fn procedure_lab_tauri_multiple_results_keep_statement_mapping() {
+        tauri::async_runtime::block_on(async {
+            let (state, engine) = procedure_lab_app_state().await;
+            let call = if engine == "sqlserver" { "EXEC vqs_proc_result 7" } else { "CALL vqs_proc_result(7)" };
+            let sql = format!("{call}; SELECT 42 AS later_value");
+            let out = super::run_sql_inner(&state, "procedure-app-lab".into(), "multi".into(), sql, vec![]).await.unwrap();
+            assert_eq!(out.outcomes.len(), 3);
+            for (i, expected) in [7,8,42].iter().enumerate() {
+                let super::StmtOutcome::Ok { result, statement } = &out.outcomes[i] else { panic!("missing result {i}") };
+                assert_eq!(result.rows[0][0], safesql_core::Value::Int(*expected));
+                if i < 2 { assert_eq!(statement, call); } else { assert!(statement.contains("SELECT 42")); }
+            }
+        });
+    }
+
+    #[test]
+    #[ignore = "dedicated disposable procedure lab required"]
+    fn procedure_lab_tauri_cancel_stops_script_and_forces_reconnect() {
+        tauri::async_runtime::block_on(async {
+            let (state, engine) = procedure_lab_app_state().await;
+            let call = if engine == "sqlserver" { "EXEC vqs_proc_slow" } else { "CALL vqs_proc_slow()" };
+            let sql = format!("{call}; SELECT 42 AS must_not_run");
+            let worker = state.clone();
+            let task = tauri::async_runtime::spawn(async move {
+                super::run_sql_inner(&worker, "procedure-app-lab".into(), "slow".into(), sql, vec![]).await
+            });
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while !state.active_sql.lock().await.contains_key("procedure-app-lab") {
+                assert!(std::time::Instant::now() < deadline);
+                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            assert!(state.request_cancel("procedure-app-lab", "stale").await.is_err());
+            assert_eq!(state.request_cancel("procedure-app-lab", "slow").await.unwrap(), "database");
+            let out = tokio::time::timeout(std::time::Duration::from_secs(12), task).await.expect("stop timed out").unwrap().unwrap();
+            assert!(out.cancel_requested && out.transaction_state_uncertain);
+            assert!(!out.cancel_after_statement);
+            assert_eq!(out.outcomes.len(), 1, "a later statement must not execute");
+            assert!(matches!(&out.outcomes[0], super::StmtOutcome::Err { .. }));
+            let slot = state.session_slot("procedure-app-lab").await;
+            let mut guard = slot.lock().await;
+            let session = guard.as_mut().unwrap();
+            assert!(session.run_script("SELECT 1", &[]).await[0].is_err());
+            assert!(session.commit().await.is_err());
+        });
+    }
+    #[test]
+    fn procedure_result_sets_expand_in_order_with_the_same_statement() {
+        let result = safesql_core::QueryResult {
+            columns: vec!["first".into()],
+            rows: vec![vec![safesql_core::Value::Int(7)]],
+            elapsed_ms: 42,
+            additional_results: vec![safesql_core::QueryResult {
+                columns: vec!["empty".into()],
+                ..Default::default()
+            }, safesql_core::QueryResult {
+                columns: vec!["second".into()],
+                rows: vec![vec![safesql_core::Value::Int(8)]],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let outcomes = super::expand_result_sets(vec![super::StmtOutcome::Ok { result, statement: "CALL p()".into() }]);
+        assert_eq!(outcomes.len(), 3);
+        for (index, outcome) in outcomes.iter().enumerate() {
+            let super::StmtOutcome::Ok { result, statement } = outcome else { panic!("unexpected error") };
+            assert_eq!(statement, "CALL p()");
+            assert_eq!(result.elapsed_ms, 42);
+            assert_eq!(result.columns[0], ["first", "empty", "second"][index]);
+            assert!(result.additional_results.is_empty());
+        }
+    }
+    #[cfg(feature = "pro-macros")]
+    #[test]
+    fn macro_reference_check_recognizes_windows_integrated_readonly_connection() {
+        tauri::async_runtime::block_on(async {
+            let dir = tempfile::tempdir().unwrap();
+            let workspace = dir.path().join("workspace.sqlite");
+            let store = dir.path().join("macro-queries.sqlite3");
+            let definition = safesql_core::macro_language::parse("veqsql-macro 2\nmacro \"m\"\nuse connection \"local\"\nrows = query \"q\"\n").unwrap();
+            safesql_core::macro_queries::create(&store, "q", "SELECT 1").await.unwrap();
+            safesql_core::macro_queries::set_connection_if_unchanged(&store, "q", "SELECT 1", None, Some("sql-server")).await.unwrap();
+            let local:ConnConfig=serde_json::from_value(serde_json::json!({"id":"local", "name":"local", "kind":"sqlite", "database":"local.sqlite"})).unwrap();
+            let mut server:ConnConfig=serde_json::from_value(serde_json::json!({"id":"sql-server", "name":"server", "kind":"mssql", "host":"", "user":"", "read_only":true})).unwrap();
+            let result=super::check_macro_references_inner(&definition,&[local.clone(),server.clone()],&workspace).await.unwrap();
+            assert_eq!(result.connection_supported,Some(true));
+            assert_eq!(result.unsupported_query_connections.is_empty(),cfg!(windows));
+            server.read_only=false;
+            let result=super::check_macro_references_inner(&definition,&[local,server],&workspace).await.unwrap();
+            assert_eq!(result.unsupported_query_connections,vec!["q"]);
+        });
+    }
+
+    #[cfg(feature = "pro-macros")]
+    #[test]
+    fn macro_history_connection_queries_live_history_but_cannot_write() {
+        tauri::async_runtime::block_on(async {
+            let dir=tempfile::tempdir().unwrap(); let state=super::AppState::default();
+            *state.workspace_path.lock().await=dir.path().join("workspace.db");
+            let cfg=super::macro_history_config(&state).await.unwrap();
+            assert!(cfg.read_only); assert_eq!(cfg.id,super::MACRO_HISTORY_ID);
+            let path=std::path::Path::new(&cfg.database);
+            safesql_core::macro_history::initialize(path).await.unwrap();
+            let record=safesql_core::macro_history::RunRecord { run_id:"r1".into(),macro_id:"m".into(),macro_hash:vec![1;32],started_at:"2026-11-28T00:00:00Z".into(),timezone:"UTC".into() };
+            safesql_core::macro_history::start(path,&record).await.unwrap();
+            let mut session=super::open_application_session(cfg.clone()).await.unwrap();
+            safesql_core::macro_history::append_event_guarded(path,dir.path(),"r1","hello").await.unwrap();
+            let rows=session.run_script("SELECT message FROM macro_event",&[]).await;
+            assert_eq!(rows[0].as_ref().unwrap().rows[0][0],safesql_core::Value::Text("hello".into()));
+            assert!(session.run_script("DELETE FROM macro_event",&[]).await[0].is_err());
+            safesql_core::macro_history::append_event_guarded(path,dir.path(),"r1","after").await.unwrap();
+            let rows=session.run_script("SELECT count(*) FROM macro_event",&[]).await;
+            assert_eq!(rows[0].as_ref().unwrap().rows[0][0],safesql_core::Value::Int(2));
+        });
+    }
+    #[cfg(feature = "pro-macros")]
+    #[test]
+    fn active_macro_guard_prevents_duplicates_and_cleans_up_on_drop() {
+        let state = super::AppState::default();
+        let first = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let guard = super::register_active_macro(&state, "m", first.clone(), Some("task-1".into())).unwrap();
+        assert!(super::register_active_macro(&state, "m", first.clone(), None).is_err());
+        {
+            let active = state.active_macros.lock().unwrap();
+            assert_eq!(active.get("m").unwrap().task_id.as_deref(), Some("task-1"));
+        }
+        drop(guard);
+        assert!(state.active_macros.lock().unwrap().is_empty());
+        assert!(super::register_active_macro(&state, "m", first, None).is_ok());
+    }
+    #[test]
+    fn sql_command_rejects_macro_and_unknown_tab_kinds() {
+        assert!(super::check_sql_tab_kind(Some("sql")).is_ok());
+        assert!(super::check_sql_tab_kind(None).is_err());
+        assert!(super::check_sql_tab_kind(Some("macro")).is_err());
+        assert!(super::check_sql_tab_kind(Some("unknown")).is_err());
+    }
     use super::*;
+
+    #[test]
+    #[cfg(feature = "pro-macros")]
+    fn macro_revocation_token_is_one_use_and_expires() {
+        tauri::async_runtime::block_on(async {
+            let dir=tempfile::tempdir().unwrap(); let registry=dir.path().join("macro-registry.sqlite3"); let file=dir.path().join("macro.vqm");
+            let state=AppState::default(); *state.workspace_path.lock().await=dir.path().join("workspace.db");
+            let queries=dir.path().join("queries.sqlite");
+            std::fs::write(&file,"veqsql-macro 2\nmacro \"m\"\nuse connection \"db\"\nrows = query \"q\"\n").unwrap();
+            safesql_core::macro_queries::create(&queries,"q","SELECT 1").await.unwrap();
+            let config:ConnConfig=serde_json::from_value(serde_json::json!({"id":"db-id","name":"db","kind":"sqlite","database":":memory:"})).unwrap();
+            let prepared=safesql_core::macro_execution::prepare_guarded_approval_for_zone(&file,"m",&registry,&queries,&[config.clone()],"UTC").await.unwrap();
+            safesql_core::macro_execution::confirm_approval_for_zone(prepared,&registry,&queries,&[1;32],&[config.clone()],"UTC").await.unwrap();
+            let snapshot=safesql_core::macro_registry::prepare_revocation(&registry,"m",&file).await.unwrap();
+            state.pending_macro_revocations.lock().await.insert("one".into(),PendingMacroRevocation{snapshot,registry:registry.clone(),created:Instant::now()});
+            confirm_macro_revocation_inner(&state,"one").await.unwrap();
+            assert!(confirm_macro_revocation_inner(&state,"one").await.is_err());
+            let prepared=safesql_core::macro_execution::prepare_guarded_approval_for_zone(&file,"m",&registry,&queries,&[config.clone()],"UTC").await.unwrap();
+            safesql_core::macro_execution::confirm_approval_for_zone(prepared,&registry,&queries,&[1;32],&[config],"UTC").await.unwrap();
+            let snapshot=safesql_core::macro_registry::prepare_revocation(&registry,"m",&file).await.unwrap();
+            state.pending_macro_revocations.lock().await.insert("expired".into(),PendingMacroRevocation{snapshot,registry:registry.clone(),created:Instant::now()-Duration::from_secs(121)});
+            assert!(confirm_macro_revocation_inner(&state,"expired").await.is_err());
+            assert!(confirm_macro_revocation_inner(&state,"expired").await.is_err());
+            assert!(safesql_core::macro_registry::load(&registry,"m").await.unwrap().is_some());
+        });
+    }
+
+    #[test]
+    #[cfg(feature = "pro-macros")]
+    fn macro_approval_token_is_one_use_and_expires() {
+        tauri::async_runtime::block_on(async {
+            let dir = tempfile::tempdir().unwrap();
+            let file = dir.path().join("macro.vqm");
+            let queries = dir.path().join("queries.sqlite");
+            let registry = dir.path().join("registry.sqlite");
+            std::fs::write(&file, "veqsql-macro 2\nmacro \"m\"\nuse connection \"db\"\nrows = query \"q\"\n").unwrap();
+            safesql_core::macro_queries::create(&queries, "q", "SELECT 1").await.unwrap();
+            let config: ConnConfig = serde_json::from_value(serde_json::json!({
+                "id":"db-id", "name":"db", "kind":"sqlite", "database":":memory:"
+            })).unwrap();
+            let state = AppState::default();
+            let prepared = safesql_core::macro_execution::prepare_guarded_approval_for_zone(&file, "m", &registry, &queries, &[config.clone()],"UTC").await.unwrap();
+            state.pending_macro_approvals.lock().await.insert("one".into(), PendingMacroApproval {prepared, created:Instant::now()});
+            assert!(take_macro_approval(&state, "one").await.is_ok());
+            assert!(take_macro_approval(&state, "one").await.is_err());
+            let prepared = safesql_core::macro_execution::prepare_guarded_approval_for_zone(&file, "m", &registry, &queries, &[config],"UTC").await.unwrap();
+            state.pending_macro_approvals.lock().await.insert("expired".into(), PendingMacroApproval {prepared, created:Instant::now() - Duration::from_secs(121)});
+            assert!(take_macro_approval(&state, "expired").await.is_err());
+            assert!(take_macro_approval(&state, "expired").await.is_err());
+        });
+    }
+
+    #[cfg(feature = "release-safe")]
+    #[test]
+    fn failed_comparison_blocks_commit_for_matching_session_until_rollback() {
+        tauri::async_runtime::block_on(async {
+            let state=AppState::default();
+            let config:ConnConfig=serde_json::from_value(serde_json::json!({"id":"guard-db","name":"fixture","kind":"sqlite","database":":memory:"})).unwrap();
+            let mut session=Session::open(config).await.unwrap();
+            session.run_script("CREATE TABLE item(id INTEGER PRIMARY KEY)",&[]).await.remove(0).unwrap();
+            session.begin().await.unwrap(); session.run_script("INSERT INTO item VALUES(1)",&[]).await.remove(0).unwrap();
+            let instance=session.instance_id().to_string();
+            let token=session.hold_for_comparison_delivery().unwrap().to_string();
+            let slot=state.session_slot("guard-db").await;*slot.lock().await=Some(session);
+            assert!(failed_comparison_requires_rollback_inner(&state,"guard-db","wrong",&token).await.is_err());
+            assert!(failed_comparison_requires_rollback_inner(&state,"guard-db",&instance,"0").await.is_err());
+            failed_comparison_requires_rollback_inner(&state,"guard-db",&instance,&token).await.unwrap();
+            assert!(acknowledge_comparison_delivery_inner(&state,"guard-db",&instance,&token).await.is_err());
+            let mut guard=slot.lock().await;let session=guard.as_mut().unwrap();
+            assert!(session.commit().await.is_err());
+            assert!(session.run_script("COMMIT",&[]).await.remove(0).is_err());
+            session.rollback().await.unwrap();
+            assert!(session.run_script("SELECT * FROM item",&[]).await.remove(0).unwrap().rows.is_empty());
+            session.begin().await.unwrap();drop(guard);
+            assert!(failed_comparison_requires_rollback_inner(&state,"guard-db",&instance,&token).await.is_err());
+            slot.lock().await.as_mut().unwrap().commit().await.unwrap();
+        });
+    }
+
+    #[cfg(feature = "release-safe")]
+    #[test]
+    fn lost_comparison_ack_can_restore_guard_without_affecting_later_work() {
+        tauri::async_runtime::block_on(async {
+            let state=AppState::default();
+            let config:ConnConfig=serde_json::from_value(serde_json::json!({"id":"guard-db","name":"fixture","kind":"sqlite","database":":memory:"})).unwrap();
+            let mut session=Session::open(config).await.unwrap();session.begin().await.unwrap();
+            let instance=session.instance_id().to_string();let token=session.hold_for_comparison_delivery().unwrap().to_string();
+            let slot=state.session_slot("guard-db").await;*slot.lock().await=Some(session);
+            acknowledge_comparison_delivery_inner(&state,"guard-db",&instance,&token).await.unwrap();
+            // The caller did not receive the response and reports failure.
+            failed_comparison_requires_rollback_inner(&state,"guard-db",&instance,&token).await.unwrap();
+            assert!(slot.lock().await.as_mut().unwrap().commit().await.is_err());
+            slot.lock().await.as_mut().unwrap().rollback().await.unwrap();
+            let new_token={let mut guard=slot.lock().await;let session=guard.as_mut().unwrap();session.begin().await.unwrap();session.hold_for_comparison_delivery().unwrap().to_string()};
+            acknowledge_comparison_delivery_inner(&state,"guard-db",&instance,&new_token).await.unwrap();
+            assert!(slot.lock().await.as_mut().unwrap().run_script("SELECT 1",&[]).await.remove(0).is_ok());
+            assert!(failed_comparison_requires_rollback_inner(&state,"guard-db",&instance,&new_token).await.is_err());
+            slot.lock().await.as_mut().unwrap().commit().await.unwrap();
+        });
+    }
+
+    #[cfg(feature = "release-safe")]
+    #[test]
+    fn production_insert_without_automatic_comparison_requires_approval() {
+        tauri::async_runtime::block_on(async {
+            let state=Arc::new(AppState::default());
+            let config:ConnConfig=serde_json::from_value(serde_json::json!({"id":"production-db","name":"fixture","kind":"sqlite","database":":memory:"})).unwrap();
+            let mut session=Session::open(config).await.unwrap();
+            session.run_script("CREATE TABLE item(id INTEGER PRIMARY KEY)",&[]).await.remove(0).unwrap();
+            let slot=state.session_slot("production-db").await;*slot.lock().await=Some(session);
+            let (events,mut receiver)=tauri::async_runtime::channel(1);
+            let channel=tauri::ipc::Channel::new(move |body| {
+                if let tauri::ipc::InvokeResponseBody::Json(json)=body {events.try_send(json).unwrap();} Ok(())
+            });
+            let executing=state.clone();
+            let task=tauri::async_runtime::spawn(async move {
+                run_sql_inner_with_review(&executing,"production-db".into(),"production-insert".into(),
+                    "INSERT INTO item VALUES(1)".into(),vec![],None,
+                    Some((channel,Default::default(),false,true)),false).await
+            });
+            let body=tokio::time::timeout(Duration::from_secs(3),receiver.recv()).await.unwrap().unwrap();
+            let body:serde_json::Value=serde_json::from_str(&body).unwrap();
+            assert_eq!(body["unverified"],true);assert_eq!(body["confirmation"],"RUN");
+            answer_write_review_inner(&state,"production-db","production-insert",body["token"].as_str().unwrap(),None).await.unwrap();
+            let outcome=task.await.unwrap().unwrap();assert!(matches!(&outcome.outcomes[0],StmtOutcome::Err{..}));
+            let rows=slot.lock().await.as_mut().unwrap().run_script("SELECT * FROM item",&[]).await.remove(0).unwrap();
+            assert!(rows.rows.is_empty());
+        });
+    }
+
+    #[cfg(feature = "release-safe")]
+    #[test]
+    fn automatic_insert_comparison_shows_preview_and_returns_actual_rows() {
+        tauri::async_runtime::block_on(async {
+            let state=Arc::new(AppState::default());
+            let config:ConnConfig=serde_json::from_value(serde_json::json!({"id":"insert-db","name":"fixture","kind":"sqlite","database":":memory:"})).unwrap();
+            let mut session=Session::open(config).await.unwrap();
+            session.run_script("CREATE TABLE item(id INTEGER PRIMARY KEY,status TEXT DEFAULT 'new')",&[]).await.remove(0).unwrap();
+            let slot=state.session_slot("insert-db").await;*slot.lock().await=Some(session);
+            let (events,mut receiver)=tauri::async_runtime::channel(1);
+            let channel=tauri::ipc::Channel::new(move |body| {
+                if let tauri::ipc::InvokeResponseBody::Json(json)=body {events.try_send(json).unwrap();} Ok(())
+            });
+            let executing=state.clone();
+            let task=tauri::async_runtime::spawn(async move {
+                run_sql_inner_with_review(&executing,"insert-db".into(),"insert-write".into(),
+                    "INSERT INTO item(id) VALUES(1),(2)".into(),vec![],None,
+                    Some((channel,Default::default(),false,false)),true).await
+            });
+            let body=tokio::time::timeout(Duration::from_secs(3),receiver.recv()).await.unwrap().unwrap();
+            let body:serde_json::Value=serde_json::from_str(&body).unwrap();
+            assert_eq!(body["operation"],"insert");assert_eq!(body["rows"],2);
+            assert_eq!(body["after"]["rows"].as_array().unwrap().len(),2);
+            assert!(answer_write_review_inner(&state,"insert-db","insert-write",body["token"].as_str().unwrap(),Some("1".into())).await.is_err());
+            answer_write_review_inner(&state,"insert-db","insert-write",body["token"].as_str().unwrap(),Some("2".into())).await.unwrap();
+            let outcome=task.await.unwrap().unwrap();assert!(outcome.in_transaction && !outcome.transaction_state_uncertain);
+            assert_eq!(outcome.automatic_comparisons.len(),1);
+            let pair=&outcome.automatic_comparisons[0];
+            let StmtOutcome::Ok {result:before,..}=&outcome.outcomes[pair.before_index] else {panic!("before")};
+            let StmtOutcome::Ok {result:after,..}=&outcome.outcomes[pair.after_index] else {panic!("after")};
+            assert!(before.rows.is_empty());assert_eq!(after.rows.len(),2);
+            assert!(after.rows.iter().all(|row|row[1]==safesql_core::Value::Text("new".into())));
+            let instance=outcome.comparison_session.as_ref().unwrap();let token=outcome.comparison_token.as_ref().unwrap();
+            assert!(slot.lock().await.as_mut().unwrap().commit().await.is_err());
+            assert!(acknowledge_comparison_delivery_inner(&state,"insert-db",instance,"0").await.is_err());
+            assert!(slot.lock().await.as_mut().unwrap().commit().await.is_err());
+            acknowledge_comparison_delivery_inner(&state,"insert-db",instance,token).await.unwrap();
+            assert!(acknowledge_comparison_delivery_inner(&state,"insert-db",instance,token).await.is_err());
+            assert!(slot.lock().await.as_mut().unwrap().run_script("SELECT count(*) FROM item",&[]).await.remove(0).is_ok());
+            assert!(failed_comparison_requires_rollback_inner(&state,"insert-db",instance,token).await.is_err());
+            slot.lock().await.as_mut().unwrap().rollback().await.unwrap();
+            let mut slot=slot.lock().await;
+            let rows=slot.as_mut().unwrap().run_script("SELECT * FROM item",&[]).await.remove(0).unwrap();
+            assert!(rows.rows.is_empty());
+        });
+    }
+
+    #[cfg(feature = "release-safe")]
+    #[test]
+    fn automatic_write_comparison_is_returned_as_separate_transfer_results() {
+        tauri::async_runtime::block_on(async {
+            let state=Arc::new(AppState::default());
+            let config:ConnConfig=serde_json::from_value(serde_json::json!({"id":"auto-db","name":"fixture","kind":"sqlite","database":":memory:"})).unwrap();
+            let mut session=Session::open(config).await.unwrap();
+            for result in session.run_script("CREATE TABLE item(id INTEGER PRIMARY KEY,status TEXT); INSERT INTO item VALUES(1,'old')",&[]).await {result.unwrap();}
+            let slot=state.session_slot("auto-db").await;*slot.lock().await=Some(session);
+            let (events,mut receiver)=tauri::async_runtime::channel(1);
+            let channel=tauri::ipc::Channel::new(move |body| {
+                if let tauri::ipc::InvokeResponseBody::Json(json)=body {events.try_send(json).unwrap();}
+                Ok(())
+            });
+            let executing=state.clone();
+            let task=tauri::async_runtime::spawn(async move {
+                run_sql_inner_with_review(&executing,"auto-db".into(),"auto-write".into(),
+                    "UPDATE item SET status='new' WHERE id=1".into(),vec![],None,
+                    Some((channel,Default::default(),false,false)),true).await
+            });
+            let body=tokio::time::timeout(Duration::from_secs(3),receiver.recv()).await.unwrap().unwrap();
+            let body:serde_json::Value=serde_json::from_str(&body).unwrap();
+            assert_eq!(body["rows"],1);
+            answer_write_review_inner(&state,"auto-db","auto-write",body["token"].as_str().unwrap(),Some("1".into())).await.unwrap();
+            let outcome=task.await.unwrap().unwrap();
+            assert!(outcome.in_transaction && !outcome.transaction_state_uncertain);
+            assert_eq!(outcome.automatic_comparisons.len(),1);
+            let pair=&outcome.automatic_comparisons[0];
+            assert_eq!((pair.before_index,pair.after_index),(1,2));assert_eq!(pair.keys,vec![0]);
+            let StmtOutcome::Ok {result:before,..}=&outcome.outcomes[pair.before_index] else {panic!("before")};
+            let StmtOutcome::Ok {result:after,..}=&outcome.outcomes[pair.after_index] else {panic!("after")};
+            assert_eq!(before.rows[0][1],Value::Text("old".into()));assert_eq!(after.rows[0][1],Value::Text("new".into()));
+            // If the UI never acknowledges delivery, commit remains blocked.
+            assert!(slot.lock().await.as_mut().unwrap().commit().await.is_err());
+            let remaining=failed_comparison_requires_rollback_inner(&state,"auto-db",outcome.comparison_session.as_ref().unwrap(),outcome.comparison_token.as_ref().unwrap()).await.unwrap();
+            assert_eq!(remaining,Some(false));
+            assert!(acknowledge_comparison_delivery_inner(&state,"auto-db",outcome.comparison_session.as_ref().unwrap(),outcome.comparison_token.as_ref().unwrap()).await.is_err());
+            let rows=slot.lock().await.as_mut().unwrap().run_script("SELECT status FROM item",&[]).await.remove(0).unwrap();
+            assert_eq!(rows.rows[0][0],Value::Text("old".into()));
+        });
+    }
+
+    #[cfg(feature = "release-safe")]
+    #[test]
+    fn failed_comparison_delivery_preserves_earlier_pending_changes() {
+        tauri::async_runtime::block_on(async {
+            let state=Arc::new(AppState::default());
+            let config:ConnConfig=serde_json::from_value(serde_json::json!({"id":"auto-db","name":"fixture","kind":"sqlite","database":":memory:"})).unwrap();
+            let mut session=Session::open(config).await.unwrap();
+            for result in session.run_script("CREATE TABLE item(id INTEGER PRIMARY KEY,status TEXT); INSERT INTO item VALUES(1,'old')",&[]).await {result.unwrap();}
+            session.begin().await.unwrap();session.run_script("INSERT INTO item VALUES(2,'prior')",&[]).await.remove(0).unwrap();
+            let slot=state.session_slot("auto-db").await;*slot.lock().await=Some(session);
+            let (events,mut receiver)=tauri::async_runtime::channel(1);
+            let channel=tauri::ipc::Channel::new(move |body| {if let tauri::ipc::InvokeResponseBody::Json(json)=body {events.try_send(json).unwrap();} Ok(())});
+            let executing=state.clone();
+            let task=tauri::async_runtime::spawn(async move {run_sql_inner_with_review(&executing,"auto-db".into(),"prior-test".into(),"UPDATE item SET status='new' WHERE id=1".into(),vec![],None,Some((channel,Default::default(),false,false)),true).await});
+            let body=tokio::time::timeout(Duration::from_secs(3),receiver.recv()).await.unwrap().unwrap();
+            let body:serde_json::Value=serde_json::from_str(&body).unwrap();
+            answer_write_review_inner(&state,"auto-db","prior-test",body["token"].as_str().unwrap(),Some("1".into())).await.unwrap();
+            let outcome=task.await.unwrap().unwrap();
+            // Simulate delivery acknowledgment reaching Core while its response is lost.
+            acknowledge_comparison_delivery_inner(&state,"auto-db",outcome.comparison_session.as_ref().unwrap(),outcome.comparison_token.as_ref().unwrap()).await.unwrap();
+            assert_eq!(failed_comparison_requires_rollback_inner(&state,"auto-db",outcome.comparison_session.as_ref().unwrap(),outcome.comparison_token.as_ref().unwrap()).await.unwrap(),Some(true));
+            let mut guard=slot.lock().await;let session=guard.as_mut().unwrap();assert!(session.in_transaction());
+            let rows=session.run_script("SELECT id,status FROM item ORDER BY id",&[]).await.remove(0).unwrap();
+            assert_eq!(rows.rows,vec![vec![Value::Int(1),Value::Text("old".into())],vec![Value::Int(2),Value::Text("prior".into())]]);
+            session.rollback().await.unwrap();
+        });
+    }
+
+    #[cfg(feature = "release-safe")]
+    #[test]
+    #[ignore = "requires dedicated localhost PostgreSQL on port 25496"]
+    fn postgres_later_error_rolls_back_batch_but_keeps_earlier_work() {
+        tauri::async_runtime::block_on(async {
+            let state=Arc::new(AppState::default());
+            let config:ConnConfig=serde_json::from_value(serde_json::json!({"id":"auto-db","name":"fixture","kind":"postgres","host":"127.0.0.1","port":25496,"database":"postgres","user":"postgres","ssl_mode":"disable"})).unwrap();
+            let mut session=Session::open(config).await.unwrap();
+            for result in session.run_script("CREATE TEMP TABLE veq_delivery_test(id INTEGER PRIMARY KEY,status TEXT); INSERT INTO veq_delivery_test VALUES(1,'old')",&[]).await {result.unwrap();}
+            session.begin().await.unwrap();session.run_script("INSERT INTO veq_delivery_test VALUES(2,'prior')",&[]).await.remove(0).unwrap();
+            let slot=state.session_slot("auto-db").await;*slot.lock().await=Some(session);
+            let (events,mut receiver)=tauri::async_runtime::channel(1);
+            let channel=tauri::ipc::Channel::new(move |body| {if let tauri::ipc::InvokeResponseBody::Json(json)=body {events.try_send(json).unwrap();} Ok(())});
+            let executing=state.clone();
+            let task=tauri::async_runtime::spawn(async move {run_sql_inner_with_review(&executing,"auto-db".into(),"pg-error".into(),"UPDATE veq_delivery_test SET status='new' WHERE id=1; SELECT * FROM veq_missing_table".into(),vec![],None,Some((channel,Default::default(),false,false)),true).await});
+            let body=tokio::time::timeout(Duration::from_secs(5),receiver.recv()).await.unwrap().unwrap();
+            let body:serde_json::Value=serde_json::from_str(&body).unwrap();
+            answer_write_review_inner(&state,"auto-db","pg-error",body["token"].as_str().unwrap(),Some("1".into())).await.unwrap();
+            let outcome=task.await.unwrap().unwrap();assert!(outcome.automatic_comparisons.is_empty());assert!(outcome.in_transaction);
+            assert!(matches!(outcome.outcomes.last(),Some(StmtOutcome::Err{..})));
+            let mut guard=slot.lock().await;let session=guard.as_mut().unwrap();
+            let rows=session.run_script("SELECT id,status FROM veq_delivery_test ORDER BY id",&[]).await.remove(0).unwrap();
+            assert_eq!(rows.rows,vec![vec![Value::Int(1),Value::Text("old".into())],vec![Value::Int(2),Value::Text("prior".into())]]);
+            session.rollback().await.unwrap();
+        });
+    }
+
+    #[cfg(feature = "release-safe")]
+    #[test]
+    #[ignore = "requires dedicated localhost PostgreSQL on port 25496"]
+    fn postgres_failed_comparison_delivery_preserves_earlier_pending_changes() {
+        tauri::async_runtime::block_on(async {
+            let state=Arc::new(AppState::default());
+            let config:ConnConfig=serde_json::from_value(serde_json::json!({"id":"auto-db","name":"fixture","kind":"postgres","host":"127.0.0.1","port":25496,"database":"postgres","user":"postgres","ssl_mode":"disable"})).unwrap();
+            let mut session=Session::open(config).await.unwrap();
+            for result in session.run_script("CREATE TEMP TABLE veq_delivery_test(id INTEGER PRIMARY KEY,status TEXT); INSERT INTO veq_delivery_test VALUES(1,'old')",&[]).await {result.unwrap();}
+            session.begin().await.unwrap();session.run_script("INSERT INTO veq_delivery_test VALUES(2,'prior')",&[]).await.remove(0).unwrap();
+            let slot=state.session_slot("auto-db").await;*slot.lock().await=Some(session);
+            let (events,mut receiver)=tauri::async_runtime::channel(1);
+            let channel=tauri::ipc::Channel::new(move |body| {if let tauri::ipc::InvokeResponseBody::Json(json)=body {events.try_send(json).unwrap();} Ok(())});
+            let executing=state.clone();
+            let task=tauri::async_runtime::spawn(async move {run_sql_inner_with_review(&executing,"auto-db".into(),"pg-prior".into(),"UPDATE veq_delivery_test SET status='new' WHERE id=1".into(),vec![],None,Some((channel,Default::default(),false,false)),true).await});
+            let body=tokio::time::timeout(Duration::from_secs(5),receiver.recv()).await.unwrap().unwrap();
+            let body:serde_json::Value=serde_json::from_str(&body).unwrap();
+            answer_write_review_inner(&state,"auto-db","pg-prior",body["token"].as_str().unwrap(),Some("1".into())).await.unwrap();
+            let outcome=task.await.unwrap().unwrap();assert_eq!(outcome.automatic_comparisons.len(),1);
+            acknowledge_comparison_delivery_inner(&state,"auto-db",outcome.comparison_session.as_ref().unwrap(),outcome.comparison_token.as_ref().unwrap()).await.unwrap();
+            assert_eq!(failed_comparison_requires_rollback_inner(&state,"auto-db",outcome.comparison_session.as_ref().unwrap(),outcome.comparison_token.as_ref().unwrap()).await.unwrap(),Some(true));
+            let mut guard=slot.lock().await;let session=guard.as_mut().unwrap();assert!(session.in_transaction());
+            let rows=session.run_script("SELECT id,status FROM veq_delivery_test ORDER BY id",&[]).await.remove(0).unwrap();
+            assert_eq!(rows.rows,vec![vec![Value::Int(1),Value::Text("old".into())],vec![Value::Int(2),Value::Text("prior".into())]]);
+            session.rollback().await.unwrap();
+        });
+    }
+
+    #[cfg(feature = "release-safe")]
+    #[test]
+    fn automatic_comparison_rows_follow_bounded_result_transfer() {
+        tauri::async_runtime::block_on(async {
+            let state=AppState::default();
+            let before=QueryResult { columns:vec!["id".into(),"value".into()],
+                rows:vec![vec![Value::Int(1),Value::Text("a".repeat(600_000))]],..Default::default() };
+            let after=QueryResult { columns:before.columns.clone(),
+                rows:vec![vec![Value::Int(1),Value::Text("b".repeat(600_000))]],..Default::default() };
+            let comparison=safesql_core::comparison::compare(&before,&after,&[0]).unwrap();
+            let compared=safesql_core::write_review::ComparedWrite {result:QueryResult::default(),before,after,keys:vec![0],comparison};
+            let mut outcomes=vec![StmtOutcome::Ok {result:QueryResult::default(),statement:"UPDATE item".into()}];
+            let refs=append_automatic_comparisons(&mut outcomes,vec![("UPDATE item".into(),compared)]);
+            let transfer=state.stage_transfer(&mut outcomes).await.expect("large snapshots require chunking");
+            loop {
+                let chunk=state.take_chunk(&transfer).await.unwrap();
+                let StmtOutcome::Ok {result,..}=&mut outcomes[chunk.outcome_index] else {panic!("chunk target")};
+                result.rows.extend(chunk.rows);
+                if chunk.done {break;}
+            }
+            let StmtOutcome::Ok {result:before,..}=&outcomes[refs[0].before_index] else {panic!("before")};
+            let StmtOutcome::Ok {result:after,..}=&outcomes[refs[0].after_index] else {panic!("after")};
+            assert_eq!(before.rows[0][1],Value::Text("a".repeat(600_000)));
+            assert_eq!(after.rows[0][1],Value::Text("b".repeat(600_000)));
+        });
+    }
+
+    #[cfg(feature = "release-safe")]
+    #[test]
+    fn automatic_comparison_is_not_returned_after_later_statement_fails() {
+        tauri::async_runtime::block_on(async {
+            let state=Arc::new(AppState::default());
+            let config:ConnConfig=serde_json::from_value(serde_json::json!({"id":"auto-db","name":"fixture","kind":"sqlite","database":":memory:"})).unwrap();
+            let mut session=Session::open(config).await.unwrap();
+            for result in session.run_script("CREATE TABLE item(id INTEGER PRIMARY KEY,status TEXT); INSERT INTO item VALUES(1,'old')",&[]).await {result.unwrap();}
+            let slot=state.session_slot("auto-db").await;*slot.lock().await=Some(session);
+            let (events,mut receiver)=tauri::async_runtime::channel(1);
+            let channel=tauri::ipc::Channel::new(move |body| {
+                if let tauri::ipc::InvokeResponseBody::Json(json)=body {events.try_send(json).unwrap();} Ok(())
+            });
+            let executing=state.clone();
+            let task=tauri::async_runtime::spawn(async move {
+                run_sql_inner_with_review(&executing,"auto-db".into(),"auto-failure".into(),
+                    "UPDATE item SET status='new' WHERE id=1; SELECT * FROM missing_table".into(),vec![],None,
+                    Some((channel,Default::default(),false,false)),true).await
+            });
+            let body=tokio::time::timeout(Duration::from_secs(3),receiver.recv()).await.unwrap().unwrap();
+            let body:serde_json::Value=serde_json::from_str(&body).unwrap();
+            answer_write_review_inner(&state,"auto-db","auto-failure",body["token"].as_str().unwrap(),Some("1".into())).await.unwrap();
+            let outcome=task.await.unwrap().unwrap();
+            assert!(outcome.automatic_comparisons.is_empty());
+            assert_eq!(outcome.outcomes.len(),2);
+            assert!(matches!(outcome.outcomes[1],StmtOutcome::Err {..}));
+            assert!(!outcome.in_transaction);
+            let rows=slot.lock().await.as_mut().unwrap().run_script("SELECT status FROM item",&[]).await.remove(0).unwrap();
+            assert_eq!(rows.rows[0][0],Value::Text("old".into()));
+        });
+    }
+
+    #[cfg(feature = "release-safe")]
+    #[test]
+    fn release_sql_requires_the_ddl_target_before_writing() {
+        tauri::async_runtime::block_on(async {
+            let state = Arc::new(AppState::default());
+            let config: ConnConfig = serde_json::from_value(serde_json::json!({
+                "id": "release-db", "name": "Release fixture", "kind": "sqlite", "database": ":memory:",
+            })).unwrap();
+            let mut session = Session::open(config).await.unwrap();
+            assert!(session.run_script("CREATE TABLE keep(id INTEGER)", &[]).await[0].is_ok());
+            let slot = state.session_slot("release-db").await;
+            *slot.lock().await = Some(session);
+            let (events, mut receiver) = tauri::async_runtime::channel(1);
+            let channel = tauri::ipc::Channel::new(move |body| {
+                if let tauri::ipc::InvokeResponseBody::Json(json) = body {
+                    events.try_send(json).unwrap();
+                }
+                Ok(())
+            });
+            let execution_state = state.clone();
+            let task = tauri::async_runtime::spawn(async move {
+                run_sql_inner_with_review(&execution_state, "release-db".into(), "write".into(),
+                    "DROP TABLE keep".into(), vec![], None, Some((channel, Default::default(), false, false)), false).await
+            });
+            let body = tokio::time::timeout(Duration::from_secs(3), receiver.recv()).await.unwrap().unwrap();
+            let body: serde_json::Value = serde_json::from_str(&body).unwrap();
+            let token = body["token"].as_str().unwrap();
+            assert_eq!(body["object_names"], "keep");
+            assert!(answer_write_review_inner(&state, "release-db", "write", token, Some("DROP".into())).await.is_err());
+            assert!(answer_write_review_inner(&state, "release-db", "write", token, Some("other_table".into())).await.is_err());
+            answer_write_review_inner(&state, "release-db", "write", token, Some("keep".into())).await.unwrap();
+            assert!(matches!(task.await.unwrap().unwrap().outcomes.as_slice(), [StmtOutcome::Ok { .. }]));
+            assert!(answer_write_review_inner(&state, "release-db", "write", token, Some("keep".into())).await.is_err());
+            let mut locked = slot.lock().await;
+            assert!(locked.as_mut().unwrap().run_script("SELECT * FROM keep", &[]).await[0].is_err());
+        });
+    }
+
+    #[test]
+    fn saved_results_connection_works_without_a_registered_connection() {
+        tauri::async_runtime::block_on(async {
+            let dir = tempfile::tempdir().unwrap();
+            let state = AppState::default();
+            let config_path = dir.path().join("connections.json");
+            *state.config_path.lock().await = config_path.clone();
+            let config = saved_results_config(&state).await.unwrap();
+            assert!(config.read_only);
+            assert_eq!(
+                resolve_federated_source_ids(r#"SELECT * FROM VEQSQL."sample""#, &[config.clone()])
+                    .unwrap(),
+                [SAVED_RESULTS_ID]
+            );
+            safesql_core::saved_results::initialize(Path::new(&config.database))
+                .await
+                .unwrap();
+            let mut session = open_application_session(config).await.unwrap();
+            assert!(session.run_script("SELECT * FROM main.sqlite_schema", &[]).await[0].is_ok());
+            assert!(session.run_script("CREATE TABLE blocked (id INT)", &[]).await[0].is_err());
+            assert!(!config_path.exists());
+        });
+    }
 
     #[test]
     fn failed_config_save_restores_previous_credential_and_reports_restore_failure() {
@@ -2511,7 +4677,7 @@ mod tests {
                         odbc_conn_str: String::new(),
                         read_only: false,
                         ssl_mode: None,
-                        ssl_root_cert: None,
+                        ssl_root_cert: None, default_schema: None,
                         password: None,
                     };
                     save_connection_inner(&state, config, None).await
@@ -2564,7 +4730,7 @@ mod tests {
                 odbc_conn_str: String::new(),
                 read_only: false,
                 ssl_mode: None,
-                ssl_root_cert: None,
+                ssl_root_cert: None, default_schema: None,
                 password: Some("test-value-one".into()),
             };
             let _cleanup = Cleanup(config.clone());
@@ -2599,7 +4765,7 @@ mod tests {
                 odbc_conn_str: String::new(),
                 read_only: false,
                 ssl_mode: None,
-                ssl_root_cert: None,
+                ssl_root_cert: None, default_schema: None,
                 password: None,
             };
             save_configs(&path, std::slice::from_ref(&original)).unwrap();
@@ -2867,7 +5033,7 @@ mod tests {
                 .into(),
             read_only: false,
             ssl_mode: None,
-            ssl_root_cert: None,
+            ssl_root_cert: None, default_schema: None,
             password: None,
         };
         assert!(validate_release_connection(&config).is_ok());
@@ -2984,7 +5150,7 @@ mod tests {
                 odbc_conn_str: String::new(),
                 read_only: false,
                 ssl_mode: None,
-                ssl_root_cert: None,
+                ssl_root_cert: None, default_schema: None,
                 password: Some(password),
             };
             let mut monitor_config = config.clone();
@@ -3090,7 +5256,7 @@ mod tests {
                 odbc_conn_str: String::new(),
                 read_only: false,
                 ssl_mode: None,
-                ssl_root_cert: None,
+                ssl_root_cert: None, default_schema: None,
                 password: None,
             };
             let mut session = Session::open(config).await.unwrap();
@@ -3156,7 +5322,7 @@ mod tests {
                 odbc_conn_str: String::new(),
                 read_only: false,
                 ssl_mode: None,
-                ssl_root_cert: None,
+                ssl_root_cert: None, default_schema: None,
                 password: Some(password),
             };
             let mut owner = Session::open(config.clone()).await.unwrap();
@@ -3290,7 +5456,7 @@ mod tests {
                 odbc_conn_str: String::new(),
                 read_only: false,
                 ssl_mode: None,
-                ssl_root_cert: None,
+                ssl_root_cert: None, default_schema: None,
                 password: Some(password),
             };
             let mut owner = Session::open(config.clone()).await.unwrap();
@@ -3381,7 +5547,7 @@ mod tests {
                 odbc_conn_str: String::new(),
                 read_only: false,
                 ssl_mode: None,
-                ssl_root_cert: None,
+                ssl_root_cert: None, default_schema: None,
                 password: Some(password),
             };
             let state = Arc::new(AppState::default());
@@ -3479,7 +5645,7 @@ mod tests {
                     "Driver={Oracle in instantclient_23_26};DBQ=//127.0.0.1:11521/FREEPDB1;".into(),
                 read_only: false,
                 ssl_mode: None,
-                ssl_root_cert: None,
+                ssl_root_cert: None, default_schema: None,
                 password: Some(password),
             };
             let mut session = open_packaged_odbc_session(config.clone(), &app)
@@ -3589,7 +5755,7 @@ mod tests {
                     "Driver={Oracle in instantclient_23_26};DBQ=//127.0.0.1:11521/FREEPDB1;".into(),
                 read_only: false,
                 ssl_mode: None,
-                ssl_root_cert: None,
+                ssl_root_cert: None, default_schema: None,
                 password: Some(password),
             };
             let mut session = open_packaged_odbc_session(config, &app).await.unwrap();
@@ -3677,7 +5843,7 @@ mod tests {
                     "Driver={Oracle in instantclient_23_26};DBQ=//127.0.0.1:11521/FREEPDB1;".into(),
                 read_only: false,
                 ssl_mode: None,
-                ssl_root_cert: None,
+                ssl_root_cert: None, default_schema: None,
                 password: Some(password),
             };
             let mut session = open_packaged_odbc_session(config.clone(), &app)
@@ -3855,7 +6021,7 @@ mod tests {
                 ),
                 read_only: false,
                 ssl_mode: None,
-                ssl_root_cert: None,
+                ssl_root_cert: None, default_schema: None,
                 password: None,
             };
             let mut session = open_packaged_odbc_session(config, &app).await.unwrap();
@@ -3887,7 +6053,7 @@ mod tests {
                 "after".into(),
                 String::new(),
                 vec![],
-                Some(vec![select.into()]),
+                Some(ComparisonReplay::Legacy(vec![select.into()])),
             )
             .await
             .unwrap();
@@ -3918,6 +6084,7 @@ mod tests {
                     connection: "専用Access".into(),
                     database: "test".into(),
                     kind: "Access".into(),
+                    sql: None,
                 }],
                 path.to_string_lossy().into_owned(),
                 None,
@@ -3935,11 +6102,11 @@ mod tests {
                 Xlsx::new(BufReader::new(std::fs::File::open(&path).unwrap())).unwrap();
             let sheet = book.worksheet_range("access").unwrap();
             assert_eq!(
-                sheet.get_value((5, 1)),
+                sheet.get_value((4, 2)),
                 Some(&Data::String("変更前".into()))
             );
             assert_eq!(
-                sheet.get_value((9, 1)),
+                sheet.get_value((5, 2)),
                 Some(&Data::String("変更後".into()))
             );
             let slot = state.session_slot("access-compare").await;
@@ -3975,7 +6142,7 @@ mod tests {
                 ),
                 read_only: false,
                 ssl_mode: None,
-                ssl_root_cert: None,
+                ssl_root_cert: None, default_schema: None,
                 password: None,
             };
             let mut session = open_packaged_odbc_session(config, &app).await.unwrap();
@@ -4024,7 +6191,7 @@ mod tests {
                 ),
                 read_only: false,
                 ssl_mode: None,
-                ssl_root_cert: None,
+                ssl_root_cert: None, default_schema: None,
                 password: None,
             };
             let mut access = open_packaged_odbc_session(config, &app).await.unwrap();
@@ -4100,7 +6267,7 @@ mod tests {
                 ),
                 read_only: false,
                 ssl_mode: None,
-                ssl_root_cert: None,
+                ssl_root_cert: None, default_schema: None,
                 password: None,
             };
             let access = open_packaged_odbc_session(config, &directory.path().join("VeqSQL.exe"))
@@ -4343,7 +6510,7 @@ mod tests {
             odbc_conn_str: String::new(),
             read_only: false,
             ssl_mode: None,
-            ssl_root_cert: None,
+            ssl_root_cert: None, default_schema: None,
             password: None,
         };
         let mut session = Session::open(config).await.unwrap();
@@ -4373,7 +6540,7 @@ mod tests {
                 ),
                 read_only: false,
                 ssl_mode: None,
-                ssl_root_cert: None,
+                ssl_root_cert: None, default_schema: None,
                 password: None,
             };
             let mut access = open_experimental_access_session(config, std::path::Path::new(&exe))
@@ -4486,7 +6653,7 @@ mod tests {
             odbc_conn_str: String::new(),
             read_only: false,
             ssl_mode: None,
-            ssl_root_cert: None,
+            ssl_root_cert: None, default_schema: None,
             password: None,
         };
         let configs = vec![make("a", "営業DB"), make("b", "Staff")];
@@ -4657,7 +6824,7 @@ mod tests {
         });
     }
 
-    #[cfg(all(windows, feature = "experimental-odbc-worker"))]
+    #[cfg(feature = "experimental-odbc-worker")]
     #[test]
     #[ignore = "Requires a dedicated Oracle database and experimental worker"]
     fn experimental_oracle_stop_through_tauri_boundary() {
@@ -4676,7 +6843,7 @@ mod tests {
                     "Driver={Oracle in instantclient_23_26};DBQ=//127.0.0.1:11521/FREEPDB1;".into(),
                 read_only: false,
                 ssl_mode: None,
-                ssl_root_cert: None,
+                ssl_root_cert: None, default_schema: None,
                 password: Some(password),
             };
             assert_eq!(
@@ -4859,7 +7026,7 @@ mod tests {
                 ),
                 read_only: false,
                 ssl_mode: None,
-                ssl_root_cert: None,
+                ssl_root_cert: None, default_schema: None,
                 password: None,
             };
             let mut session =
@@ -4914,7 +7081,7 @@ mod tests {
                 ),
                 read_only: false,
                 ssl_mode: None,
-                ssl_root_cert: None,
+                ssl_root_cert: None, default_schema: None,
                 password: None,
             };
             let state = Arc::new(AppState::default());
@@ -5003,7 +7170,7 @@ mod tests {
         });
     }
 
-    #[cfg(all(windows, feature = "experimental-odbc-worker"))]
+    #[cfg(feature = "experimental-odbc-worker")]
     #[test]
     fn forced_completion_race_never_reports_last_statement_as_success() {
         tauri::async_runtime::block_on(async {
@@ -5018,7 +7185,7 @@ mod tests {
                 odbc_conn_str: String::new(),
                 read_only: false,
                 ssl_mode: None,
-                ssl_root_cert: None,
+                ssl_root_cert: None, default_schema: None,
                 password: None,
             };
             let mut session = Session::open(config).await.unwrap();
@@ -5054,7 +7221,7 @@ mod tests {
                 ),
                 read_only: false,
                 ssl_mode: None,
-                ssl_root_cert: None,
+                ssl_root_cert: None, default_schema: None,
                 password: None,
             };
             let state = Arc::new(AppState::default());
@@ -5160,7 +7327,7 @@ mod tests {
                 ),
                 read_only: false,
                 ssl_mode: None,
-                ssl_root_cert: None,
+                ssl_root_cert: None, default_schema: None,
                 password: None,
             };
             let state = Arc::new(AppState::default());
@@ -5230,7 +7397,7 @@ mod tests {
                 odbc_conn_str: String::new(),
                 read_only: false,
                 ssl_mode: None,
-                ssl_root_cert: None,
+                ssl_root_cert: None, default_schema: None,
                 password: None,
             };
             let state = AppState::default();
@@ -5263,7 +7430,7 @@ mod tests {
                 "second".into(),
                 String::new(),
                 vec![],
-                Some(vec!["SELECT id,name FROM users".into()]),
+                Some(ComparisonReplay::Legacy(vec!["SELECT id,name FROM users".into()])),
             )
             .await
             .unwrap();
@@ -5276,9 +7443,9 @@ mod tests {
                 "cte".into(),
                 String::new(),
                 vec![],
-                Some(vec![
+                Some(ComparisonReplay::Legacy(vec![
                     "WITH c AS (SELECT id,name FROM users) SELECT id,name FROM c".into(),
-                ]),
+                ])),
             )
             .await
             .unwrap();
@@ -5291,10 +7458,10 @@ mod tests {
                 "badcte".into(),
                 String::new(),
                 vec![],
-                Some(vec![
+                Some(ComparisonReplay::Legacy(vec![
                     "WITH c AS (SELECT id FROM users) UPDATE users SET name='bad' RETURNING name"
                         .into()
-                ])
+                ]))
             )
             .await
             .is_err());
@@ -5304,7 +7471,7 @@ mod tests {
                 "bad".into(),
                 String::new(),
                 vec![],
-                Some(vec!["SELECT 1; UPDATE users SET name='bad'".into()])
+                Some(ComparisonReplay::Legacy(vec!["SELECT 1; UPDATE users SET name='bad'".into()]))
             )
             .await
             .is_err());
@@ -5338,8 +7505,12 @@ mod tests {
                 connection: "試験".into(),
                 database: "test.db".into(),
                 kind: "sqlite".into(),
+                sql: None,
             }],
             path.to_string_lossy().into_owned(),
+            None,
+            None,
+            None,
             None,
         )
         .unwrap();
@@ -5372,7 +7543,7 @@ mod tests {
                 odbc_conn_str: String::new(),
                 read_only: false,
                 ssl_mode: None,
-                ssl_root_cert: None,
+                ssl_root_cert: None, default_schema: None,
                 password: None,
             };
             assert!(probe_connection(make(":memory:".into()), None)
@@ -5401,7 +7572,7 @@ mod tests {
                 odbc_conn_str: String::new(),
                 read_only: false,
                 ssl_mode: None,
-                ssl_root_cert: None,
+                ssl_root_cert: None, default_schema: None,
                 password: None,
             };
             let state = AppState::default();
@@ -5449,7 +7620,7 @@ mod tests {
                 ),
                 read_only: false,
                 ssl_mode: None,
-                ssl_root_cert: None,
+                ssl_root_cert: None, default_schema: None,
                 password: None,
             };
             assert!(probe_connection(config, None).await.is_ok());
@@ -5482,7 +7653,7 @@ mod tests {
                 odbc_conn_str: String::new(),
                 read_only: false,
                 ssl_mode: None,
-                ssl_root_cert: None,
+                ssl_root_cert: None, default_schema: None,
                 password: None,
             };
             let password = std::env::var("SAFESQL_PROBE_PASSWORD").ok();
@@ -5548,7 +7719,7 @@ mod tests {
                 odbc_conn_str: String::new(),
                 read_only: false,
                 ssl_mode: None,
-                ssl_root_cert: None,
+                ssl_root_cert: None, default_schema: None,
                 password: None,
             };
             let first = state.session_slot("first").await;
@@ -5766,7 +7937,7 @@ mod tests {
                 odbc_conn_str: String::new(),
                 read_only: false,
                 ssl_mode: None,
-                ssl_root_cert: None,
+                ssl_root_cert: None, default_schema: None,
                 password: None,
             };
             let mut session = Session::open(config).await.unwrap();
@@ -5842,7 +8013,7 @@ mod tests {
                 ),
                 read_only: false,
                 ssl_mode: None,
-                ssl_root_cert: None,
+                ssl_root_cert: None, default_schema: None,
                 password: None,
             };
             let mut session = Session::open(config).await.unwrap();
@@ -5936,7 +8107,7 @@ mod tests {
                 odbc_conn_str: String::new(),
                 read_only: false,
                 ssl_mode: None,
-                ssl_root_cert: None,
+                ssl_root_cert: None, default_schema: None,
                 password: None,
             };
             let slot = state.session_slot("busy").await;
@@ -5976,7 +8147,7 @@ mod tests {
                 odbc_conn_str: String::new(),
                 read_only: false,
                 ssl_mode: None,
-                ssl_root_cert: None,
+                ssl_root_cert: None, default_schema: None,
                 password: None,
             };
             let mut session = Session::open(config).await.unwrap();
@@ -6014,11 +8185,32 @@ mod tests {
                 &state,
                 "busy-sql".into(),
                 "attempt-2".into(),
-                "UPDATE t SET n=2".into(),
+                "WITH value(n) AS (SELECT 2) UPDATE t SET n=(SELECT n FROM value); SELECT n FROM t"
+                    .into(),
                 vec![],
             )
             .await;
-            assert!(result.is_ok());
+            let result = result.unwrap();
+            assert!(result.in_transaction);
+            assert!(matches!(&result.outcomes[1], StmtOutcome::Ok { result, .. }
+                if result.rows[0][0] == Value::Int(2)));
+            assert!(!with_session(&state, "busy-sql", |s| Box::pin(async move {
+                s.rollback().await
+            }))
+            .await
+            .unwrap());
+            let result = run_sql_inner(
+                &state,
+                "busy-sql".into(),
+                "after-rollback".into(),
+                "SELECT n FROM t".into(),
+                vec![],
+            )
+            .await
+            .unwrap();
+            assert!(!result.in_transaction);
+            assert!(matches!(&result.outcomes[0], StmtOutcome::Ok { result, .. }
+                if result.rows[0][0] == Value::Int(1)));
         });
     }
 
@@ -6040,7 +8232,7 @@ mod tests {
                 ),
                 read_only: false,
                 ssl_mode: None,
-                ssl_root_cert: None,
+                ssl_root_cert: None, default_schema: None,
                 password: None,
             };
             let mut session = Session::open(config).await.unwrap();

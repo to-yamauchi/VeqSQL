@@ -7,19 +7,27 @@ description = "メモリセーフなDB接続コア（骨組み。内部実装は
 # ドライバーはfeature単位で有効化する。現在使用する依存は以下に定義する。
 [features]
 default = ["sqlite"]
-sqlite = ["dep:sqlx", "dep:futures-util", "dep:sqlparser", "sqlx/sqlite"]
-mysql = ["dep:sqlx", "dep:sqlparser", "dep:futures-util", "sqlx/mysql", "sqlx/chrono", "sqlx/rust_decimal", "sqlx/json", "sqlx/tls-rustls"]
-postgres = ["dep:sqlx", "dep:futures-util", "dep:uuid", "dep:tokio", "tokio/time", "sqlx/postgres", "sqlx/chrono", "sqlx/rust_decimal", "sqlx/bigdecimal", "sqlx/uuid", "sqlx/json", "sqlx/tls-rustls"]
-mssql = ["dep:tiberius", "dep:tokio", "dep:tokio-util", "dep:futures-util"]
+pro-macros = ["sqlite", "dep:calamine", "dep:zip", "dep:quick-xml", "dep:jiff", "dep:jiff-tzdb", "dep:rust_decimal", "dep:process-wrap", "dep:windows"]
+sqlite = ["dep:sqlx", "dep:futures-util", "dep:sqlparser", "dep:tokio", "tokio/time", "sqlx/sqlite"]
+mysql = ["dep:sqlx", "dep:sqlparser", "dep:futures-util", "dep:tokio", "tokio/time", "sqlx/mysql", "sqlx/chrono", "sqlx/rust_decimal", "sqlx/json", "sqlx/tls-rustls"]
+postgres = ["dep:sqlx", "dep:sqlparser", "dep:futures-util", "dep:uuid", "dep:tokio", "tokio/time", "sqlx/postgres", "sqlx/chrono", "sqlx/rust_decimal", "sqlx/bigdecimal", "sqlx/uuid", "sqlx/json", "sqlx/tls-rustls"]
+mssql = ["dep:tiberius", "dep:tokio", "tokio/time", "dep:tokio-util", "dep:futures-util"]
 odbc = ["dep:odbc-api", "dep:tokio"]
+direct-worker = ["odbc-worker-experimental", "tokio/time"]
 odbc-worker-experimental = ["odbc", "dep:base64"]
 
 [dependencies]
 base64 = { version = "0.22", optional = true }
 rust_xlsxwriter = "0.82"
+rust_decimal = { version = "1", optional = true }
+calamine = { version = "0.31", features = ["chrono"], optional = true }
+zip = { version = "4.6.1", default-features = false, features = ["deflate"], optional = true }
+quick-xml = { version = "0.38", optional = true }
 unicode-width = "0.2"
 encoding_rs = "0.8"
 sha2 = "0.10"
+hmac = "0.12"
+getrandom = "0.3"
 tempfile = "3"
 sqlx = { version = "0.8", optional = true, default-features = false, features = ["runtime-tokio"] }
 futures-util = { version = "0.3", optional = true }
@@ -30,6 +38,8 @@ tokio = { version = "1", optional = true, features = ["net", "rt", "sync"] }
 tokio-util = { version = "0.7", optional = true, features = ["compat"] }
 async-trait = "0.1"
 chrono = "0.4"
+jiff = { version = "=1.0.3", default-features = false, features = ["std", "tz-system", "tzdb-bundle-always"], optional = true }
+jiff-tzdb = { version = "=1.0.0", optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
@@ -37,10 +47,12 @@ keyring = { version = "3", features = ["windows-native", "apple-native", "linux-
 
 [target.'cfg(windows)'.dependencies]
 odbc-api = { version = "30.1", optional = true, default-features = false, features = ["odbc_version_3_80"] }
+process-wrap = { version = "=10.0.2", optional = true, default-features = false, features = ["std", "job-object", "creation-flags"] }
+windows = { version = "0.62", optional = true, features = ["Win32_System_Threading"] }
 
 [dev-dependencies]
-base64 = "0.22"
 calamine = "0.31"
+base64 = "0.22"
 tokio = { version = "1", features = ["rt", "macros"] }
 url = "2"
 percent-encoding = "2"

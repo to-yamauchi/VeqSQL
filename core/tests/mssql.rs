@@ -38,7 +38,7 @@ fn config(read_only: bool) -> ConnConfig {
         odbc_conn_str: String::new(),
         read_only,
         ssl_mode: None,
-        ssl_root_cert: None,
+        ssl_root_cert: None, default_schema: None,
         password: Some(get(&["password", "pwd"]).into()),
     }
 }
@@ -106,8 +106,8 @@ async fn comparison_with_select_preserves_transaction_and_refuses_updates() {
     let bytes = safesql_core::excel::evidence_to_xlsx_bytes(&[pair], true).unwrap();
     let mut book: Xlsx<_> = Xlsx::new(Cursor::new(bytes)).unwrap();
     let sheet = book.worksheet_range("cte").unwrap();
-    assert_eq!(sheet.get_value((3, 1)), Some(&Data::Float(10.0)));
-    assert_eq!(sheet.get_value((7, 1)), Some(&Data::Float(11.0)));
+    assert_eq!(sheet.get_value((2, 2)), Some(&Data::Float(10.0)));
+    assert_eq!(sheet.get_value((3, 2)), Some(&Data::Float(11.0)));
     assert!(session
         .comparison_select("WITH c AS (SELECT id,n FROM #safesql_cte) UPDATE c SET n=n+1")
         .is_err());

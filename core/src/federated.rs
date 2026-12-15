@@ -242,12 +242,6 @@ pub async fn execute_with_activity(
         return Err(Error::Cancelled);
     }
     result.elapsed_ms = started.elapsed().as_millis();
-    result
-        .warnings
-        .push("複数の接続先は順に取り込むため、同一時点のデータとは限りません。".into());
-    result.warnings.push(
-        "検索にはSQLiteの型と照合順序が適用され、接続元の結果と異なる場合があります。".into(),
-    );
     if has_decimal {
         result.warnings.push("高精度数値は文字列として取り込みました。比較・並び順・演算はSQLiteの規則に従い、元DBの数値演算と異なる場合があります。".into());
     }

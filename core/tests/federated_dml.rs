@@ -13,7 +13,7 @@ fn config(id: &str) -> ConnConfig {
         odbc_conn_str: String::new(),
         read_only: false,
         ssl_mode: None,
-        ssl_root_cert: None,
+        ssl_root_cert: None, default_schema: None,
         password: None,
     }
 }
@@ -726,9 +726,22 @@ async fn supplied_sample_files_execute_insert_update_and_delete() {
 #[tokio::test]
 #[ignore = "Requires seven dedicated database configurations"]
 async fn every_database_pair_supports_direct_insert_update_delete() {
-    let configs: Vec<ConnConfig> =
-        serde_json::from_str(&std::env::var("VEQSQL_TEST_TARGETS_JSON").unwrap()).unwrap();
+    let configs: Vec<ConnConfig> = serde_json::from_str(&std::env::var("VEQSQL_TEST_TARGETS_JSON").unwrap()).unwrap();
     assert_eq!(configs.len(), 7);
+    run_direct_matrix(configs).await;
+}
+
+#[cfg(all(windows, feature = "odbc-worker-experimental"))]
+#[tokio::test]
+#[ignore = "Requires five dedicated database configurations"]
+async fn five_database_pairs_support_direct_insert_update_delete() {
+    let configs: Vec<ConnConfig> = serde_json::from_str(&std::env::var("VEQSQL_TEST_FIVE_TARGETS_JSON").unwrap()).unwrap();
+    assert_eq!(configs.len(), 5);
+    run_direct_matrix(configs).await;
+}
+
+#[cfg(all(windows, feature = "odbc-worker-experimental"))]
+async fn run_direct_matrix(configs: Vec<ConnConfig>) {
     let mut sessions = Vec::new();
     let mut tables = Vec::new();
     for (i, mut config) in configs.into_iter().enumerate() {
@@ -868,8 +881,8 @@ async fn every_database_pair_supports_direct_insert_update_delete() {
         }
         eprintln!("DB{index}: preview without write / changed case rejected / rollback verified");
     }
-    let oracle_index = 6;
-    {
+    if sessions.len() == 7 {
+        let oracle_index = 6;
         let qualified = format!("\"DB6\".\"SAFESQL_TEST\".\"{}\"", tables[oracle_index]);
         let sql = format!(
             "SELECT o.label,s.label FROM {qualified} o JOIN \"DB0\".\"{}\" s ON o.id=s.id",
@@ -914,6 +927,8 @@ async fn every_database_pair_supports_direct_insert_update_delete() {
         sessions[oracle_index].rollback().await.unwrap();
         eprintln!("Oracle owner-qualified SELECT / UPDATE / rollback OK");
     }
+    let count = sessions.len();
+    let last = count - 1;
     let from = (0..sessions.len())
         .map(|i| {
             let relation = format!("\"DB{i}\".\"{}\" AS t{i}", tables[i]);
@@ -946,17 +961,17 @@ async fn every_database_pair_supports_direct_insert_update_delete() {
         .unwrap();
         assert_eq!(
             result.rows,
-            vec![(0..7)
+            vec![(0..count)
                 .map(|i| Value::Text(format!("日本語{i}")))
                 .collect::<Vec<_>>()]
         );
-        eprintln!("all seven databases joined: SELECT exact OK");
+        eprintln!("all configured databases joined: SELECT exact OK");
     }
     for target_index in 0..sessions.len() {
         let target = format!("\"DB{target_index}\".\"{}\"", tables[target_index]);
         for sql in [
-            format!("INSERT INTO {target}(id,label) SELECT t0.id+100,t6.label FROM {from}"),
-            format!("UPDATE {target} AS dst SET label=src.label FROM (SELECT t0.id,t6.label FROM {from}) AS src WHERE dst.id=src.id"),
+            format!("INSERT INTO {target}(id,label) SELECT t0.id+100,t{last}.label FROM {from}"),
+            format!("UPDATE {target} AS dst SET label=src.label FROM (SELECT t0.id,t{last}.label FROM {from}) AS src WHERE dst.id=src.id"),
             format!("DELETE FROM {target} AS dst WHERE EXISTS(SELECT 1 FROM {from} WHERE t0.id=dst.id)"),
         ] {
             let mut refs=sessions.iter_mut().collect::<Vec<_>>();
@@ -964,7 +979,7 @@ async fn every_database_pair_supports_direct_insert_update_delete() {
             assert_eq!(result.affected,1,"{sql}");
             sessions[target_index].rollback().await.unwrap();
         }
-        eprintln!("all seven joined -> DB{target_index}: INSERT/UPDATE/DELETE/rollback OK");
+        eprintln!("all configured joined -> DB{target_index}: INSERT/UPDATE/DELETE/rollback OK");
     }
     for a in 0..sessions.len() {
         for b in a + 1..sessions.len() {

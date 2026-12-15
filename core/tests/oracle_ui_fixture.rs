@@ -23,7 +23,7 @@ async fn prepare_oracle_ui_fixture() {
         id:ID.into(), name:"Oracle専用検証".into(), kind:DbKind::Odbc,
         host:String::new(), port:None, database:String::new(), user:"safesql_test".into(),
         odbc_conn_str:"Driver={Oracle in instantclient_23_26};DBQ={//127.0.0.1:11521/FREEPDB1};SAFESQL_MODE={oracle-direct};".into(),
-        read_only:false, ssl_mode:None, ssl_root_cert:None, password:Some(std::env::var("SAFESQL_TEST_ORACLE_PASSWORD").unwrap()),
+        read_only:false, ssl_mode:None, ssl_root_cert:None, default_schema:None, password:Some(std::env::var("SAFESQL_TEST_ORACLE_PASSWORD").unwrap()),
     };
     let mut existing = config.clone();
     existing.password = None;

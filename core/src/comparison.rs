@@ -18,6 +18,17 @@ pub struct Comparison {
     pub after: Vec<ComparedRow>,
 }
 
+impl Comparison {
+    /// Conservative size of the stored row and changed-cell markers.
+    pub fn estimated_bytes(&self) -> usize {
+        let rows = |items: &Vec<ComparedRow>| {
+            items.iter().fold(items.capacity().saturating_mul(std::mem::size_of::<ComparedRow>()),
+                |total, row| total.saturating_add(row.changed.capacity().saturating_mul(std::mem::size_of::<bool>())))
+        };
+        rows(&self.before).saturating_add(rows(&self.after))
+    }
+}
+
 fn invalid(message: &str) -> Error {
     Error::Export(message.into())
 }
@@ -201,5 +212,235 @@ mod tests {
         assert!(compare(&b, &b, &[0]).is_err());
         let c = result(vec![vec![Value::Int(1), Value::Bytes(3)]]);
         assert!(compare(&c, &c, &[0]).is_err());
+    }
+}
+
+/// Validated pairing order shared by screen exports; indices never carry trusted diff flags.
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct RowGroup {
+    pub before: Option<usize>,
+    pub after: Option<usize>,
+}
+#[derive(Debug, Clone, Default, serde::Deserialize)]
+pub struct DisplayOptions {
+    #[serde(default)]
+    pub order: Option<Vec<RowGroup>>,
+    #[serde(default)]
+    pub differences_only: bool,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RowState {
+    Same,
+    Before,
+    After,
+    Deleted,
+    Added,
+}
+#[derive(Debug)]
+pub struct DisplayRow {
+    pub before: bool,
+    pub index: usize,
+    pub state: RowState,
+}
+/// Recompute differences, validate exact one-time coverage, and collapse equal/missing rows.
+pub fn display_rows(
+    before: &QueryResult,
+    after: &QueryResult,
+    keys: &[usize],
+    options: &DisplayOptions,
+) -> Result<(Comparison, Vec<DisplayRow>)> {
+    let comparison = compare(before, after, keys)?;
+    let fallback;
+    let groups = if let Some(order) = &options.order {
+        order
+    } else {
+        fallback = comparison
+            .before
+            .iter()
+            .enumerate()
+            .map(|(i, m)| RowGroup {
+                before: Some(i),
+                after: m.counterpart,
+            })
+            .chain(
+                comparison
+                    .after
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, m)| m.counterpart.is_none())
+                    .map(|(i, _)| RowGroup {
+                        before: None,
+                        after: Some(i),
+                    }),
+            )
+            .collect::<Vec<_>>();
+        &fallback
+    };
+    let mut seen_before = vec![false; before.rows.len()];
+    let mut seen_after = vec![false; after.rows.len()];
+    let mut rows = Vec::new();
+    for group in groups {
+        if group.before.is_none() && group.after.is_none() {
+            return Err(invalid("比較の行順が不正です"));
+        }
+        if let Some(i) = group.before {
+            if i >= seen_before.len()
+                || seen_before[i]
+                || comparison.before[i].counterpart != group.after
+            {
+                return Err(invalid("比較の行順が不正です"));
+            }
+            seen_before[i] = true;
+        }
+        if let Some(i) = group.after {
+            if i >= seen_after.len()
+                || seen_after[i]
+                || comparison.after[i].counterpart != group.before
+            {
+                return Err(invalid("比較の行順が不正です"));
+            }
+            seen_after[i] = true;
+        }
+        match (group.before, group.after) {
+            (Some(i), Some(j)) if comparison.before[i].changed.iter().any(|x| *x) => {
+                rows.push(DisplayRow {
+                    before: true,
+                    index: i,
+                    state: RowState::Before,
+                });
+                rows.push(DisplayRow {
+                    before: false,
+                    index: j,
+                    state: RowState::After,
+                });
+            }
+            (Some(i), Some(_)) if !options.differences_only => rows.push(DisplayRow {
+                before: true,
+                index: i,
+                state: RowState::Same,
+            }),
+            (Some(_), Some(_)) => {}
+            (Some(i), None) => rows.push(DisplayRow {
+                before: true,
+                index: i,
+                state: RowState::Deleted,
+            }),
+            (None, Some(i)) => rows.push(DisplayRow {
+                before: false,
+                index: i,
+                state: RowState::Added,
+            }),
+            _ => unreachable!(),
+        }
+    }
+    if seen_before.iter().chain(&seen_after).any(|seen| !*seen) {
+        return Err(invalid("比較の行順に欠落があります"));
+    }
+    Ok((comparison, rows))
+}
+
+#[cfg(test)]
+mod display_tests {
+    use super::*;
+    fn data(ids: &[(i64, &str)]) -> QueryResult {
+        QueryResult {
+            columns: vec!["id".into(), "label".into()],
+            rows: ids
+                .iter()
+                .map(|(i, s)| vec![Value::Int(*i), Value::Text((*s).into())])
+                .collect(),
+            ..Default::default()
+        }
+    }
+    #[test]
+    fn integrated_rows_collapse_unchanged_and_keep_changed_pair_adjacent() {
+        let a = data(&[(1, "old"), (2, "same"), (3, "gone")]);
+        let b = data(&[(2, "same"), (1, "new"), (4, "added")]);
+        let (_, rows) = display_rows(&a, &b, &[0], &DisplayOptions::default()).unwrap();
+        assert_eq!(
+            rows.iter().map(|r| r.state).collect::<Vec<_>>(),
+            vec![
+                RowState::Before,
+                RowState::After,
+                RowState::Same,
+                RowState::Deleted,
+                RowState::Added
+            ]
+        );
+        let (_, only) = display_rows(
+            &a,
+            &b,
+            &[0],
+            &DisplayOptions {
+                differences_only: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(only.len(), 4);
+    }
+    #[test]
+    fn custom_sorted_order_is_preserved_and_invalid_order_fails() {
+        let a = data(&[(1, "old"), (2, "same")]);
+        let b = data(&[(2, "same"), (1, "new")]);
+        let options = DisplayOptions {
+            order: Some(vec![
+                RowGroup {
+                    before: Some(1),
+                    after: Some(0),
+                },
+                RowGroup {
+                    before: Some(0),
+                    after: Some(1),
+                },
+            ]),
+            ..Default::default()
+        };
+        let (_, rows) = display_rows(&a, &b, &[0], &options).unwrap();
+        assert_eq!(rows[0].state, RowState::Same);
+        assert_eq!(rows[1].index, 0);
+        for order in [
+            vec![],
+            vec![RowGroup {
+                before: Some(0),
+                after: Some(0),
+            }],
+            vec![RowGroup {
+                before: Some(50),
+                after: None,
+            }],
+            vec![RowGroup {
+                before: None,
+                after: None,
+            }],
+        ] {
+            assert!(display_rows(
+                &a,
+                &b,
+                &[0],
+                &DisplayOptions {
+                    order: Some(order),
+                    ..Default::default()
+                }
+            )
+            .is_err());
+        }
+    }
+    #[test]
+    fn no_changes_and_empty_sides_are_valid() {
+        let a = data(&[(1, "same")]);
+        let (_, rows) = display_rows(
+            &a,
+            &a,
+            &[0],
+            &DisplayOptions {
+                differences_only: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(rows.is_empty());
+        let (_, rows) = display_rows(&data(&[]), &a, &[0], &DisplayOptions::default()).unwrap();
+        assert_eq!(rows[0].state, RowState::Added);
     }
 }

@@ -4,22 +4,45 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>VeqSQL</title>
+<link rel="icon" type="image/png" href="veqsql-mark.png">
 <link rel="stylesheet" href="style.css">
 <link rel="stylesheet" href="optional/plan-advisor.css">
 </head>
 <body>
 <div class="app">
   <header class="titlebar">
-    <div class="logo"><svg viewBox="0 0 24 24" width="18" height="18"><defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8b9bff"/><stop offset="1" stop-color="#22d3ee"/></linearGradient></defs><path fill="none" stroke="url(#lg)" stroke-width="2" stroke-linecap="round" d="M4 7c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3Zm0 0v5c0 1.7 3.6 3 8 3s8-1.3 8-3V7M4 12v5c0 1.7 3.6 3 8 3s8-1.3 8-3v-5"/></svg><span>VeqSQL</span></div>
+    <div class="brand-header" data-tauri-drag-region>
+    <div id="appLogo" class="logo" dir="ltr"><img src="veqsql-mark.svg" width="32" height="32" alt="" aria-hidden="true"><span class="logo-wordmark"><span class="logo-veq">Veq</span><span class="logo-sql">SQL</span><span id="headerFreeBadge" class="logo-free-badge" hidden>FREE</span></span></div>
+    <div class="window-drag-space" data-tauri-drag-region></div>
+    <div id="windowControls" class="window-controls" hidden>
+      <button id="windowMinimize" type="button" data-i18n-title="window_minimize" data-i18n-aria="window_minimize" title="最小化" aria-label="最小化"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h10"/></svg></button>
+      <button id="windowMaximize" type="button" data-i18n-title="window_maximize" data-i18n-aria="window_maximize" title="最大化／元に戻す" aria-label="最大化／元に戻す"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3.5" y="3.5" width="9" height="9"/></svg></button>
+      <button id="windowClose" class="window-close" type="button" data-i18n-title="window_close" data-i18n-aria="window_close" title="閉じる" aria-label="閉じる"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8M12 4 4 12"/></svg></button>
+    </div>
+    </div>
+    <nav class="menu-bar" data-i18n-aria="main_menu" aria-label="メインメニュー">
     <details id="fileMenu" class="file-menu"><summary data-i18n="file_menu">ファイル</summary><div class="file-menu-items">
       <button id="btnOpenFile" data-i18n-title="open_sql_tip" title="SQLファイルを開く (Ctrl+O)"><span data-i18n="open">開く</span><kbd>Ctrl+O</kbd></button>
       <button id="btnRestoreTab" data-i18n="restore_tab">閉じたタブを復元</button>
+      <button id="btnSqlHistory" type="button" data-i18n="sql_history">SQL実行履歴</button>
+      <button id="btnMacroEditor" type="button" hidden data-i18n="macro_editor">マクロの検証</button>
       <button id="btnRecentFiles" title="最近使ったファイル" data-i18n="recent_files" data-i18n-title="recent_files">最近使ったファイル</button>
       <button id="btnSaveFile" data-i18n-title="save_sql_tip" title="SQLファイルを保存 (Ctrl+S)"><span data-i18n="save">保存</span><kbd>Ctrl+S</kbd></button>
+      <button id="btnProfileBackup" data-i18n="profile_backup">作業データをバックアップ…</button>
+      <button id="btnProfileRestore" data-i18n="profile_restore">バックアップから復元…</button>
     </div></details>
+    <details id="helpMenu" class="file-menu"><summary data-i18n="help_menu">ヘルプ</summary><div class="file-menu-items">
+      <button id="btnShortcutHelp" type="button"><span data-i18n="shortcut_help_title">使い方・ショートカット</span><kbd>F1</kbd></button>
+      <button id="btnAbout" type="button" data-i18n="about_title">バージョン情報</button>
+      <button id="btnDdlHelp" type="button" data-i18n="ddl_help_title">DDLの対応状況</button>
+      <button id="btnLicenses" type="button" data-i18n="licenses_title">ライセンス</button>
+    </div></details>
+    <button id="btnSettings" type="button" class="ghost" data-i18n="settings">設定</button>
     <div class="grow"></div>
     <label class="language-picker"><span data-i18n="app_language">言語</span> <select id="languageSelect" data-i18n-aria="app_language" aria-label="Language"><option value="ja">日本語</option><option value="en">English</option></select></label>
     <button id="btnTheme" class="ghost icon" title="テーマ切替" data-i18n-title="theme"></button>
+    <button id="macroPanelToggle" type="button" class="ghost icon" aria-controls="macroPanel" aria-expanded="true" data-i18n-title="macro_panel_toggle" data-i18n-aria="macro_panel_toggle" title="マクロ一覧" aria-label="マクロ一覧"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16M6 8h6M6 12h6M6 16h4"/></svg></button>
+    </nav>
   </header>
 
   <aside class="sidebar">
@@ -27,8 +50,31 @@
     <div class="side-top">
       <div class="search"><svg viewBox="0 0 24 24" width="14" height="14"><path d="m21 21-4.3-4.3M10.5 18a7.5 7.5 0 1 1 0-15 7.5 7.5 0 0 1 0 15Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><input id="treeFilter" placeholder="オブジェクトを検索…" data-i18n-placeholder="search_objects" autocomplete="off"></div>
       <button id="btnNewConn" data-i18n-title="add_connection" class="ghost icon" title="接続を追加"><svg viewBox="0 0 24 24" width="16" height="16"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
+      <button id="btnConnectionFolders" type="button" class="ghost icon" data-i18n-title="connection_folder_new" data-i18n-aria="connection_folder_new" title="新しいフォルダー" aria-label="新しいフォルダー"><svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></button>
     </div>
+
     <div id="tree" class="tree" role="tree"></div>
+  </aside>
+
+  <aside id="macroPanel" class="macro-panel" aria-label="マクロ一覧" data-i18n-aria="macro_panel_toggle">
+    <details id="macroQuerySection" class="macro-query-section" hidden open>
+      <summary><span data-i18n="macro_queries">マクロ用クエリ</span><button id="macroQueryNew" type="button" data-i18n-aria="macro_query_new" aria-label="新しいマクロ用クエリ">＋</button></summary>
+      <div class="macro-query-actions"><button id="macroQueryRefresh" type="button" data-i18n="macro_query_refresh">更新</button></div>
+      <div id="macroQuerySidebarStatus" class="treemsg" role="status"></div>
+      <div id="macroQuerySidebarList" class="macro-query-sidebar-list"></div>
+    </details>
+    <details id="macroFileSection" class="macro-query-section" hidden open>
+      <summary><span data-i18n="macro_file_list">マクロ</span><button id="macroFileNew" type="button" data-i18n-aria="macro_file_new" aria-label="新しいマクロ">＋</button></summary>
+      <div class="macro-query-actions"><button id="macroFileRefresh" type="button" data-i18n="macro_query_refresh">更新</button><button id="macroFileAdd" type="button" data-i18n="macro_file_add">ファイルを開く</button></div>
+      <div id="macroFileSidebarStatus" class="treemsg" role="status"></div><div id="macroFileSidebarList" class="macro-query-sidebar-list"></div>
+    </details>
+    <details id="macroTaskSection" class="macro-query-section" hidden open>
+      <summary><span data-i18n="macro_task_list">自動タスク</span><button id="macroTaskNew" type="button" data-i18n-aria="macro_task_add" aria-label="自動タスクを追加">＋</button></summary>
+      <div class="macro-query-actions"><button id="macroTaskRefresh" type="button" data-i18n="macro_query_refresh">更新</button></div>
+      <div id="macroTaskStatus" class="treemsg" role="status"></div>
+      <div id="macroTaskList" class="macro-query-sidebar-list"></div>
+    </details>
+    <div id="macroLogTree" class="macro-log-tree" role="tree" hidden></div>
   </aside>
 
   <main class="main">
@@ -39,28 +85,41 @@
       <button id="connChip" data-i18n-title="query_connection" class="chip" title="このクエリの接続先"></button>
       <span class="vsep"></span>
       <button id="btnRun" data-i18n-title="run_all_tip" class="primary" title="すべてのSQLを実行 (F5)"><svg viewBox="0 0 24 24" width="14" height="14"><path d="M7 4.5v15l12-7.5-12-7.5Z" fill="currentColor"/></svg><span data-i18n="run_all">すべて実行</span><kbd>F5</kbd></button>
-    <label class="auto-compare" data-i18n-title="compare_run_tip" title="同じSQLを明示的に実行した前回と今回の結果を比較します。比較のためのSQL再実行は行いません。"><input id="autoCompare" type="checkbox"> <span id="autoCompareLabel" data-i18n="auto_compare">比較実行</span></label>
-      <label class="auto-compare" data-i18n-title="federated_help" title="接続名.スキーマ名.表名でSELECT・INSERT・UPDATE・DELETEを1文ずつ実行します。更新先の接続を選択してください。成功後は未コミットです。"><input id="federatedMode" type="checkbox"> <span id="federatedLabel" data-i18n="federated_mode">複数DB結合</span></label>
-      <button id="btnRunCurrent" data-i18n-title="run_selection_tip" class="soft" title="選択範囲を実行。選択がない場合はカーソル位置の1文を実行 (Ctrl+Enter)"><span data-i18n="run_current">選択・1文実行</span><kbd>Ctrl+Enter</kbd></button>
-      <button id="btnParams" data-i18n-title="param_tip" class="soft" title="パラメータ（SQL中の :名前）の値を設定"><span data-i18n="params">パラメータ</span><span id="pCnt" class="pcnt hidden"></span></button>
-      <span class="vsep"></span>
-      <div class="seg" role="group" data-i18n-aria="transaction" aria-label="トランザクション">
-        <button id="btnBegin" data-i18n="begin">開始</button><button id="btnCommit" data-i18n="commit">コミット</button><button id="btnRollback" data-i18n="rollback">ロールバック</button>
-      </div>
-      <span id="txBadge" class="txbadge hidden"><i></i><span class="lbl" data-i18n="uncommitted">未コミット</span></span>
       <div class="grow"></div>
-      <button id="btnFormat" data-i18n-title="format_tip" class="soft" title="SQLを整形 (Ctrl+Shift+F)。範囲選択中は選択部分のみ" data-i18n="format">整形</button>
-      <button id="btnCopy" data-i18n-title="copy_tsv" class="soft" title="結果をクリップボードへ（TSV）" data-i18n="copy">コピー</button>
       </div>
-      <div class="toolbar-stop">
-        <button id="btnStop" data-i18n-title="stop_tip" class="soft" title="実行中のSQLへ停止を要求" data-i18n="stop" disabled>停止</button>
+      <div class="toolbar-actions">
+        <div class="seg" role="group" data-i18n-aria="transaction" aria-label="トランザクション">
+          <button id="btnCommit" data-i18n="commit">コミット</button><button id="btnRollback" data-i18n="rollback">ロールバック</button>
+        </div>
+        <span id="txBadge" class="txbadge hidden"><i></i><span class="lbl" data-i18n="uncommitted">未コミット</span></span>
         <button id="btnForceStop" class="soft" data-i18n="force_stop" hidden disabled>接続を強制終了</button>
       </div>
+      <button id="btnStop" type="button" class="ghost icon stop-action" data-i18n-aria="stop" data-i18n-title="stop_tip" aria-label="停止" title="実行中のSQLへ停止を要求" disabled>
+        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor"/></svg>
+      </button>
     </div>
 
-    <div class="editor-wrap" id="editorWrap">
+    <div id="macroToolbar" class="toolbar" hidden>
+      <button id="macroReattach" type="button" class="soft" data-i18n="macro_reattach" hidden>元ファイルを選択</button>
+      <button id="macroTabValidate" type="button" class="soft" data-i18n="macro_validate">検証</button>
+      <button id="macroTabApprove" type="button" class="soft" data-i18n="macro_approve">内容を確認して登録</button>
+      <button id="macroTabRevoke" type="button" class="soft danger-soft" data-i18n="macro_revoke">承認取消</button>
+      <span class="vsep" aria-hidden="true"></span>
+      <button id="macroTabRun" type="button" class="primary" data-i18n="macro_run">実行</button>
+      <button id="macroDebugStart" type="button" class="soft" data-i18n="macro_debug_start">デバッグ開始</button>
+      <button id="macroDebugStep" type="button" class="soft" disabled><span data-i18n="macro_debug_step">ステップ実行</span><kbd>F10</kbd></button>
+      <button id="macroDebugContinue" type="button" class="soft" disabled><span data-i18n="macro_debug_continue">一気に実行</span><kbd>F8</kbd></button>
+      <button id="macroTabStop" type="button" class="soft" data-i18n="stop" disabled>停止</button>
+      <span class="vsep" aria-hidden="true"></span>
+      <button id="macroTabHistory" type="button" class="soft" data-i18n="macro_history">実行履歴</button>
+      <button id="macroTabLogSql" type="button" class="soft" data-i18n="macro_log_sql">ログをSQLで検索</button>
+      <button id="macroTabHelp" type="button" class="soft" data-i18n="macro_help_button">使い方</button>
+    </div>
+
+    <div class="editor-wrap" id="editorWrap" dir="ltr">
       <div id="gutter" class="gutter"></div>
       <div class="code">
+        <div class="macro-debug-line-layer" aria-hidden="true"><div id="macroDebugLineHighlight" hidden></div></div>
         <pre id="hl" aria-hidden="true"></pre>
         <textarea id="editor" spellcheck="false" wrap="off" data-i18n-placeholder="editor_hint" placeholder="SQLを入力…  F5: すべて実行 / Ctrl+Enter: 選択範囲またはカーソル位置の1文 / Ctrl+Space: 補完"></textarea>
         <ul id="suggest" class="suggest hidden"></ul>
@@ -68,33 +127,115 @@
     </div>
     <div id="splitter" class="splitter"></div>
 
-    <section class="results">
-      <div class="res-head"><div id="resTabs" class="rtabs"></div><div id="resInfo" class="resinfo"></div>
-        <button id="btnExcel" class="ghost icon" data-i18n-title="excel_current" title="表示中の結果をExcelに出力" aria-label="表示中の結果をExcelに出力"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M5 3h10l4 4v14H5zM15 3v5h4M8 11l5 6m0-6-5 6" fill="none" stroke="currentColor" stroke-width="1.6"/></svg></button>
-        <button id="btnApplyResult" data-i18n="apply_result" data-i18n-title="apply_result_tip" class="soft" title="表示中の結果を指定したDBに反映">結果をDBへ反映</button>
-        <button id="btnClearComparison" data-i18n="clear_baseline" data-i18n-title="clear_baseline_tip" class="ghost" title="このタブの比較前をクリア">比較前クリア</button>
-        <button id="btnExcelAll" class="ghost icon" data-i18n-title="excel_all" title="全タブの結果をExcelに出力" aria-label="全タブの結果をExcelに出力"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M8 3h11v15H8zM5 6H3v15h12v-2M10 8l6 7m0-7-6 7" fill="none" stroke="currentColor" stroke-width="1.6"/></svg></button>
+    <section class="results" id="sqlResults">
+      <div class="res-head"><div id="resTabs" class="rtabs"></div><div class="result-actions">
+        <div class="result-buttons">
+        <button id="btnExcel" class="ghost icon" data-i18n-title="excel_scope_title" data-i18n-aria="excel_scope_title" title="Excelに出力" aria-label="Excelに出力"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M5 3h10l4 4v14H5zM15 3v5h4" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M8 11l5 6m0-6-5 6" fill="none" stroke="#21a366" stroke-width="2"/></svg></button>
+        <button id="btnRefreshResult" class="icon result-refresh" data-i18n-aria="refresh_result" data-i18n-title="refresh_result_tip" title="実行済みのSELECTとパラメーターで結果を更新" aria-label="更新" disabled><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5M6.1 7a7 7 0 0 1 11.6-1.2L20 9M4 15l2.3 3.2A7 7 0 0 0 17.9 17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        </div>
+        <div class="result-timing"><div id="resInfo" class="resinfo"></div><span id="resElapsed" class="res-elapsed" hidden></span><span id="resTotalElapsed" class="res-elapsed" hidden></span></div>
+        </div>
       </div>
-      <div id="resultRunNotice" class="result-run-notice hidden" role="status" data-i18n="previous_results_notice">SQL実行中：表示中の結果には前回の結果が含まれる場合があります。</div>
-      <div id="resultSourceNotice" class="result-run-notice hidden" role="status"></div>
-      <div id="tlsWarning" class="result-run-notice" role="status" hidden></div>
+      <div id="resultWhereBar" class="result-where-bar" hidden>
+        <button id="resultWhereToggle" class="result-where-toggle" type="button" data-i18n-aria="result_where_placeholder" data-i18n-title="result_where_placeholder" aria-label="WHERE" aria-controls="resultWhereEditor" aria-expanded="false" title="WHERE">&#9662;</button>
+        <div id="resultWhereEditor" class="result-where-editor" hidden>
+          <label for="resultWhereInput">WHERE</label>
+          <input id="resultWhereInput" type="text" spellcheck="false" data-i18n-placeholder="result_where_placeholder" placeholder="&#26465;&#20214;&#12434;&#20837;&#21147;"/>
+          <button id="resultWhereApply" class="result-where-icon" type="button" data-i18n-title="result_where_apply" data-i18n-aria="result_where_apply" title="&#32190;&#12426;&#36796;&#12415;" aria-label="&#32190;&#12426;&#36796;&#12415;">&#8629;</button>
+          <button id="resultWhereClear" class="result-where-icon" type="button" data-i18n-title="result_where_clear" data-i18n-aria="result_where_clear" title="&#35299;&#38500;" aria-label="&#35299;&#38500;"><svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path d="M4 4h16v16H4zM9 9l6 6m0-6-6 6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button>
+        </div>
+      </div>
       <div id="gridWrap" class="grid-wrap"></div>
+    </section>
+    <section class="results macro-tab-results" id="macroResults" hidden>
+      <div class="macro-result-tabs" role="tablist">
+        <button id="macroResultTab" type="button" role="tab" data-i18n="macro_debug_results">結果</button>
+        <button id="macroDebugTab" type="button" role="tab" data-i18n="macro_debug_console">デバッグコンソール</button>
+      </div>
+      <div id="macroResultPanel">
+      <button id="macroErrorJump" type="button" class="soft" hidden></button>
+      <pre id="macroTabOutput" role="status"></pre>
+      </div>
+      <div id="macroDebugPanel" hidden>
+        <div class="macro-debug-output"><div id="macroDebugStatus" role="status"></div>
+          <pre id="macroDebugScalar"></pre><div id="macroDebugGrid" class="macro-debug-grid"></div>
+        </div>
+        <div class="macro-debug-input"><span aria-hidden="true">›</span><input id="macroDebugInput" type="text" data-i18n-placeholder="macro_debug_variable" placeholder="変数名"/><button id="macroDebugInspect" type="button" class="soft" data-i18n="macro_debug_show">表示</button></div>
+      </div>
     </section>
   </main>
 
   <footer class="status">
-    <span id="stConn" class="st"><i class="dot"></i>未接続</span>
+    <span id="stConn" class="st"><i class="dot"></i></span>
     <span id="tlsStatus" class="st" role="status" hidden></span>
     <span id="stTx" class="st hidden">TX</span>
-    <span id="stMsg" class="st msg">準備完了</span>
+    <span id="stMsg" class="st msg"></span>
     <span id="runProgress" class="st" role="status" aria-live="polite"></span>
+    <div class="status-notices">
+      <span id="resultRunNotice" class="status-notice hidden" role="status" tabindex="0" data-i18n="previous_results_notice">SQL実行中：表示中の結果には前回の結果が含まれる場合があります。</span>
+      <span id="resultSourceNotice" class="status-notice hidden" role="status" tabindex="0"></span>
+      <span id="readOnlyProtectionNotice" class="status-notice hidden" role="note" tabindex="0"></span>
+      <span id="tlsWarning" class="status-notice" role="status" tabindex="0" hidden></span>
+    </div>
     <div class="grow"></div>
-    <span id="stPos" class="st">Ln 1, Col 1</span>
+    <span id="stPos" class="st" data-i18n="editor_position_initial">行 1、列 1</span>
     <select id="fileEncoding" class="st" data-i18n-aria="encoding" aria-label="文字コード"><option value="utf8">UTF-8</option><option value="utf16_le">UTF-16 LE</option><option value="utf16_be">UTF-16 BE</option><option value="shift_jis">Shift_JIS</option></select>
     <select id="fileEol" class="st" data-i18n-aria="line_ending" aria-label="改行"><option value="cr_lf">CRLF</option><option value="lf">LF</option></select>
-    <span class="st" data-i18n="memory_safe">Rust · メモリセーフ</span>
   </footer>
 </div>
+
+<dialog id="ddlHelpDlg" class="about-dialog ddl-help-dialog" aria-labelledby="ddlHelpTitle">
+  <form method="dialog">
+    <h2 id="ddlHelpTitle" data-i18n="ddl_help_title">DDLの対応状況</h2>
+    <p class="hint" data-i18n="ddl_help_scope">掲載例の実行前確認を示します。確認後の実行可否はDBのバージョンと権限に依存します。</p>
+    <label><span data-i18n="ddl_help_database">データベース</span><select id="ddlHelpDatabase"></select></label>
+    <p id="ddlHelpStatus" role="status" hidden></p>
+    <div class="ddl-help-scroll"><table class="ddl-help-table">
+      <thead><tr><th scope="col">SQL</th><th scope="col" data-i18n="ddl_help_result">実行前の扱い</th><th scope="col" data-i18n="ddl_help_target">確認する対象名</th></tr></thead>
+      <tbody id="ddlHelpRows"></tbody>
+    </table></div>
+    <div class="actions"><button type="submit" data-i18n="close">閉じる</button></div>
+  </form>
+</dialog>
+<dialog id="aboutDlg" class="about-dialog" aria-labelledby="aboutTitle">
+  <h2 id="aboutTitle" data-i18n="about_title">バージョン情報</h2>
+  <img id="aboutFreeLogo" class="about-free-logo" src="veqsql-lockup-free.svg" alt="VeqSQL Free" hidden>
+  <div class="app-version"><strong id="aboutEdition">VeqSQL</strong> <span id="appVersion" role="status"></span></div>
+  <p class="hint" data-i18n="about_product_terms">VeqSQL本体の利用条件は配布元の案内をご確認ください。</p>
+  <h3 data-i18n="support_info_title">お問い合わせ用情報</h3>
+  <p class="hint" data-i18n="support_info_notice">端末の識別子と初回作成日時、OS・アプリ版を表示します。自動送信はしません。利用者の認証やライセンスの証明には使えません。</p>
+  <pre id="supportInformation" role="status"></pre>
+  <button id="copySupportInformation" type="button" class="soft" data-i18n="support_info_copy" disabled>お問い合わせ情報をコピー</button>
+  <span id="supportInformationStatus" role="status"></span>
+  <form method="dialog" class="actions"><button class="soft" data-i18n="close">閉じる</button></form>
+</dialog>
+
+<dialog id="licensesDlg" class="licenses-dialog" aria-labelledby="licensesTitle">
+  <h2 id="licensesTitle" data-i18n="licenses_title">ライセンス</h2>
+  <p class="licenses-description" data-i18n="licenses_description">この配布物で掲載が必要なライセンスと通知を確認できます。</p>
+  <p id="licenseStatus" class="license-status" role="status"></p>
+  <div id="licenseContent" class="license-content" hidden>
+    <div id="licenseCategories" class="license-categories" role="group" data-i18n-aria="license_category" aria-label="分類"></div>
+    <div class="license-panes">
+      <div class="license-picker">
+        <input type="search" id="licenseSearch" autocomplete="off" data-i18n-placeholder="license_search" placeholder="名前・ライセンスで検索" data-i18n-aria="license_search" aria-label="名前・ライセンスで検索">
+        <ul id="licenseComponents" class="license-components" data-i18n-aria="license_component" aria-label="コンポーネント"></ul>
+        <p id="licenseEmpty" class="license-status" role="status" data-i18n="license_no_match" hidden>一致するコンポーネントがありません。</p>
+      </div>
+      <article id="licenseDetail" class="license-detail">
+        <div class="license-detail-heading">
+          <h3 id="licenseName"></h3>
+          <span id="licenseVersion" class="license-version"></span>
+        </div>
+        <p id="licenseExpression" class="license-expression"></p>
+        <label id="licenseDocumentField"><span data-i18n="license_document">ライセンス文書</span><select id="licenseDocuments"></select></label>
+        <pre id="licenseText" tabindex="0" data-i18n-aria="license_document" aria-label="ライセンス文書"></pre>
+        <p id="licenseSource" class="license-source"></p>
+      </article>
+    </div>
+  </div>
+  <form method="dialog" class="actions"><button class="soft" data-i18n="close">閉じる</button></form>
+</dialog>
 
 <div id="ctx" class="ctx hidden"></div>
 
@@ -103,7 +244,6 @@
     <h2 data-i18n="compare_keys">比較キーの選択</h2>
     <p class="hint" data-i18n="compare_keys_help">行を一意に識別する列を選んでください。複数選択できます。</p>
     <div id="evidenceKeys"></div>
-    <div id="evidenceSortOptions"></div>
     <p id="evidenceErr" class="perr"></p>
     <div class="actions"><button type="button" id="evidenceCancel" class="soft" data-i18n="cancel">キャンセル</button><button type="submit" class="primary" data-i18n="add_comparison">比較を追加</button></div>
   </form>
@@ -112,10 +252,17 @@
   <form id="evidenceExportForm" method="dialog">
     <h2 data-i18n="export_evidence">比較エビデンスの出力</h2>
     <p id="evidenceCount" class="hint"></p>
+    <label><span data-i18n="comparison_format">出力形式</span><select name="format"><option value="xlsx">Excel (.xlsx)</option><option value="html">HTML (.html)</option></select></label>
+    <label class="check"><input type="checkbox" name="differencesOnly"> <span data-i18n="diff_only">差分のある行のみ</span></label>
     <label class="check"><input type="radio" name="layout" value="separate" checked> <span data-i18n="separate_sheets">SELECTごとにシートを分ける</span></label>
     <label class="check"><input type="radio" name="layout" value="together"> <span data-i18n="combined_sheet">1シートに縦に並べる</span></label>
-    <div class="actions"><button type="button" id="evidenceClear" class="soft" data-i18n="clear_evidence">記録を消去</button><button type="button" id="evidenceExportCancel" class="soft" data-i18n="cancel">キャンセル</button><button type="submit" class="primary" data-i18n="export_excel">Excel出力</button></div>
+    <div class="actions"><button type="button" id="evidenceClear" class="soft" data-i18n="clear_evidence">記録を消去</button><button type="button" id="evidenceExportCancel" class="soft" data-i18n="cancel">キャンセル</button><button type="submit" class="primary" data-i18n="comparison_export">出力</button></div>
   </form>
+</dialog>
+
+<dialog id="cellTextDlg" class="cell-text-dialog">
+  <div class="cell-text-heading"><h2 id="cellTextTitle"></h2><button type="button" id="cellTextClose" class="soft" data-i18n="close">閉じる</button></div>
+  <p id="cellTextNotice" class="hint"></p><pre id="cellTextValue" tabindex="0" dir="auto"></pre>
 </dialog>
 
 <dialog id="paramDlg">
@@ -147,25 +294,33 @@
         <option value="odbc" data-i18n="advanced_odbc">ODBC（詳細設定）</option>
       </select>
     </label>
+    <label><span data-i18n="connection_color_category">接続先の色</span><select name="color_category"><option value="" data-i18n="connection_color_none">指定なし</option><option value="production" data-i18n="connection_color_production">商用</option><option value="test" data-i18n="connection_color_test">検証</option><option value="development" data-i18n="connection_color_development">開発</option><option value="custom" data-i18n="connection_color_custom">カスタム</option></select></label>
+    <label id="connectionCustomColorRow" hidden><span data-i18n="connection_color_custom">カスタム</span><input type="color" name="custom_color" value="#748eea"></label>
     <div class="row net">
-      <label><span data-i18n="host">ホスト</span> <input name="host" placeholder="localhost"></label>
-      <label class="port"><span data-i18n="port">ポート</span> <input name="port" type="number" min="1" max="65535"></label>
+      <label><span data-i18n="host">ホスト</span> <input name="host" dir="ltr" placeholder="localhost"></label>
+      <label class="port"><span data-i18n="port">ポート</span> <input name="port" dir="ltr" type="number" min="1" max="65535"></label>
     </div>
     <label class="f-db"><span data-i18n="database">データベース</span> <input name="database"></label>
-    <div class="f-file hidden"><label><span data-i18n="file_path">ファイルパス</span> <input name="database_file" placeholder="C:\data\sample.db"></label><button type="button" id="chooseSqliteFile" class="soft" data-i18n="browse">参照…</button></div>
-    <div class="f-access hidden"><label><span data-i18n="access_file">Accessファイル</span> <input name="access_file" placeholder="C:\data\sample.accdb"></label><button type="button" id="chooseAccessFile" class="soft" data-i18n="browse">参照…</button></div>
+    <label class="f-default-schema hidden"><span data-i18n="default_schema">既定スキーマ（任意）</span> <input name="default_schema" maxlength="128" autocomplete="off" dir="ltr"></label>
+    <div class="f-file hidden"><label><span data-i18n="file_path">ファイルパス</span> <input name="database_file" dir="ltr" placeholder="C:\data\sample.db"></label><button type="button" id="chooseSqliteFile" class="soft" data-i18n="browse">参照…</button></div>
+    <label class="f-direct-backend hidden"><span data-i18n="connection_backend">接続部品</span> <select name="connection_backend"><option value="native" data-i18n="backend_native">標準接続（Windows）</option><option value="direct" data-i18n="backend_direct">ODBC不要（同梱）</option></select></label>
+    <p id="directAdapterHint" class="hint hidden" data-i18n="direct_access_limits">同梱Access接続はリンクテーブル・暗号化ファイルに未対応です。埋め込みロジックを持つファイルの更新は制限し、更新時はファイルを排他的に開きます。</p>
+    <div class="f-access hidden"><label><span data-i18n="access_file">Accessファイル</span> <input name="access_file" dir="ltr" placeholder="C:\data\sample.accdb"></label><button type="button" id="chooseAccessFile" class="soft" data-i18n="browse">参照…</button></div>
     <div class="f-oracle hidden">
       <label><span data-i18n="oracle_driver">Oracle ODBCドライバー</span> <input name="oracle_driver" list="oracleDriverList" autocomplete="off"><datalist id="oracleDriverList"></datalist></label>
       <label><span data-i18n="oracle_method">接続方式</span> <select name="oracle_method"><option value="direct" data-i18n="oracle_direct">直接指定</option><option value="tns" data-i18n="oracle_tns">tnsnames.oraを使用</option></select></label>
-      <div class="oracle-direct"><div class="row"><label><span data-i18n="host">ホスト</span> <input name="oracle_host" placeholder="localhost"></label><label class="port"><span data-i18n="port">ポート</span> <input name="oracle_port" type="number" min="1" max="65535" placeholder="1521"></label></div><label><span data-i18n="oracle_service">サービス名</span> <input name="oracle_service" placeholder="FREEPDB1"></label></div>
-      <div class="oracle-tns hidden"><label><span data-i18n="oracle_tns_file">tnsnames.oraファイル</span> <input name="oracle_tns_file" placeholder="C:\oracle\network\admin\tnsnames.ora"></label><button type="button" id="chooseOracleFile" class="soft" data-i18n="browse">参照…</button><label><span data-i18n="oracle_alias">接続名</span> <input name="oracle_alias" placeholder="MYDB"></label><p class="hint" data-i18n="oracle_tns_hint">選択したファイル内の接続名を使用します。IFILEによる別ファイル参照には対応していません。</p></div>
+      <div class="oracle-direct"><div class="row"><label><span data-i18n="host">ホスト</span> <input name="oracle_host" dir="ltr" placeholder="localhost"></label><label class="port"><span data-i18n="port">ポート</span> <input name="oracle_port" dir="ltr" type="number" min="1" max="65535" placeholder="1521"></label></div><label><span data-i18n="oracle_service">サービス名</span> <input name="oracle_service" placeholder="FREEPDB1"></label></div>
+      <div class="oracle-tns hidden"><label><span data-i18n="oracle_tns_file">tnsnames.oraファイル</span> <input name="oracle_tns_file" dir="ltr" placeholder="C:\oracle\network\admin\tnsnames.ora"></label><button type="button" id="chooseOracleFile" class="soft" data-i18n="browse">参照…</button><label><span data-i18n="oracle_alias">接続名</span> <input name="oracle_alias" placeholder="MYDB"></label><p class="hint" data-i18n="oracle_tns_hint">選択したファイル内の接続名を使用します。IFILEによる別ファイル参照には対応していません。</p></div>
     </div>
-    <label class="f-odbc hidden"><span data-i18n="odbc_string">ODBC接続文字列</span> <textarea name="odbc_conn_str" rows="3" placeholder="Driver={Microsoft Access Driver (*.mdb, *.accdb)};DBQ=C:\data\sample.accdb;"></textarea></label>
-    <div class="row auth">
-      <label><span data-i18n="username">ユーザー</span> <input name="user" autocomplete="off"></label>
-      <label><span data-i18n="password">パスワード</span> <input name="password" type="password" autocomplete="new-password" data-i18n-placeholder="password_saved" placeholder="保存済みなら空欄のまま"></label>
+    <label class="f-odbc hidden"><span data-i18n="odbc_string">ODBC接続文字列</span> <textarea name="odbc_conn_str" dir="ltr" rows="3" placeholder="Driver={Microsoft Access Driver (*.mdb, *.accdb)};DBQ=C:\data\sample.accdb;"></textarea></label>
+    <div class="auth">
+      <div class="row">
+        <label><span data-i18n="username">ユーザー</span> <input name="user" autocomplete="off"></label>
+        <label><span data-i18n="password">パスワード</span> <input name="password" type="password" autocomplete="new-password" aria-describedby="passwordSavedHint passwordHelp" data-i18n-placeholder="password_saved" data-i18n-title="password_saved" placeholder="保存済みなら空欄のまま"></label>
+      </div>
+      <p id="passwordSavedHint" class="hint" data-i18n="password_saved">保存済みなら空欄のまま</p>
+      <p id="passwordHelp" class="hint" data-i18n="password_help">パスワードはWindows資格情報に保存され、設定ファイルには書き込まれません。</p>
     </div>
-    <p class="hint" data-i18n="password_help">パスワードはWindows資格情報に保存され、設定ファイルには書き込まれません。</p>
     <div id="tlsSettings" hidden>
       <label><span data-i18n="tls_mode">通信の暗号化（TLS）</span>
         <select name="ssl_mode" aria-describedby="tlsModeHint">
@@ -178,10 +333,11 @@
         </select>
       </label>
       <p id="tlsModeHint" class="hint"></p>
-      <div id="tlsCa" hidden><label><span data-i18n="tls_ca">CA証明書のパス（PEM、任意）</span><input name="ssl_root_cert" autocomplete="off"></label></div>
+      <div id="tlsCa" hidden><label><span data-i18n="tls_ca">CA証明書のパス（PEM、任意）</span><input name="ssl_root_cert" dir="ltr" autocomplete="off"></label></div>
     </div>
     <label class="check"><input name="read_only" type="checkbox"> <span data-i18n="read_only">読み取り専用（更新系SQLを拒否）</span></label>
-    <p id="connTestResult" class="hint" role="status" aria-live="polite"></p>
+    <p id="readOnlyConnectionHint" class="hint hidden" role="note"></p>
+    <p id="connTestResult" class="hint" role="status" aria-live="polite" dir="auto"></p>
     <div class="actions">
       <button type="button" id="connTest" class="soft" data-i18n="connection_test">接続テスト</button>
       <button type="button" id="connCancel" class="soft" data-i18n="cancel">キャンセル</button>
@@ -190,18 +346,13 @@
   </form>
 </dialog>
 
-<dialog id="applyResultDlg">
-  <form id="applyResultForm" method="dialog">
-    <h2 data-i18n="apply_result">結果をDBへ反映</h2>
-    <p data-i18n="apply_map">結果の列名を反映先の列名に対応させます。SELECTのASで列名を指定してください。</p>
-    <label><span data-i18n="apply_connection">反映先の接続</span><select id="applyTarget" required></select></label>
-    <label><span data-i18n="apply_table">反映先テーブル名</span><input id="applyTable" required autocomplete="off"></label>
-    <label><span data-i18n="operation">操作</span><select id="applyOperation"><option value="update">UPDATE</option><option value="insert">INSERT</option><option value="delete">DELETE</option></select></label>
-    <p data-i18n="apply_keys">UPDATE・DELETEでは1行を特定するキーを選択してください。</p><div id="applyKeys"></div>
-    <p id="applyPreviewText"></p><pre id="applyPreviewSql"></pre>
-      <label id="applyExpectedRowsLabel" hidden><span data-i18n="confirm_input_rows">入力件数を入力して確認</span><input id="applyExpectedRows" inputmode="numeric" autocomplete="off"></label>
-    <p data-i18n="apply_transaction_note">既存のトランザクションには反映しません。成功後は未コミットです。確認後にコミットまたはロールバックしてください。別DBとの分散トランザクションではありません。</p>
-    <div class="actions"><button type="button" id="applyCancel" data-i18n="cancel">キャンセル</button><button type="submit" id="applyPreview" data-i18n="review_changes">内容を確認</button><button type="button" id="applyConfirm" data-i18n="apply_confirm" class="primary" hidden>確認した内容を実行</button></div>
+<dialog id="saveResultDlg">
+  <form id="saveResultForm" method="dialog">
+    <h2 data-i18n="save_result_veqsql">VeqSQLに保存…</h2>
+    <label><span data-i18n="saved_result_table_name">テーブル名</span><input id="saveResultName" maxlength="128" required autocomplete="off"></label>
+    <fieldset><legend data-i18n="saved_result_indexes">インデックスを作成する列</legend><div id="saveResultIndexes"></div></fieldset>
+    <p id="saveResultError" role="alert"></p>
+    <div class="actions"><button id="saveResultCancel" type="button" data-i18n="cancel">キャンセル</button><button id="saveResultSubmit" type="submit" class="primary" data-i18n="save">保存</button></div>
   </form>
 </dialog>
 
@@ -233,24 +384,170 @@
 <dialog id="fileChoiceDlg">
   <h2 id="fileChoiceTitle"></h2>
   <p id="fileChoiceMessage"></p>
+  <div id="fileChoiceView" class="choice-view" hidden></div>
   <div id="fileChoiceActions" class="actions"></div>
 </dialog>
-<script src="platform.js"></script>
-<script src="i18n.js"></script>
-<script src="tls-ui.js"></script>
-<dialog id="federatedConfirmDlg" aria-labelledby="federatedConfirmTitle">
-  <form id="federatedConfirmForm" method="dialog">
-    <h2 id="federatedConfirmTitle" data-i18n="update_review">更新内容の確認</h2>
-    <p id="federatedConfirmSummary"></p>
-    <p data-i18n="update_transaction_note">DBへの反映はまだ行っていません。反映後も未コミットです。内容を確認してから、コミットまたはロールバックしてください。</p>
-    <details open><summary data-i18n="before_preview">変更前（先頭50行・50列まで）</summary><div id="federatedBefore" class="update-preview-grid"></div></details>
-    <details open><summary id="federatedAfterTitle" data-i18n="after_preview">反映する内容（先頭50行・50列まで）</summary><div id="federatedAfter" class="update-preview-grid"></div></details>
-    <p class="hint" data-i18n="approval_expiry_note">長い値は先頭200文字を表示します。確認した値を保持して反映します。確認後に対象行や接続先が変わった場合は中止します。有効期限は5分です。</p>
-    <label><span data-i18n="confirm_target_rows">対象件数を入力して確認</span><input id="federatedExpectedRows" inputmode="numeric" autocomplete="off" aria-describedby="federatedConfirmSummary"></label>
-    <div class="actions"><button type="button" id="federatedConfirmCancel" data-i18n="cancel" class="soft">キャンセル</button><button type="submit" id="federatedConfirmApply" data-i18n="confirm_update" class="primary" disabled>この内容で反映</button></div>
+<dialog id="sqlHistoryDlg" class="sql-history-dialog" aria-labelledby="sqlHistoryTitle">
+  <h2 id="sqlHistoryTitle" data-i18n="sql_history">SQL実行履歴</h2>
+  <label><span data-i18n="sql_history_search">SQL・接続名で検索</span><input id="sqlHistorySearch" type="search" autocomplete="off" autofocus></label>
+  <p id="sqlHistoryStatus" class="sql-history-status" role="status" hidden></p>
+  <p id="sqlHistoryWarning" class="sql-history-status" role="status" hidden></p>
+  <div class="sql-history-content">
+    <div id="sqlHistoryList" class="sql-history-list" data-i18n-aria="sql_history" role="group"></div>
+    <pre id="sqlHistorySql" class="sql-history-text" dir="ltr" data-i18n-aria="sql_history_statement_text" tabindex="0"></pre>
+  </div>
+  <form method="dialog" class="actions">
+    <button id="sqlHistoryOpenTab" type="button" data-i18n="sql_history_open">新しいタブに開く</button>
+    <button data-i18n="close">閉じる</button>
   </form>
 </dialog>
+<script src="platform.js"></script>
+<script src="locales/catalogs.js"></script>
+<script src="i18n.js"></script>
+<script src="locale-format.js"></script>
+<script src="tls-ui.js"></script>
+<dialog id="settingsDlg" aria-labelledby="settingsTitle">
+  <form id="settingsForm" method="dialog">
+    <h2 id="settingsTitle" data-i18n="settings">設定</h2>
+    <fieldset class="connection-color-settings"><legend data-i18n="connection_color_settings">接続先の環境色</legend><p class="hint" data-i18n="connection_color_help">変更は、この環境に設定済みの接続先すべてに反映されます。</p><div class="connection-color-options"><label><span data-i18n="connection_color_production">商用</span><input type="color" id="connectionColorProduction"></label><label><span data-i18n="connection_color_test">検証</span><input type="color" id="connectionColorTest"></label><label><span data-i18n="connection_color_development">開発</span><input type="color" id="connectionColorDevelopment"></label></div></fieldset>
+    <div class="review-limit-settings">
+      <label for="reviewLimit"><span data-i18n="review_limit">確認対象の上限件数</span></label>
+      <select id="reviewLimit" aria-describedby="reviewLimitHelp">
+        <option value="5000" data-i18n="review_limit_default">5,000（既定）</option>
+        <option value="10000">10,000</option><option value="50000">50,000</option><option value="100000">100,000</option>
+        <option value="custom" data-i18n="review_limit_custom">カスタム</option>
+        <option value="unlimited" data-i18n="review_limit_unlimited">無制限</option>
+      </select>
+      <label id="reviewLimitCustomLabel" hidden><span data-i18n="review_limit_custom_range">上限件数（1～1,000,000件）</span><input id="reviewLimitCustom" type="number" min="1" max="1000000" step="1" disabled></label>
+      <p id="reviewLimitHelp" class="hint" data-i18n="review_limit_help">上限を上げると画面表示が重くなり、メモリ使用量と確認時間が増えます。無制限でも取得容量や確認時間の上限は適用されます。</p>
+    </div>
+    <label class="check"><input id="automaticWriteComparison" type="checkbox"><span data-i18n="automatic_write_comparison">更新時に変更前後を自動比較</span></label>
+    <label class="check"><input id="rejectUnverifiedWrites" type="checkbox"><span data-i18n="reject_unverified_writes">確認できない書き込みは常に拒否</span></label>
+    <div id="macroTimezoneSection" class="review-limit-settings" hidden>
+      <label for="macroTimezone" data-i18n="macro_timezone_label">マクロのタイムゾーン</label>
+      <select id="macroTimezone" aria-describedby="macroTimezoneHelp"></select>
+      <p id="macroTimezoneHelp" class="hint" data-i18n="macro_timezone_help">today・nowの基準です。地域や時刻規則の更新後はマクロの再登録が必要です。履歴と出力ファイル名の時刻はUTCです。</p>
+      <p id="macroTimezoneStatus" class="hint" role="status"></p>
+      <button id="businessCalendarOpen" type="button" data-i18n="business_calendar_title">営業日カレンダー</button>
+    </div>
+    <div class="actions"><button id="settingsCancel" type="button" class="soft" data-i18n="cancel">キャンセル</button><button id="settingsSave" type="submit" class="primary" data-i18n="save">保存</button></div>
+  </form>
+</dialog>
+
+<dialog id="businessCalendarDlg" aria-labelledby="businessCalendarTitle">
+  <h2 id="businessCalendarTitle" data-i18n="business_calendar_title">営業日カレンダー</h2>
+  <p class="hint" data-i18n="business_calendar_help">祝日、基本営業曜日、週別の例外、個別日を別々に管理します。</p>
+  <div class="business-calendar-grid">
+    <div class="business-calendar-column business-calendar-rules">
+      <section><strong data-i18n="business_public_holidays">祝日</strong> <label for="businessCountry" data-i18n="business_country">国・地域</label> <select id="businessCountry"></select> <button id="businessRefresh" type="button" data-i18n="business_refresh">祝日を取得</button><p id="businessSourceStatus" role="status"></p><p class="hint" data-i18n="business_source_credit">日本: 内閣府。その他: OpenHolidays API (ODbL)。全国共通の祝日のみ取得します。地域固有の休日は手動で追加してください。</p></section>
+      <section><strong data-i18n="business_weekdays">基本営業曜日</strong><div id="businessWeekdays" class="business-weekdays"></div><button id="businessSaveRules" type="button" data-i18n="save">保存</button></section>
+      <section><strong data-i18n="business_week_override">週ごとの例外</strong><div class="row"><select id="businessWeekDay"></select><select id="businessWeekNumber"><option value="1" data-i18n="business_week_1">第1週</option><option value="2" data-i18n="business_week_2">第2週</option><option value="3" data-i18n="business_week_3">第3週</option><option value="4" data-i18n="business_week_4">第4週</option><option value="5" data-i18n="business_week_5">第5週</option></select><select id="businessWeekMode"><option value="default" data-i18n="business_default">基本設定に従う</option><option value="open" data-i18n="business_open">営業</option><option value="closed" data-i18n="business_closed">休日</option></select><button id="businessSetWeek" type="button" data-i18n="save">保存</button></div><div id="businessWeekList"></div></section>
+    </div>
+    <div class="business-calendar-column business-calendar-manual"><strong data-i18n="business_manual">個別の休日・営業日</strong><div class="row"><input id="businessManualDate" type="date"><select id="businessManualMode"><option value="closed" data-i18n="business_closed">休日</option><option value="open" data-i18n="business_open">営業</option></select><button id="businessManualAdd" type="button" data-i18n="business_add">追加</button></div><div id="businessManualList"></div></div>
+  </div>
+  <p id="businessCalendarStatus" role="status"></p>
+  <div class="actions"><button id="businessCalendarClose" type="button" data-i18n="close">閉じる</button></div>
+</dialog>
+
+<dialog id="macroQueryNameDlg" aria-labelledby="macroQueryNameTitle">
+  <h2 id="macroQueryNameTitle" data-i18n="macro_query_create">マクロ用クエリに登録</h2>
+  <label><span id="macroQueryNameLabel" data-i18n="macro_query_name">クエリ名</span><input id="macroQueryNewName" maxlength="128" autocomplete="off"></label>
+  <p id="macroQueryNameHelp" class="hint"></p>
+  <p id="macroQueryNameStatus" role="status"></p>
+  <div class="actions"><button id="macroQueryNameCancel" type="button" data-i18n="cancel">キャンセル</button><button id="macroQueryNameSave" type="button" class="primary" data-i18n="macro_query_create">マクロ用クエリに登録</button></div>
+</dialog>
+<dialog id="macroTaskDlg" aria-labelledby="macroTaskTitle">
+  <form id="macroTaskForm">
+    <h2 id="macroTaskTitle" data-i18n="macro_task_add">自動タスクを追加</h2>
+    <p class="hint" data-i18n="macro_task_help">保存・承認済みのマクロを、指定した間隔で実行します。VeqSQLの起動中のみ動作します。</p>
+    <label><span data-i18n="macro_task_name">タスク名</span><input id="macroTaskName" maxlength="128" required autocomplete="off"></label>
+    <label><span data-i18n="macro_schedule_type">スケジュール</span><select id="macroScheduleType"><option value="interval" data-i18n="macro_schedule_interval">間隔指定</option><option value="once" data-i18n="macro_schedule_once">指定日時に1回</option><option value="daily" data-i18n="macro_schedule_daily">毎日</option><option value="weekly" data-i18n="macro_schedule_weekly">毎週</option><option value="biweekly" data-i18n="macro_schedule_biweekly">隔週</option><option value="monthly" data-i18n="macro_schedule_monthly">毎月</option></select></label>
+    <label id="macroTaskMinutesRow"><span data-i18n="macro_task_minutes">実行間隔（分）</span><input id="macroTaskMinutes" type="number" min="1" max="525600" step="1" value="60"></label>
+    <div id="macroCalendarFields" hidden><label><span data-i18n="macro_schedule_date">開始日（曜日・隔週・月日の基準）</span><input id="macroScheduleDate" type="date"></label><label><span data-i18n="macro_schedule_time">実行時刻</span><input id="macroScheduleTime" type="time" value="09:00"></label><p class="hint" data-i18n="macro_schedule_note">時刻はマクロのタイムゾーンに従います。存在しない日付・時刻は見送ります。</p><p id="macroScheduleZone" class="hint"></p></div>
+    <label class="check"><input id="macroNextBusinessDay" type="checkbox"><span data-i18n="macro_next_business_day">休日・祝日の場合は翌営業日に実行</span></label>
+    <p class="hint" data-i18n="macro_business_roll_help">同じ営業日・時刻に重なる同一タスクは1回実行します。間隔指定は振替後に間隔を再開します。</p>
+    <p id="macroTaskFormStatus" role="status"></p>
+    <div class="actions"><button id="macroTaskCancel" type="button" data-i18n="cancel">キャンセル</button><button id="macroTaskSave" class="primary" type="submit" data-i18n="macro_task_add">自動タスクを追加</button></div>
+  </form>
+</dialog>
+<dialog id="connectionFoldersDlg" aria-labelledby="connectionFoldersTitle">
+  <form method="dialog" class="connection-folders-dialog">
+    <h2 id="connectionFoldersTitle" data-i18n="connection_folder_rename">フォルダー名の変更</h2>
+    <label><span data-i18n="connection_folder_name">フォルダー名</span><input id="connectionFolderName" maxlength="80" autocomplete="off"></label>
+    <p id="connectionFolderStatus" role="status"></p>
+    <div class="actions"><button value="close" data-i18n="cancel">キャンセル</button><button type="button" id="connectionFolderAdd" class="primary" data-i18n="save">保存</button></div>
+  </form>
+</dialog>
+<dialog id="federatedConfirmDlg" aria-labelledby="federatedConfirmTitle">
+  <form id="federatedConfirmForm" method="dialog">
+    <div class="review-content">
+    <header class="review-heading"><h2 id="federatedConfirmTitle" data-i18n="execution_review_title">実行前確認画面</h2><span id="federatedStatementProgress" hidden></span></header>
+    <section class="review-target">
+      <p id="federatedConfirmSummary" class="review-sr-only"></p>
+      <div class="review-target-fields">
+        <div class="review-target-field"><span data-i18n="execution_review_destination">反映先</span><strong id="reviewDestination"></strong></div>
+        <div class="review-target-field"><span data-i18n="execution_review_operation">操作</span><strong id="reviewOperation"></strong></div>
+        <div class="review-target-field"><span data-i18n="execution_review_count">対象件数</span><strong id="reviewCount"></strong></div>
+      </div>
+      <p id="reviewComparisonReason" hidden></p>
+    </section>
+    <section class="review-section" aria-labelledby="federatedBeforeTitle"><h3 id="federatedBeforeTitle" data-i18n="before_preview">変更前（先頭50行・50列まで）</h3><div id="federatedBefore" class="update-preview-grid"></div></section>
+    <section id="federatedAfterDetails" class="review-section review-section-after" aria-labelledby="federatedAfterTitle"><h3 id="federatedAfterTitle" data-i18n="after_preview">反映する内容（先頭50行・50列まで）</h3><div id="federatedAfter" class="update-preview-grid"></div></section>
+    <button type="button" id="federatedCopyTarget" class="soft" data-i18n="copy_ddl_target" hidden>対象名をコピー</button>
+    </div>
+    <div class="review-controls">
+    <label><span id="federatedCountLabel" data-i18n="confirm_target_rows">対象件数を入力して確認</span><input id="federatedExpectedRows" dir="auto" inputmode="numeric" autocomplete="off" aria-describedby="federatedConfirmSummary"></label>
+    <label id="productionWriteConfirmationRow" class="check" hidden><input type="checkbox" id="productionWriteConfirmation"><span data-i18n="production_write_confirmation">商用環境への更新であることを確認しました</span></label>
+    <div class="actions"><button type="button" id="federatedConfirmCancel" data-i18n="cancel" class="soft">キャンセル</button><button type="submit" id="federatedConfirmApply" data-i18n="confirm_update" class="primary" disabled>この内容で反映</button></div>
+    </div>
+  </form>
+</dialog>
+<dialog id="shortcutHelpDlg" aria-labelledby="shortcutHelpTitle">
+  <div class="shortcut-help">
+    <h2 id="shortcutHelpTitle" data-i18n="shortcut_help_title">使い方・ショートカット</h2>
+    <div class="shortcut-help-tabs" role="tablist">
+      <button type="button" role="tab" id="shortcutTabGeneral" aria-controls="shortcutPanelGeneral" aria-selected="true" data-i18n="shortcut_category_general">基本操作</button>
+      <button type="button" role="tab" id="shortcutTabSql" aria-controls="shortcutPanelSql" aria-selected="false" data-i18n="shortcut_category_sql">SQL編集・実行</button>
+      <button type="button" role="tab" id="shortcutTabMacro" aria-controls="shortcutPanelMacro" aria-selected="false" data-i18n="shortcut_category_macro">マクロ</button>
+    </div>
+    <section id="shortcutPanelGeneral" role="tabpanel" aria-labelledby="shortcutTabGeneral"><dl>
+      <div><dt data-i18n="shortcut_new_query">新しいクエリ</dt><dd><kbd data-shortcut="Ctrl+T">Ctrl+T</kbd></dd></div>
+      <div><dt data-i18n="open">開く</dt><dd><kbd data-shortcut="Ctrl+O">Ctrl+O</kbd></dd></div>
+      <div><dt data-i18n="save">保存</dt><dd><kbd data-shortcut="Ctrl+S">Ctrl+S</kbd></dd></div>
+      <div><dt data-i18n="shortcut_help_title">使い方・ショートカット</dt><dd><kbd>F1</kbd></dd></div>
+    </dl></section>
+    <section id="shortcutPanelSql" role="tabpanel" aria-labelledby="shortcutTabSql" hidden><dl>
+      <div><dt data-i18n="run_all">すべて実行</dt><dd><kbd>F5</kbd></dd></div>
+      <div><dt data-i18n="menu_run_selected">選択範囲のSQLだけを実行</dt><dd><kbd data-shortcut="Ctrl+Enter">Ctrl+Enter</kbd></dd></div>
+      <div><dt data-i18n="menu_format_sql">SQLを整形</dt><dd><kbd data-shortcut="Ctrl+Shift+F">Ctrl+Shift+F</kbd></dd></div>
+      <div><dt data-i18n="menu_toggle_line_comment">行コメントの切替</dt><dd><kbd data-shortcut="Ctrl+/">Ctrl+/</kbd></dd></div>
+      <div><dt data-i18n="menu_toggle_block_comment">ブロックコメントの切替</dt><dd><kbd data-shortcut="Ctrl+Shift+/">Ctrl+Shift+/</kbd></dd></div>
+      <div><dt data-i18n="shortcut_completion">入力補完</dt><dd><kbd data-shortcut="Ctrl+Space">Ctrl+Space</kbd></dd></div>
+    </dl></section>
+    <section id="shortcutPanelMacro" role="tabpanel" aria-labelledby="shortcutTabMacro" hidden><dl>
+      <div><dt data-i18n="macro_validate">検証</dt><dd><kbd>F5</kbd></dd></div>
+      <div><dt data-i18n="macro_debug_step">ステップ実行</dt><dd><kbd>F10</kbd></dd></div>
+      <div><dt data-i18n="macro_debug_continue">一気に実行</dt><dd><kbd>F8</kbd></dd></div>
+    </dl></section>
+    <form method="dialog" class="actions"><button type="submit" data-i18n="close">閉じる</button></form>
+  </div>
+</dialog>
+<script src="result-columns.js"></script>
+<script src="result-filter.js"></script>
+<script src="automatic-write-results.js"></script>
+<script src="execution-plan.js"></script>
 <script src="optional/plan-advisor.js"></script>
+<script src="macro-completion.js"></script>
+<script src="connection-colors.js"></script>
 <script src="app.js"></script>
+<script src="window-controls.js"></script>
+<script src="shortcut-help.js"></script>
+<script src="about.js"></script>
+<script src="macro-panel.js"></script>
+<script src="query-history.js"></script>
+<script src="macro-query-sidebar.js"></script>
+<script src="macro-tab.js"></script>
+<script src="macro-tasks.js"></script>
+<script src="business-calendar.js"></script>
 </body>
 </html>

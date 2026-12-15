@@ -1,501 +1,59 @@
 "use strict";
 // アプリ自身の文言だけをキーで翻訳する。SQLや結果値は渡さない。
 const SafeSqlI18n = (() => {
-  const messages = {
-    tls_mode: { ja: "通信の暗号化（TLS）", en: "Connection encryption (TLS)" },
-    tls_legacy: { ja: "従来の設定", en: "Legacy default" },
-    tls_disable: { ja: "無効を要求", en: "Request no session TLS" },
-    tls_prefer: { ja: "優先", en: "Prefer TLS" },
-    tls_require: { ja: "暗号化のみ", en: "Require encryption only" },
-    tls_verify_ca: { ja: "CAを検証", en: "Verify CA" },
-    tls_verify_full: { ja: "CAとホスト名を検証（推奨）", en: "Verify CA and host name (recommended)" },
-    tls_ca: { ja: "CA証明書のパス（PEM、任意）", en: "CA certificate path (PEM, optional)" },
-    tls_help_disable: { ja: "TLSを使用しません。サーバーが平文を拒否する場合は接続できません。", en: "This mode uses plaintext. The server may refuse the connection." },
-    tls_help_prefer: { ja: "TLSを試み、サーバーが非対応なら平文で接続します。接続先を検証しません。", en: "Attempts TLS and falls back to plaintext if the server does not support it. The server identity is unverified." },
-    tls_help_disable_mssql: { ja: "クエリ通信の暗号化を要求しません。サーバーによってはログインのみ、または全通信が暗号化されます。接続先は検証しません。", en: "Query encryption is not requested. Depending on the server, either login or all traffic may be encrypted. The server identity is unverified." },
-    tls_help_prefer_mssql: { ja: "SQL Serverではサーバーが全通信の暗号化を要求する場合に従います。それ以外は通常ログインのみ暗号化されます。接続先は検証しません。", en: "Uses full encryption when SQL Server requires it. Otherwise, normally only login is encrypted. The server identity is unverified." },
-    tls_help_require: { ja: "TLSで暗号化しますが、接続先を検証しません。通常は「CAとホスト名を検証」を推奨します。", en: "Requires TLS without verifying the server identity. Verifying both the CA and host name is recommended." },
-    tls_help_verify_ca: { ja: "証明書の信頼チェーンと有効期限を検証します。ホスト名は検証しません。", en: "Verifies the certificate chain and validity period. It does not check the host name." },
-    tls_help_verify_full: { ja: "証明書の信頼チェーン、有効期限、接続先ホスト名を検証します。", en: "Verifies the certificate chain, validity period, and server host name." },
-    tls_state_verified: { ja: "暗号化：あり（TLS・証明書検証あり）", en: "Encryption: TLS (certificate verified)" },
-    tls_state_unverified: { ja: "暗号化：あり（TLS・接続先未検証）", en: "Encryption: TLS (server unverified)" },
-    tls_state_unencrypted: { ja: "暗号化：なし（クエリ通信）", en: "Encryption: none (query traffic)" },
-    tls_state_unknown: { ja: "暗号化：不明", en: "Encryption: unknown" },
-    tls_state_not_applicable: { ja: "暗号化：対象外", en: "Encryption: not applicable" },
-    tls_state_driver_dependent: { ja: "暗号化：確認不可（ドライバー依存）", en: "Encryption: unavailable (driver dependent)" },
-    tls_plaintext_warning: { ja: "この接続のクエリと結果はネットワーク上で暗号化されていません。TLSと接続先検証の設定を確認してください。", en: "Query traffic on this connection is unencrypted. Check the TLS and server verification settings." },
-    app_language: { ja: "言語", en: "Language" },
-    open_sql_tip: { ja: "SQLファイルを開く (Ctrl+O)", en: "Open SQL file (Ctrl+O)" },
-    save_sql_tip: { ja: "SQLファイルを保存 (Ctrl+S)", en: "Save SQL file (Ctrl+S)" },
-    resize_tree: { ja: "ドラッグで幅を調整（ダブルクリックで初期幅）", en: "Drag to resize. Double-click to reset." },
-    add_connection: { ja: "接続を追加", en: "Add connection" },
-    new_query_tip: { ja: "新しいクエリ (Ctrl+T)", en: "New query (Ctrl+T)" },
-    query_connection: { ja: "このクエリの接続先", en: "Connection for this query" },
-    run_all_tip: { ja: "すべてのSQLを実行 (F5)", en: "Run all SQL (F5)" },
-    run_selection_tip: { ja: "選択範囲を実行。選択がない場合はカーソル位置の1文を実行 (Ctrl+Enter)", en: "Run the selection, or the statement at the cursor (Ctrl+Enter)" },
-    compare_run_tip: { ja: "同じSQLを明示的に実行した前回と今回の結果を比較します。比較のためのSQL再実行は行いません。", en: "Compare the previous and current results of the same SQL when you run it again." },
-    param_tip: { ja: "パラメータ（SQL中の :名前）の値を設定", en: "Set values for named SQL parameters" },
-    transaction: { ja: "トランザクション", en: "Transaction" },
-    format_tip: { ja: "SQLを整形 (Ctrl+Shift+F)。範囲選択中は選択部分のみ", en: "Format selected SQL or the entire editor (Ctrl+Shift+F)" },
-    copy_tsv: { ja: "結果をクリップボードへ（TSV）", en: "Copy results as TSV" },
-    stop_tip: { ja: "実行中のSQLへ停止を要求", en: "Request cancellation of the running SQL" },
-    encoding: { ja: "文字コード", en: "Encoding" },
-    line_ending: { ja: "改行", en: "Line endings" },
-    memory_safe: { ja: "Rust · メモリセーフ", en: "Rust · Memory-safe" },
-    advanced_odbc: { ja: "ODBC（詳細設定）", en: "ODBC (advanced)" },
-    apply_result: { ja: "結果をDBへ反映", en: "Apply results to database" },
-    apply_result_tip: { ja: "表示中の結果を指定したDBに反映", en: "Apply the current result to a target database" },
-    clear_baseline: { ja: "比較前クリア", en: "Clear baseline" },
-    clear_baseline_tip: { ja: "このタブの比較前をクリア", en: "Clear this tab’s comparison baseline" },
-    apply_map: { ja: "結果の列名を反映先の列名に対応させます。SELECTのASで列名を指定してください。", en: "Match result columns to target columns. Use AS in your SELECT to set the column names." },
-    apply_connection: { ja: "反映先の接続", en: "Target connection" },
-    apply_table: { ja: "反映先テーブル名", en: "Target table" },
-    operation: { ja: "操作", en: "Operation" },
-    apply_keys: { ja: "UPDATE・DELETEでは1行を特定するキーを選択してください。", en: "For UPDATE and DELETE, select keys that identify one row." },
-    confirm_input_rows: { ja: "入力件数を入力して確認", en: "Enter the input row count to confirm" },
-    apply_transaction_note: { ja: "既存のトランザクションには反映しません。成功後は未コミットです。確認後にコミットまたはロールバックしてください。別DBとの分散トランザクションではありません。", en: "This opens a new transaction on the target database. Review the changes, then commit or roll back. Distributed transactions are unavailable." },
-    review_changes: { ja: "内容を確認", en: "Review changes" },
-    apply_confirm: { ja: "確認した内容を実行", en: "Apply reviewed changes" },
-    update_review: { ja: "更新内容の確認", en: "Review database changes" },
-    update_transaction_note: { ja: "DBへの反映はまだ行っていません。反映後も未コミットです。内容を確認してから、コミットまたはロールバックしてください。", en: "The changes will remain uncommitted after you apply them. Review the outcome, then commit or roll back." },
-    before_preview: { ja: "変更前（先頭50行・50列まで）", en: "Before (first 50 rows and columns)" },
-    after_preview: { ja: "反映する内容（先頭50行・50列まで）", en: "Changes to apply (first 50 rows and columns)" },
-    delete_preview: { ja: "削除対象のキー（先頭50行・50列まで）", en: "Keys to delete (first 50 rows and columns)" },
-    approval_expiry_note: { ja: "長い値は先頭200文字を表示します。確認した値を保持して反映します。確認後に対象行や接続先が変わった場合は中止します。有効期限は5分です。", en: "The preview shows the first 200 characters of long values. The app applies the reviewed values. It cancels the operation if the target rows or connection change. This approval expires after five minutes." },
-    confirm_target_rows: { ja: "対象件数を入力して確認", en: "Enter the target row count to confirm" },
-    confirm_update: { ja: "この内容で反映", en: "Apply these changes" },
-    tree_more: { ja: "さらに {count} 件…", en: "{count} more…" },
-    encoding_prompt: { ja: "{path} の文字コードを選んでください。", en: "Choose the encoding for {path}." },
-    param_invalid: { ja: ":{name} の値が「{type}」として正しくありません", en: "Invalid {type} value for :{name}." },
-    preview_summary: { ja: "反映先：{target} / {table}　{operation}　対象：{rows}件", en: "Target: {target} / {table} · {operation} · Rows: {rows}" },
-    apply_preview_summary: { ja: "{target} / {table} / {operation} / 入力{rows}行。キー一致のないUPDATE・DELETEは0件になります。実行後は未コミットです。", en: "{target} / {table} / {operation} / Input: {rows} rows. UPDATE and DELETE affect zero rows for unmatched keys. Changes remain uncommitted." },
-    compare_column_number: { ja: "（{number}列目）", en: " (column {number})" },
-    evidence_count: { ja: "{count}件の比較結果を出力します。黄色: 変更、赤: 削除、緑: 追加", en: "Comparisons to export: {count}. Yellow: changed; red: deleted; green: added." },
-    sheet_result: { ja: "結果{number}", en: "Result {number}" },
-    sheet_tab_result: { ja: "タブ{tab}_結果{number}", en: "Tab {tab} - Result {number}" },
-    password_help_macos: { ja: "パスワードはmacOSのキーチェーンに保存され、設定ファイルには書き込まれません。", en: "Passwords are stored in the macOS Keychain." },
-    access_macos: { ja: "Access（Windows版のみ）", en: "Access (Windows only)" },
-    oracle_macos: { ja: "Oracle Database（Windows版のみ）", en: "Oracle Database (Windows only)" },
-    odbc_macos: { ja: "ODBC詳細設定（Windows版のみ）", en: "Advanced ODBC (Windows only)" },
-    query_tab: { ja: "クエリ{number}", en: "Query {number}" },
-    restore_tab: { ja: "閉じたタブを復元", en: "Restore closed tab" }, file_menu: { ja: "ファイル", en: "File" },
-    open: { ja: "開く", en: "Open" },
-    save_connect: { ja: "保存して接続", en: "Save and connect" },
-    drop_database_one: { ja: "DBファイルは1つずつドロップしてください", en: "Drop one database file at a time" },
-    drop_access_one: { ja: "Accessファイルは1つずつドロップしてください", en: "Drop one Access file at a time" },
-    drop_close_dialog: { ja: "開いている画面を閉じてからドロップしてください", en: "Close the current dialog before dropping a file" },
-    save: { ja: "保存", en: "Save" },
-    run_all: { ja: "すべて実行", en: "Run all" },
-    auto_compare: { ja: "比較実行", en: "Compare results" },
-    auto_compare_unavailable: { ja: "比較実行（今回の版では利用不可）", en: "Compare results (unavailable in this release)" },
-    federated_mode: { ja: "複数DB結合", en: "Cross-database query" },
-    federated_unavailable: { ja: "複数DB結合（今回の版では利用不可）", en: "Cross-database query (unavailable in this release)" },
-    oracle_unavailable: { ja: "Oracle Database（今回の版では利用不可）", en: "Oracle Database (unavailable in this release)" },
-    odbc_unavailable: { ja: "ODBC詳細設定（今回の版では利用不可）", en: "Advanced ODBC (unavailable in this release)" },
-    federated_help: { ja: "接続名.スキーマ名.表名（MySQLは接続名.DB名.表名）で参照します。SELECT・INSERT・UPDATE・DELETEを1文ずつ実行できます。更新先の接続を選択してください。検索・演算はSQLiteの規則、更新は対象DBの規則です。成功後は未コミットです。", en: "Use connection.schema.table, or connection.database.table for MySQL. Runs one SELECT, INSERT, UPDATE or DELETE. Select the write target connection. Queries use SQLite rules; writes use the target DB and remain uncommitted." },
-    run_current: { ja: "選択・1文実行", en: "Run selection or statement" },
-    stop: { ja: "停止", en: "Stop" },
-    force_stop: { ja: "接続を強制終了", en: "Force close connection" },
-    force_stop_title: { ja: "接続を強制終了しますか？", en: "Force close the connection?" },
-    force_stop_warning: { ja: "実行中の接続を終了します。未コミットの変更が失われる可能性があり、SQLやコミットの結果は不明です。DB側の状態を確認してください。", en: "This closes the active connection. Uncommitted changes may be lost, and the outcome of SQL or commit is unknown. Check the database state." },
-    connect: { ja: "接続", en: "Connect" },
-    disconnect: { ja: "切断", en: "Disconnect" },
-    connection_settings: { ja: "接続設定", en: "Connection settings" },
-    connection_test: { ja: "接続テスト", en: "Test connection" },
-    browse: { ja: "参照…", en: "Browse…" },
-    access_file: { ja: "Accessファイル", en: "Access file" },
-    oracle_driver: { ja: "Oracle ODBCドライバー", en: "Oracle ODBC driver" },
-    oracle_method: { ja: "接続方式", en: "Connection method" },
-    oracle_direct: { ja: "直接指定", en: "Direct connection" },
-    oracle_tns: { ja: "tnsnames.oraを使用", en: "Use tnsnames.ora" },
-    oracle_service: { ja: "サービス名", en: "Service name" },
-    oracle_tns_file: { ja: "tnsnames.oraファイル", en: "tnsnames.ora file" },
-    oracle_alias: { ja: "接続名", en: "Network service name" },
-    oracle_tns_hint: { ja: "選択したファイル内の接続名を使用します。IFILEによる別ファイル参照には対応していません。", en: "Uses a name in the selected file. IFILE includes are not supported." },
-    result_log: { ja: "実行結果ログ", en: "Execution log" },
-    previous_results_notice: { ja: "SQL実行中：表示中の結果には前回の結果が含まれる場合があります。", en: "SQL is running. The displayed results may include results from a previous run." },
-    result_other_connection: { ja: "表示中の結果の取得元は「{source}」です。現在の接続先とは異なるか、取得元を確認できません。", en: "The displayed results came from ‘{source}’. This differs from the selected connection, or the source cannot be verified." },
-    result_source_unknown: { ja: "不明", en: "Unknown" },
-    export_changed: { ja: "結果または接続先が変わったためExcel出力を中止しました", en: "Excel export was cancelled because the results or connection changed." },
-    copy_changed: { ja: "結果または接続先が変わったためコピーを中止しました", en: "Copy was cancelled because the results or connection changed." },
-    result: { ja: "結果 {number}", en: "Result {number}" },
-    comparison: { ja: "比較 {number}", en: "Comparison {number}" },
-    before: { ja: "変更前", en: "Before" },
-    after: { ja: "変更後", en: "After" },
-    diff_legend: { ja: "黄色: 変更　赤: 削除　緑: 追加", en: "Yellow: changed  Red: deleted  Green: added" },
-    row_count: { ja: "{count}行", en: "{count} row{suffix}" },
-    result_rows: { ja: "{count} 行", en: "{count} row{suffix}" },
-    affected_rows: { ja: "{count} 行に影響", en: "{count} row{suffix} affected" },
-    affected_unknown: { ja: "影響行数を取得できません", en: "Affected row count unavailable" },
-    retrieved_rows: { ja: "{count}行を取得", en: "{count} row{suffix} retrieved" },
-    log_item: { ja: "{number}件目", en: "Statement {number}" },
-    truncated: { ja: "上限で打ち切り", en: "Truncated at limit" },
-    no_results_title: { ja: "結果はまだありません", en: "No results yet" },
-    no_results_help: { ja: "F5 で実行 / ツリーのテーブルをダブルクリック", en: "Press F5 to run / double-click a table in the tree" },
-    cancel: { ja: "キャンセル", en: "Cancel" },
-    close: { ja: "閉じる", en: "Close" },
-    pending_stop: { ja: "停止要求中", en: "Stop requested" },
-    state_unknown: { ja: "接続またはトランザクションの状態を確認できません", en: "Connection or transaction state could not be verified" },
-    recent_files: { ja: "最近使ったファイル", en: "Recent files" },
-    params: { ja: "パラメータ", en: "Parameters" },
-    begin: { ja: "開始", en: "Begin" },
-    commit: { ja: "コミット", en: "Commit" },
-    rollback: { ja: "ロールバック", en: "Rollback" },
-    uncommitted: { ja: "未コミット", en: "Uncommitted" },
-    transaction_unknown: { ja: "接続状態不明", en: "Connection state unknown" },
-    format: { ja: "整形", en: "Format" },
-    copy: { ja: "コピー", en: "Copy" },
-    copy_result_warning: { ja: "結果をコピーしましたが、結果の警告を確認してください", en: "Copied the result; check its warnings." },
-    export_result_warning: { ja: "Excelに出力しましたが、結果の警告を確認してください: {path}", en: "Exported to Excel; check the result warnings: {path}" },
-    export_text_clipped: { ja: "Excelに出力しましたが、長い値または列名を切り詰めました: {path}", en: "Exported to Excel, but long values or column names were truncated: {path}" },
-    export_text_clipped_with_warnings: { ja: "Excelに出力しましたが、長い値または列名を切り詰めました。結果・数値の警告も確認してください: {path}", en: "Exported to Excel, but long values or column names were truncated. Also check result and numeric warnings: {path}" },
-    before_capture: { ja: "比較前を記録", en: "Capture before" },
-    after_capture: { ja: "比較後を追加", en: "Add after" },
-    compare_keys: { ja: "比較キーの選択", en: "Select comparison keys" },
-    compare_keys_help: { ja: "行を一意に識別する列を選んでください。複数選択できます。", en: "Select columns that uniquely identify each row. You can select multiple columns." },
-    sort_column: { ja: "並べ替え列", en: "Sort column" },
-    sort_choose: { ja: "選択してください", en: "Select a column" },
-    sort_ascending: { ja: "昇順", en: "Ascending" },
-    sort_descending: { ja: "降順", en: "Descending" },
-    sort_local_help: { ja: "画面上で並べ替えます。文字列は文字コード順で、DBの照合順序とは異なる場合があります。", en: "Sorted in the display. Text uses UTF-16 code-unit order, which may differ from the database collation." },
-    sort_ambiguous: { ja: "追加・削除などで前後の順序を一意に決められません。並べ替え列を選択してください。", en: "The relative order of added or deleted rows is ambiguous. Select a sort column." },
-    add_comparison: { ja: "比較を追加", en: "Add comparison" },
-    export_evidence: { ja: "比較エビデンスの出力", en: "Export comparison evidence" },
-    separate_sheets: { ja: "SELECTごとにシートを分ける", en: "Use a separate sheet for each SELECT" },
-    combined_sheet: { ja: "1シートに縦に並べる", en: "Stack all results in one sheet" },
-    clear_evidence: { ja: "記録を消去", en: "Clear comparisons" },
-    export_excel: { ja: "Excel出力", en: "Export to Excel" },
-    parameter_help: { ja: "SQL中の :名前 に値を渡します。値はSQLに文字列として埋め込まず、DBへ安全にバインドされます。", en: "Values for :name parameters are bound to the database instead of being inserted into SQL text." },
-    parameter_auto: { ja: "次回から同じ値で確認なしに実行する", en: "Reuse these values without prompting" },
-    run: { ja: "実行", en: "Run" },
-    name: { ja: "名前", en: "Name" },
-    kind: { ja: "種類", en: "Type" },
-    host: { ja: "ホスト", en: "Host" },
-    port: { ja: "ポート", en: "Port" },
-    database: { ja: "データベース", en: "Database" },
-    file_path: { ja: "ファイルパス", en: "File path" },
-    odbc_string: { ja: "ODBC接続文字列", en: "ODBC connection string" },
-    username: { ja: "ユーザー", en: "User" },
-    password: { ja: "パスワード", en: "Password" },
-    password_saved: { ja: "保存済みなら空欄のまま", en: "Leave blank to use saved password" },
-    password_help: { ja: "パスワードはWindows資格情報に保存され、設定ファイルには書き込まれません。", en: "Passwords are stored in Windows Credential Manager, not in the configuration file." },
-    read_only: { ja: "読み取り専用（更新系SQLを拒否）", en: "Read-only (reject modifying SQL)" },
-    uncommitted_title: { ja: "未コミットのトランザクション", en: "Uncommitted transactions" },
-    uncommitted_help: { ja: "終了すると、未コミットの変更は失われます。終了しますか？", en: "Uncommitted changes will be lost if you exit. Exit now?" },
-    unknown_close_title: { ja: "接続またはトランザクションの状態が不明です", en: "Connection or transaction state is unknown" },
-    unknown_close_help: { ja: "SQLの結果は確定していません。終了すると未コミットの変更が失われる可能性があります。終了しますか？", en: "The SQL outcome is unknown. Exiting may discard uncommitted changes. Exit now?" },
-    confirm_disconnect_unknown: { ja: "SQLの結果と接続状態が不明です。切断すると未コミットの変更が失われる可能性があります。切断しますか？", en: "The SQL outcome and connection state are unknown. Disconnecting may discard uncommitted changes. Disconnect?" },
-    disconnect_unknown_error: { ja: "接続の切断を確認できません。状態を確認してください", en: "Could not confirm disconnection. Check the connection state." },
-    delete_unknown_error: { ja: "接続の削除を確認できません。状態を確認してください", en: "Could not confirm deletion. Check the connection state." },
-    confirm_delete_unknown: { ja: "接続「{name}」のSQLの結果と接続状態が不明です。削除すると未コミットの変更が失われる可能性があります。削除しますか？", en: "The SQL outcome and state of connection “{name}” are unknown. Deleting it may discard uncommitted changes. Delete it?" },
-    confirm_disconnect_tx: { ja: "未コミットの変更があります。切断すると破棄されます。切断しますか？", en: "There are uncommitted changes. Disconnecting will discard them. Disconnect?" },
-    confirm_delete_tx: { ja: "接続「{name}」には未コミットの変更があります。削除すると変更は破棄されます。削除しますか？", en: "Connection “{name}” has uncommitted changes. Deleting it will discard them. Delete it?" },
-    confirm_delete_connection: { ja: "接続「{name}」を削除しますか？", en: "Delete connection “{name}”?" },
-    connection_confirm_title: { ja: "接続の確認", en: "Confirm connection action" },
-    continue: { ja: "続行", en: "Continue" },
-    exit: { ja: "終了", en: "Exit" },
-    search_objects: { ja: "オブジェクトを検索…", en: "Search objects…" },
-    editor_hint: { ja: "SQLを入力…  F5: すべて実行 / Ctrl+Enter: 選択範囲またはカーソル位置の1文 / Ctrl+Space: 補完", en: "Enter SQL… F5: Run all / Ctrl+Enter: Run selection or statement / Ctrl+Space: Complete" },
-    theme: { ja: "テーマ切替", en: "Toggle theme" },
-    excel_current: { ja: "表示中の結果をExcelに出力", en: "Export current result to Excel" },
-    excel_all: { ja: "全タブの結果をExcelに出力", en: "Export all results to Excel" },
-    excel_comparison: { ja: "比較エビデンスをExcelに出力", en: "Export comparison evidence to Excel" },
-  };
-  const exactEnglish = {
-    "CA証明書を読み込めません。PEMファイルのパス、形式、読み取り権限を確認してください。": "Could not load the CA certificate. Check the PEM file path, format, and read permissions.",
-    "TLS接続または証明書検証に失敗しました。サーバーのTLS設定、CA証明書、ホスト名、有効期限を確認してください。": "TLS or certificate verification failed. Check server TLS settings, the CA certificate, host name, and expiry.",
-    "準備完了": "Ready",
-    "この版のAccess・Oracle・ODBC接続にはWindows版が必要です": "Access, Oracle, and ODBC connections in this release require the Windows app.",
-    "macOSでSQL Serverに接続するにはSQL Server認証のユーザー名を入力してください": "Enter a SQL Server authentication username to connect on macOS.",
-    "貼り付けはCmd+Vを使ってください": "Use Cmd+V to paste.",
-    "未接続": "Disconnected",
-    "（未接続）": " (disconnected)",
-    "切断しました": "Disconnected",
-    "接続先を選択": "Select a connection",
-    "読み込み中…": "Loading…",
-    "（なし）": "(None)",
-    "主キー不明": "Primary key unavailable",
-    "読取専用": "Read-only",
-    "接続がありません。右上の＋から追加してください。": "No connections. Use the plus button to add one.",
-    "テーブル": "Tables",
-    "ビュー": "Views",
-    "プロシージャ": "Procedures",
-    "関数": "Functions",
-    "インデックス": "Indexes",
-    "キーワード": "Keyword",
-    "列": "Column",
-    "更新": "Refresh",
-    "更新しました": "Refreshed",
-    "更新しました。別の接続での変更は反映まで時間がかかる場合があります。": "Refreshed. Changes made by another connection may take time to appear.",
-    "切断": "Disconnect",
-    "接続": "Connect",
-    "新しいクエリ": "New query",
-    "接続設定を編集…": "Edit connection…",
-    "接続を削除": "Delete connection",
-    "SELECT 100件を開く": "Open SELECT for 100 rows",
-    "名前をエディタに挿入": "Insert name into editor",
-    "列名をエディタに挿入": "Insert column name into editor",
-    "列名をコピー": "Copy column names",
-    "列名をコピーしました": "Column names copied",
-    "コピーしました": "Copied",
-    "DDLを新しいタブで表示": "Open DDL in a new tab",
-    "SQL実行中の接続は切断できません": "A connection cannot be disconnected while its SQL is running.",
-    "SQL実行中の接続は削除できません": "A connection cannot be deleted while its SQL is running.",
-    "Accessの識別子に閉じ角括弧が含まれるためSQLを生成できません。": "Cannot generate SQL for an Access identifier containing a closing square bracket.",
-    "主キー情報を取得できないためDDLを表示できません。接続とドライバーを確認し、テーブルを更新してください。": "Cannot show DDL without primary key metadata. Check the connection and driver, then refresh the table.",
-    "複合主キーの列順を取得できないためDDLを表示できません。テーブルを更新してください。": "Cannot show DDL without the column order of the composite primary key. Refresh the table.",
-    "閉じる": "Close",
-    "閉じたタブはありません": "No closed tabs",
-    "履歴はありません": "No recent files",
-    "このクエリの接続先": "Connection for this query",
-    "文字コードを選択": "Choose encoding",
-    "ファイルが変更されました": "File changed",
-    "外部で更新されたファイルをどうしますか？": "This file changed outside VeqSQL. What would you like to do?",
-    "上書き": "Overwrite",
-    "別名で保存": "Save as",
-    "キャンセル": "Cancel",
-    "実行": "Run",
-    "保存": "Save",
-    "ファイル操作はアプリ版で利用できます": "File operations are available in the desktop app.",
-    "保存中のファイルは開けません": "This file is being saved and cannot be opened.",
-    "このタブは保存中です": "This tab is being saved.",
-    "保存先は別のタブですでに開かれています": "The destination is already open in another tab.",
-    "読み込み中のファイルには保存できません": "This file cannot be saved while it is loading.",
-    "保存先のファイルは別のタブで保存中です": "Another tab is saving the destination file.",
-    "タブ保存先を利用できません": "The workspace could not be accessed.",
-    "SQL実行中のタブは閉じられません": "A tab cannot be closed while its SQL is running.",
-    "保存中のタブは閉じられません": "A tab cannot be closed while it is being saved.",
-    "文字列": "Text",
-    "整数": "Integer",
-    "小数": "Decimal",
-    "日付": "Date",
-    "日時": "Date and time",
-    "真偽": "Boolean",
-    "すべて": "All statements",
-    "選択範囲": "Selection",
-    "カーソル位置の1文": "Statement at cursor",
-    "更新内容の確認待ち": "Waiting for confirmation of database changes",
-    "更新を取り消しました。DBへの反映は行っていません": "The change was canceled before it was applied.",
-    "対象は0件です。DBへの反映は行っていません": "There are no target rows. No changes were applied.",
-    "確認した内容を反映中…": "Applying the reviewed changes…",
-    "SQL・パラメーター・接続先が変わったため反映を中止しました。もう一度実行して確認してください": "The SQL, parameters, or connection changed. Run it again and review the changes.",
-    "元の接続先でSQLを実行しましたが、接続先が変更されたため結果を表示しません": "SQL ran on the original connection. Its results are hidden because the connection changed.",
-    "不明": "Unknown",
-    "複数DB結合": "Cross-database query",
-    "新規追加": "New rows",
-    "削除対象のキー（先頭50行・50列まで）": "Keys to delete (first 50 rows and columns)",
-    "反映する内容（先頭50行・50列まで）": "Changes to apply (first 50 rows and columns)",
-    "対象行はありません": "No target rows",
-    "実行計画": "Execution plan",
-    "この接続先の実行計画にはまだ対応していません": "Execution plans are unavailable for this connection.",
-    "分析するSELECTを1文だけ選択してください": "Select a single SELECT statement to analyze.",
-    "取得不可": "Unavailable",
-    "大きな整数は精度が失われた可能性があります。SQLで文字列に変換して再実行してください。": "Large integers may have lost precision. Convert them to text in SQL and rerun.",
-    "NaN・無限大などの数値を正しく取得できませんでした。SQLで文字列に変換して再実行してください。": "NaN or infinity could not be retrieved accurately. Convert these values to text in SQL and rerun.",
-    "実行中は比較前をクリアできません": "The baseline cannot be cleared while SQL is running.",
-    "このタブの比較前をクリアしました": "Cleared this tab’s baseline.",
-    "反映には切り詰め・精度不明のない1～5,000行の結果を使用してください": "To apply results, use 1–5,000 rows with complete values and verified precision.",
-    "結果が変更されたため反映を中止しました": "The result changed. No changes were applied.",
-    "書き込み可能でトランザクション未開始の接続を開いてください": "Open a writable connection without an active transaction.",
-    "反映先で別の処理が実行中です": "Another operation is running on the target connection.",
-    "DB反映結果": "Database change results",
-    "反映を中止しました。実行ログとトランザクション状態を確認してください": "The apply operation stopped. Check the log and transaction state.",
-    "反映は未コミットです。確認後、コミットまたはロールバックしてください": "Changes are uncommitted. Review them, then commit or roll back.",
-    "反映結果を確認できません。接続とDBの内容を確認してください": "Could not verify the outcome. Check the connection and the database.",
-    "比較前後の列が異なります。比較前をクリアしてください": "The result columns differ. Clear the baseline.",
-    "比較結果は合計100万行までです": "Comparison results are limited to one million rows in total.",
-    "比較前の記録が上限を超えました。比較前をクリアしてください": "The baseline limit was exceeded. Clear the baseline.",
-    "比較前を記録しました。同じSQLを次回実行したときに比較します": "Baseline saved. Run the same SQL again to compare.",
-    "実行した結果の前回値と今回値を比較しました": "Compared the previous and current results.",
-    "比較キーを1列以上選択してください": "Select at least one comparison key column.",
-    "先に比較前と比較後の結果を記録してください": "Record the before and after results first.",
-    "比較結果の記録を消去しました": "Cleared recorded comparisons.",
-    "結果をコピーしましたが、数値の精度を確認してください": "Results copied. Check the numeric precision warnings.",
-    "結果をコピーしました（TSV）": "Results copied as TSV.",
-    "読み取り専用です。編集するには別名で保存してください": "This file is read-only. Save a copy to edit it.",
-    "編集中のため整形結果を適用しませんでした": "The editor changed before formatting completed.",
-    "選択範囲を整形しました": "Formatted selection.",
-    "SQLを整形しました": "Formatted SQL.",
-    "コメントを解除しました": "Uncommented selection.",
-    "コメントにしました": "Commented selection.",
-    "ブロックコメントにする範囲を選択してください": "Select text to toggle a block comment.",
-    "選択範囲のSQLだけを実行": "Run selected SQL",
-    "カーソル位置の1文だけを実行": "Run statement at cursor",
-    "実行計画を表示": "Show execution plan",
-    "すべて実行": "Run all",
-    "選択範囲を整形": "Format selection",
-    "SQLを整形": "Format SQL",
-    "行コメントの切替  --": "Toggle line comment  --",
-    "ブロックコメントの切替  /* */": "Toggle block comment  /* */",
-    "切り取り": "Cut",
-    "コピー": "Copy",
-    "貼り付け": "Paste",
-    "すべて選択": "Select all",
-    "貼り付けはCtrl+Vを使ってください": "Use Ctrl+V to paste.",
-    "接続設定の保存中です": "Saving connection settings.",
-    "SQL実行中は終了できません。実行が終わってから終了してください": "Wait for SQL execution to finish before exiting.",
-    "ファイル保存中は終了できません。保存が終わってから終了してください": "Wait for file saving to finish before exiting.",
-    "読み込める .sql または .txt ファイルがありません": "No supported .sql or .txt files were found.",
-    "ファイルの保存処理を完了できません。保存先の内容を確認してください": "File saving did not complete. Check the destination.",
-    "ファイルの読み込み処理を完了できません": "Could not finish reading the file.",
-    "ファイルのアクセス状態を取得できません": "Could not check file access.",
-    "ファイルの操作状態を取得できません": "Could not check the file operation state.",
-    "ファイル名がありません": "The file name is missing.",
-    "ファイルパスを取得できません": "Could not get the file path.",
-    "選択されていないファイルにはアクセスできません": "Select the file before accessing it.",
-    "ファイルの更新日時を記録できません": "Could not record the file modification time.",
-    "ファイルの更新状態を記録できません": "Could not record the file version.",
-    "最近使ったファイルを取得できません": "Could not retrieve recent files.",
-    "履歴が見つかりません": "The recent file entry is missing.",
-    "履歴が更新されました。もう一度選択してください": "Recent files changed. Choose the file again.",
-    "ファイル数が上限を超えました": "Too many files were selected.",
-    "ファイルの種類が不正です": "Unsupported file type.",
-    "接続設定が見つかりません": "Connection settings were not found.",
-    "DBへの停止要求が失敗しました。SQLの結果と接続状態は不明です。DB側を確認してください": "Database cancellation failed. The SQL outcome and connection state are unknown. Check the database.",
-    "保存先フォルダーがありません": "The destination folder does not exist.",
-    "結果の分割転送が混雑しているため一括転送します": "The result transfer queue is full. Sending this result in one transfer.",
-    "停止要求により結合結果を破棄しました": "Cross-database results were discarded after cancellation.",
-    "反映プランの期限が切れたか、結果を確認できません": "The apply plan expired or its result could not be verified.",
-    "反映先・確認件数が一致しないかプレビューの有効期限が切れました。再確認してください": "The target or confirmed count changed, or the preview expired. Review the changes again.",
-    "SQLの実行が停止されました": "SQL execution was stopped.",
-    "読み取り専用接続のため、更新系SQLは実行できません。": "Statements that modify data are unavailable on a read-only connection.",
-    "補完候補を取得できませんでした": "Could not retrieve completion suggestions",
-    "補完用のスキーマを更新できませんでした": "Could not refresh the schema for completion",
-    "実行準備中": "Preparing execution",
-    "接続中": "Connecting",
-    "接続中…": "Connecting…",
-    "SQL実行・結果待ち": "Executing or waiting for results",
-    "結果を表示中": "Displaying results",
-    "結果を分割受信中": "Receiving results in batches",
-    "SQLは実行されましたが結果を受信できませんでした。更新やトランザクションの状態を確認してから操作してください": "SQL was executed, but its results could not be received. Check updates and transaction state before proceeding.",
-    "停止要求中": "Stop requested",
-    "停止要求に失敗しました。SQLの終了を待っています": "The stop request failed. Waiting for the SQL to finish.",
-    "停止を要求しました。処理中の呼び出しが終了するまで待っています": "Stop requested. Waiting for the current call to finish.",
-    "現在のSQLは停止できません。終了後に後続SQLを中止します": "The current SQL cannot be stopped. Remaining statements will be skipped after it finishes.",
-    "DB側の停止には非対応です。各SQLの結果とトランザクション状態をログで確認してください": "Database-side cancellation is not supported. Check the log for each SQL result and transaction state.",
-    "このDBの停止要求にはまだ対応していません": "Stopping SQL is not yet supported for this database.",
-    "停止できるSQLは実行されていません": "There is no SQL execution available to stop.",
-    "別のSQLが実行中のため、この停止要求は送りません": "A different SQL execution is running, so this stop request was not sent.",
-    "接続が使用中のためSQLを実行できません。処理の完了後に再試行してください": "The connection is busy. Retry the SQL after the current operation finishes.",
-    "接続が使用中のためトランザクションを操作できません。処理の完了後に再試行してください": "The connection is busy. Retry the transaction operation after the current operation finishes.",
-    "接続が使用中です。処理の終了後に切断してから設定を変更してください": "The connection is busy. Wait for the operation to finish and disconnect before changing its settings.",
-    "接続中は設定を変更できません。トランザクションを処理して切断してから再試行してください": "Settings cannot be changed while connected. Complete the transaction and disconnect before retrying.",
-    "接続設定の保存と資格情報の復元に失敗しました。接続設定と資格情報を確認してください": "Saving the connection settings and restoring the credential failed. Check the connection settings and credential.",
-    "SQL実行中の接続ではトランザクションを操作できません": "Transaction operations are unavailable while SQL is running on this connection.",
-    "取得上限で打ち切られた結果は比較できません。実行結果の警告を確認してください": "Truncated results cannot be compared. Check the warnings in the execution results.",
-    "比較できるSELECT結果がありません": "There are no SELECT results to compare.",
-    "SQLエラー: 比較ではMySQL・MariaDBの実行可能コメントを含むSQLを再実行できません": "SQL error: Comparison cannot rerun SQL containing MySQL or MariaDB executable comments.",
-    "SQLエラー: 比較ではロックを取得するSELECTを再実行できません": "SQL error: Comparison cannot rerun a SELECT that explicitly acquires locks.",
-    "SQLエラー: 比較ではシーケンスを変更する可能性のあるSELECTを再実行できません": "SQL error: Comparison cannot rerun a SELECT that may change a sequence.",
-    "SQLエラー: 比較ではPostgreSQLの文字列解釈が曖昧なSQLを再実行できません": "SQL error: Comparison cannot rerun SQL whose PostgreSQL string interpretation is ambiguous.",
-    "比較結果を並べ替え中…": "Sorting comparison results…",
-    "SQLエラー: PostgreSQLの文字列解釈が曖昧なため実行できません。ドル引用などを使用してください。": "SQL error: PostgreSQL string interpretation is ambiguous. Use dollar quoting or another unambiguous form.",
-    "SQLエラー: 比較ではロックヒントを含む可能性があるSQLを再実行できません。識別子の場合は角括弧で囲んでください": "SQL error: Comparison cannot rerun SQL that may contain a locking hint. Enclose identifiers in square brackets.",
-    "切り詰めまたは精度不明の結果は比較できません": "Truncated results or results with uncertain precision cannot be compared.",
-    "結果または接続先が変更されたため比較を中止しました": "Comparison was canceled because the result or connection changed.",
-    "SELECTの再実行が完了しなかったため比較を中止しました。実行結果と接続状態を確認してください": "Comparison was canceled because the SELECT rerun did not complete. Check the execution results and connection state.",
-    "比較前後の列または結果を確認できません": "The columns or results before and after could not be verified.",
-    "比較キーの選択をキャンセルしました": "Comparison key selection was canceled.",
-    "比較結果の合計は100万行までです": "Comparison results are limited to one million rows in total.",
-    "比較結果を作成しました": "Comparison results created.",
-    "比較キーが重複しています": "Comparison keys are duplicated.",
-    "比較キーが重複しています。一意になる列を選択してください": "Comparison keys are duplicated. Select columns that uniquely identify each row.",
-    "比較キー列を正しく選択してください": "Select valid comparison key columns.",
-    "比較前後の列名または列順が一致しません": "Column names or order differ between the results.",
-    "結果の列数と行の値の数が一致しません": "The number of values in a row does not match the result columns.",
-    "バイナリ値は内容を比較できません": "Binary values cannot be compared by content.",
-    "非有限数は比較できません": "Non-finite numbers cannot be compared.",
-    "Excelのセル文字数上限を超える値があるため、比較エビデンスを正確に出力できません": "Comparison evidence cannot be exported accurately because a value or column name exceeds Excel's cell text limit.",
-    "Excelに出力できる行数の合計は100万行までです": "Excel exports are limited to one million rows in total.",
-    "出力できる行数の合計は100万行までです": "Exports are limited to one million rows in total.",
-    "列数がExcelの上限を超えています": "The number of columns exceeds Excel's limit.",
-    "出力できる結果がありません": "There are no results to export.",
-    "停止を要求しました。SQLの終了と接続状態の確認を待っています": "Stop requested. Waiting for SQL to finish and connection state to be checked.",
-    "接続またはトランザクション状態を確認できず、後続のSQLを中止しました": "Connection or transaction state could not be verified. Remaining SQL was stopped.",
-    "PostgreSQLの停止後はSQLの結果を確認し、接続を切断して再接続してください": "After requesting PostgreSQL cancellation, check the SQL outcome, then disconnect and reconnect.",
-    "トランザクションエラー: 停止要求後の接続状態が不明です。接続を切断して再接続してください": "Transaction error: The connection state is unknown after the stop request. Disconnect and reconnect.",
-    "接続状態が不明です。SQLの結果を確認し、ロールバックまたは手動で切断してください": "Connection state is unknown. Check the SQL outcome, then roll back or disconnect manually.",
-    "接続の強制終了を要求しました。SQLと接続の結果は不明です": "Force close was requested. The SQL outcome and connection state are unknown.",
-    "接続の強制終了を要求しました。SQLや更新の結果は不明です。DB側を確認し、接続を切断してから必要に応じて再接続してください": "Force close was requested. The outcome of SQL and updates is unknown. Check the database, then disconnect and reconnect if necessary.",
-    "強制終了の確認中にSQLが終了しました。結果を確認してください": "SQL finished while confirmation was open. Check the outcome.",
-    "終了対象が不正です": "The connection selected for force close is invalid.",
-    "実行中のSQLが見つかりません": "The SQL execution could not be found.",
-    "別のSQLが実行中のため終了要求を送りません": "A different SQL execution is running, so the force close request was not sent.",
-    "先にSQLの停止を要求してください": "Request SQL cancellation before force closing the connection.",
-    "強制終了は既に要求されています": "Force close has already been requested.",
-    "この接続では緊急終了を利用できません": "Force close is unavailable for this connection.",
-    "取込先が変わりました。再度停止対象を確認してください": "The source being copied has changed. Check the connection before trying again.",
-    "緊急終了の要求に失敗しました。SQLと接続の状態は不明です": "The force close request failed. The SQL outcome and connection state are unknown.",
-    "停止が完了しました。実行結果ログとトランザクション状態を確認してください": "The stop completed. Check the execution log and transaction state.",
-    "停止要求後にSQLが終了しました。実行結果ログとトランザクション状態を確認してください": "SQL finished after the stop request. Check the execution log and transaction state.",
-    "処理の結果を確認できません。DB側の状態と接続状態を確認してください": "The operation outcome is unknown. Check the database and connection state.",
-    "停止要求後のSQLの結果を確認できません。更新結果と接続状態を確認してください": "The SQL outcome after the stop request is unknown. Check the updates and connection state.",
-    "トランザクションエラー: ODBCのコミット結果を確認できません。DB側の状態を確認してください": "Transaction error: The ODBC commit outcome is unknown. Check the database state.",
-    "トランザクションエラー: ODBCのロールバック結果を確認できません。DB側の状態を確認してください": "Transaction error: The ODBC rollback outcome is unknown. Check the database state.",
-    "トランザクションエラー: ロールバックできるトランザクションを確認できません。SQLの結果をDB側で確認し、必要に応じて接続を切断して再接続してください": "Transaction error: No transaction available for rollback could be confirmed. Check the SQL outcome on the database, then disconnect and reconnect if necessary.",
-    "トランザクションエラー: トランザクションを操作できません。接続状態を確認してください": "Transaction error: The transaction operation could not be performed. Check the connection state.",
-    "トランザクションエラー: コミットは応答されましたが、ODBCの自動コミット設定を復元できません。接続状態を確認してください": "Transaction error: The commit was acknowledged, but ODBC autocommit could not be restored. Check the connection state.",
-    "トランザクションエラー: ロールバックは応答されましたが、ODBCの自動コミット設定を復元できません。接続状態を確認してください": "Transaction error: The rollback was acknowledged, but ODBC autocommit could not be restored. Check the connection state.",
-    "トランザクションを開始しました": "Transaction started",
-    "コミットしました": "Committed",
-    "ロールバックしました": "Rolled back",
-    "エラーが発生しました": "An error occurred",
-    "接続先を選択してください": "Select a connection",
-    "ODBCワーカーが見つかりません。アプリを再インストールしてください": "The ODBC worker was not found. Reinstall the application.",
-    "ODBCワーカーの場所を確認できません": "The ODBC worker location could not be determined.",
-    "セルの文字数上限により値が切り詰められました": "A value was truncated at the cell character limit.",
-    "Oracleの結果は文字が置換または欠落している可能性があります。比較エビデンスには使用できません": "Oracle results may contain substituted or missing characters and cannot be used as comparison evidence.",
-    "クリップボードにコピーできませんでした": "Could not copy to the clipboard.",
-    "コピー後に編集内容または選択が変わったため切り取りを中止しました": "Cut was canceled because the editor or selection changed after copying.",
-    "Error: Oracleの結果は文字が置換または欠落している可能性があります。比較エビデンスには使用できません": "Oracle results may contain substituted or missing characters and cannot be used as comparison evidence.",
-    "出力エラー: Oracleの結果は文字が置換または欠落している可能性があります。比較エビデンスには使用できません": "Export error: Oracle results may contain substituted or missing characters and cannot be used as comparison evidence.",
-    "複数の接続先は順に取り込むため、同一時点のデータとは限りません。": "Sources are copied sequentially, so their data may not represent the same point in time.",
-    "検索にはSQLiteの型と照合順序が適用され、接続元の結果と異なる場合があります。": "SQLite type and collation rules apply; results may differ from the source databases.",
-    "高精度数値は文字列として取り込みました。比較・並び順・演算はSQLiteの規則に従い、元DBの数値演算と異なる場合があります。": "High-precision numbers were copied as text. Comparisons, ordering, and arithmetic follow SQLite rules and may differ from the source database.",
-    "複数DB結合の実行計画には対応していません": "Execution plans are not supported for cross-database queries.",
-    "複数DB結合では比較実行を利用できません": "Result comparison is not available for cross-database queries.",
-    "選択中の接続をSQLに含めてください": "Include the selected connection in the SQL.",
-    "複数DB結合の接続先をすべて接続してください": "Connect all sources before running a cross-database query.",
-    "接続状態が不明の接続を含むため結合できません": "A source connection has an unknown state, so the query cannot run.",
-    "複数DB結合はアプリ版で利用できます": "Cross-database queries are available in the desktop app.",
-    "トランザクション操作中はSQLを実行できません": "SQL cannot run while a transaction operation is in progress",
-    "同じ接続で別のSQLが実行中です": "Another SQL operation is running on this connection",
-    "実行するSQLがありません": "There is no SQL to run",
-    "実行をキャンセルしました": "Execution was canceled",
-    "接続先が変更されたため実行を中止しました": "Execution stopped because the connection changed",
-    "実行中…": "Running…",
-    "コピー用データを作成中…": "Preparing data for copying…",
-    "結果が変更されたため比較を中止しました。再度選択してください": "The result changed, so comparison was canceled. Select it again.",
-    "接続テストはアプリ版で利用できます": "Connection testing is available in the desktop app",
-    "接続を確認しています…": "Testing connection…",
-    "接続できました": "Connection successful",
-    "接続できませんでした。接続先と認証情報を確認してください": "Connection failed. Check the connection and credentials.",
-    "接続設定を保存しました": "Connection settings saved",
-    "ファイル選択はアプリ版で利用できます": "File selection is available in the desktop app.",
-    "Accessの .accdb または .mdb ファイルを指定してください": "Select an Access .accdb or .mdb file.",
-    "このAccessドライバーではファイルパスにセミコロン、波括弧、前後の空白を使用できません": "This Access driver cannot use semicolons, braces, or leading or trailing spaces in the file path.",
-    "Oracle ODBCドライバーを指定してください": "Select an installed Oracle ODBC driver.",
-    "tnsnames.oraと接続名を指定してください": "Select tnsnames.ora and enter a network service name.",
-    "Oracleのホスト、ポート、サービス名を確認してください": "Check the Oracle host, port, and service name.",
-    "Oracleの接続方式を選択してください": "Select an Oracle connection method.",
-    "tnsnames.ora: tnsnames.oraを指定してください": "tnsnames.ora: Select a tnsnames.ora file.",
-    "tnsnames.ora: ファイルを開けません": "tnsnames.ora: Cannot open the file.",
-    "tnsnames.ora: ファイルを読めません": "tnsnames.ora: Cannot read the file.",
-    "tnsnames.ora: ファイルが1 MiBを超えています": "tnsnames.ora: The file exceeds 1 MiB.",
-    "tnsnames.ora: UTF-8として読み取れません": "tnsnames.ora: The file is not valid UTF-8.",
-    "tnsnames.ora: 指定した接続名が見つかりません": "tnsnames.ora: The network service name was not found.",
-    "tnsnames.ora: IFILE等の参照または非対応の定義があります": "tnsnames.ora: IFILE references or unsupported definitions are present.",
-  };
+  const sources = typeof VeqSqlLocaleCatalogs !== "undefined" ? VeqSqlLocaleCatalogs :
+    (typeof require === "function" ? require("./locales/catalogs.js") : null);
+  if (!sources?.ja || !sources?.en) throw new Error("Missing base translation catalogs");
+  const messages = Object.fromEntries(Object.keys(sources.ja).map(key => [key, { ja: sources.ja[key], en: sources.en[key] }]));
+  const legacyKeys = new Map(Object.entries(messages).filter(([key]) => /^legacy_[0-9a-f]{12}$/.test(key)).map(([key, entry]) => [entry.ja, key]));
+
+  // Additional catalogs are registered atomically only after their complete
+  // key set and interpolation variables have been checked.
+  const additionalLanguages = new Set(["zh-CN", "ko", "es", "de", "fr", "ar", "pt-BR", "hi"]);
+  const catalogs = Object.create(null);
+  const parametersOf = text => [...new Set(
+    [...text.matchAll(/\{([A-Za-z_][A-Za-z_0-9]*)\}/g)].map(match => match[1])
+  )].sort().join(",");
+  function registerLocale(locale, source) {
+    if (!additionalLanguages.has(locale) || Object.hasOwn(catalogs, locale)) throw new Error("Unsupported or already registered language");
+    if (!source || typeof source !== "object" || Array.isArray(source)) throw new Error("Invalid translation catalog");
+    const keys = Object.keys(messages);
+    if (Object.keys(source).length !== keys.length || Object.keys(source).some(key => !Object.hasOwn(messages, key))) {
+      throw new Error("Incomplete translation catalog");
+    }
+    const catalog = Object.create(null);
+    for (const key of keys) {
+      const value = Object.hasOwn(source, key) ? source[key] : null;
+      if (typeof value !== "string" || !value.trim() || parametersOf(value) !== parametersOf(messages[key].en)) {
+        throw new Error(`Invalid translation: ${locale}/${key}`);
+      }
+      catalog[key] = value;
+    }
+    catalogs[locale] = Object.freeze(catalog);
+  }
+  function listLanguages() { return ["ja", "en", ...Object.keys(catalogs)]; }
+  function direction(locale = language) { return locale === "ar" ? "rtl" : "ltr"; }
+  function fileDialogLabels() {
+    return {sqlText:translate("file_filter_sql_text"), allFiles:translate("file_filter_all"), text:translate("file_filter_text")};
+  }
+  for (const [code, catalog] of Object.entries(sources)) {
+    if (code !== "ja" && code !== "en") registerLocale(code, catalog);
+  }
   let language = "ja";
   function setLanguage(value) {
-    if (value !== "ja" && value !== "en") throw new Error("Unsupported language");
+    if (value !== "ja" && value !== "en" && !Object.hasOwn(catalogs, value)) throw new Error("Unsupported language");
     language = value;
   }
   function translate(key, parameters = {}) {
-    const entry = messages[key];
-    if (!entry || !entry[language]) throw new Error(`Missing translation: ${key}`);
-    return entry[language].replace(/\{([A-Za-z_][A-Za-z_0-9]*)\}/g, (match, name) =>
-      Object.hasOwn(parameters, name) ? String(parameters[name]) : match);
+    const entry = Object.hasOwn(messages, key) ? messages[key] : null;
+    const value = Object.hasOwn(catalogs, language) ? catalogs[language][key] : entry?.[language];
+    if (typeof value !== "string" || !value.trim()) throw new Error(`Missing translation: ${key}`);
+    return value.replace(/\{([A-Za-z_][A-Za-z_0-9]*)\}/g, (match, name) => {
+      // These legacy row-count templates receive an English plural suffix.
+      // Other catalogs use a language-appropriate invariant form instead.
+      if (name === "suffix" && language !== "en" && ["row_count", "result_rows", "affected_rows", "retrieved_rows"].includes(key)) return "";
+      return Object.hasOwn(parameters, name) ? String(parameters[name]) : match;
+    });
   }
   function apply(root) {
     for (const el of root.querySelectorAll('[data-i18n]')) el.textContent = translate(el.dataset.i18n);
@@ -508,51 +66,195 @@ const SafeSqlI18n = (() => {
     for (const el of root.querySelectorAll('[data-i18n-aria]')) el.setAttribute('aria-label', translate(el.dataset.i18nAria));
   }
   function translateText(text) {
-    if (language !== "en" || typeof text !== "string") return text;
-    const odbcUnknown = /^処理の結果を確認できません（SQLSTATE: ([A-Z0-9]{5})）。DB側の状態と接続状態を確認してください$/.exec(text);
-    if (odbcUnknown) return `The operation outcome is unknown (SQLSTATE: ${odbcUnknown[1]}). Check the database and connection state.`;
-    if (Object.hasOwn(exactEnglish, text)) return exactEnglish[text];
-    for (const [prefix, translated] of [
-      ["Error: ", "Error: "], ["出力エラー: ", "Export error: "], ["SQLエラー: ", "SQL error: "],
-      ["トランザクションエラー: ", "Transaction error: "], ["反映前に中止: ", "Canceled before applying: "],
-      ["接続エラー: ", "Connection error: "],
-      ["この種類のDBは未対応、またはビルドで無効です: ", "Database type is unavailable in this build: "],
+    if (text === "Mutation target is not connected") return translate("federated_mutation_target_disconnected");
+    if (typeof text === "string") for (const [pattern,key] of [
+      [/^この種類のDBは未対応、またはビルドで無効です: PostgreSQL型 ([\s\S]+) は精度や意味を保持できないため結合用に取り込めません$/, "federated_postgres_type"],
+      [/^この種類のDBは未対応、またはビルドで無効です: MySQL型 ([\s\S]+) の結合には対応していません$/, "federated_mysql_type"],
+    ]) { const match=pattern.exec(text); if (match) return translate(key,{type:match[1]}); }
+    // Unsupported also covers operations such as SQLite view staging. Its
+    // native prefix describes a missing DB driver and is misleading here.
+    // Strip it only for exact, application-owned messages; unknown details
+    // must remain verbatim.
+    const unsupportedPrefix = "この種類のDBは未対応、またはビルドで無効です: ";
+    if (typeof text === "string" && text.startsWith(unsupportedPrefix)) {
+      const detail = text.slice(unsupportedPrefix.length);
+      const key = legacyKeys.get(detail);
+      if (["legacy_800000000129", "legacy_800000000131", "legacy_800000000132", "legacy_800000000133", "legacy_80000000013c", "legacy_800000000142", "legacy_800000000143", "legacy_800000000146", "legacy_800000000152", "legacy_800000000155"].includes(key)) {
+        return language === "ja" ? detail : translate(key);
+      }
+    }
+    if (text === "トランザクションエラー: The transaction state is unknown; reconnect before writing.") return translate("known_error_transaction", {detail:translate("mysql_tx_state_unknown")});
+    if (text === "トランザクションエラー: The transaction could not be verified; the statement was not executed.") return translate("known_error_transaction", {detail:translate("mysql_tx_start_unverified")});
+    if (language === "ja" || typeof text !== "string") return text;
+    if (text === "VEQSQLは保存した結果に予約された接続名です") return translate("saved_result_reserved");
+    const beforeApplyPrefix = "反映前に中止: ";
+    if (text.startsWith(beforeApplyPrefix)) {
+      const detail=text.slice(beforeApplyPrefix.length);
+      // Bound nested translation to one wrapper, including for untrusted diagnostics.
+      return translate("known_error_before_apply",{detail:detail.startsWith(beforeApplyPrefix)?detail:translateText(detail)});
+    }
+    for (const [message,key] of [
+      ["保存先のテーブル名が不正です","saved_result_invalid_name"],
+      ["完全な結果セットのみ保存できます","saved_result_complete_only"],
+      ["取得できなかった値を含む結果は保存できません","saved_result_incomplete"],
+      ["バイナリの内容を取得していないため、この結果は保存できません","saved_result_binary"],
+      ["同名のオブジェクトがあります。別の名前で保存してください","saved_result_existing_name"],
+      ["生成したSQLが50MBのファイル上限を超えています","result_sql_limit"],
+    ]) if (text === "SQLエラー: "+message) return translate("known_error_sql",{detail:translate(key)});
+    if (text === "トランザクションエラー: 試作接続の状態を確認できません") return translate("direct_connection_state_unknown");
+    for (const [prefix,key] of [
+      ["SQLエラー: 反映を中止し、全件ロールバックしました: ","apply_rollback_complete"],
+      ["トランザクションエラー: 反映を中止しましたがロールバックを確認できません。結果と接続状態を確認してください: ","apply_rollback_unknown"],
+    ]) if (text.startsWith(prefix)) return translate(key,{detail:text.slice(prefix.length)});
+    const missingApplyColumn = /^SQLエラー: 反映先に列 ([\s\S]+) がありません$/.exec(text);
+    if (missingApplyColumn) return translate("apply_column_missing",{name:missingApplyColumn[1]});
+    const accessStage = /^SQLエラー: (Accessの列型は精度を保って取り込めません|Accessの日時に秒未満があるか精度を確認できません|Access取込の行数または容量が上限を超えました|Access取込中に列情報が変わりました|Accessの値を正確に取り込めません)。接続状態を確認してください$/.exec(text);
+    if (accessStage) return translate("access_stage_connection_unknown", {reason:translate(legacyKeys.get(accessStage[1]))});
+    for (const [prefix,key] of [
+      ["接続エラー: SQLiteに接続できません: ","sqlite_connect_error"],
+      ["接続エラー: SQLiteの読み取り専用設定に失敗しました: ","sqlite_readonly_setup_error"],
+      ["接続エラー: SQLiteの停止設定に失敗しました: ","sqlite_cancel_setup_error"],
+      ["接続エラー: MySQLのバージョンを取得できません: ","mysql_version_error"],
+      ["接続エラー: SQL Serverに接続できません: ","mssql_connect_error"],
+      ["接続エラー: 通信設定に失敗しました: ","mssql_network_setup_error"],
+      ["SQLエラー: SQL Serverの操作に失敗しました: ","mssql_operation_error"],
+      ["接続エラー: 接続設定が不正です: ","sqlite_config_error"],
+      ["出力エラー: Excel出力に失敗しました: ","excel_export_error"],
+      ["SQLエラー: 保存した結果のSQLite操作に失敗しました: ","saved_results_db_error"],
+    ]) if (text.startsWith(prefix)) return translate(key,{detail:text.slice(prefix.length)});
+    const odbcExecution = /^SQLエラー: ODBCのSQL実行または結果取得に失敗しました(?: \(SQLSTATE: ([A-Z0-9]{5})\))?$/.exec(text);
+    if (odbcExecution) return odbcExecution[1] ? translate("odbc_execution_error_state",{state:odbcExecution[1]}) : translate("odbc_execution_error");
+    const sqliteType = /^SQLエラー: SQLite値の型 ([\s\S]+) は結合用に取り込めません$/.exec(text);
+    if (sqliteType) return translate("known_error_sql", {detail:translate("federated_sqlite_type",{type:sqliteType[1]})});
+    const sessionSetup = /^接続エラー: (PostgreSQL|MySQL)のセッション設定に失敗しました: ([\s\S]*)$/.exec(text);
+    if (sessionSetup) return translate("db_session_setup_error", {database:sessionSetup[1],detail:sessionSetup[2]});
+    const readOnlySetupPrefix = "接続エラー: 読み取り専用の設定に失敗しました: ";
+    if (text.startsWith(readOnlySetupPrefix)) return translate("db_readonly_setup_error", {detail:text.slice(readOnlySetupPrefix.length)});
+    const parseErrorPrefix = "SQLエラー: SQLを解析できません: ";
+    if (text.startsWith(parseErrorPrefix)) return translate("sql_parse_error_detail", {detail:text.slice(parseErrorPrefix.length)});
+    const chooseTarget = /^更新先の接続「([\s\S]*)」を選択して実行してください。コミット・ロールバックは更新先の接続で行います。$/.exec(text);
+    if (chooseTarget) return translate("federated_choose_target", {name:chooseTarget[1]});
+    const missingParameter = /^SQLエラー: パラメータ :(.+) の値が指定されていません$/s.exec(text);
+    if (missingParameter) return translate("parameter_value_missing", {name:missingParameter[1]});
+    const invalidParameter = /^SQLエラー: :([\s\S]+) は(整数|数値|真偽値|日付\(YYYY-MM-DD\)|日時\(YYYY-MM-DD HH:MM:SS\))として正しくありません$/.exec(text);
+    if (invalidParameter) {
+      const typeKeys={"整数":"legacy_67e2bb6ef67b","数値":"param_type_number","真偽値":"legacy_a2e91c68f659","日付(YYYY-MM-DD)":"legacy_666819e1782e","日時(YYYY-MM-DD HH:MM:SS)":"legacy_11b74db9d1db"};
+      const format = invalidParameter[2].match(/\(YYYY[^)]*\)$/)?.[0] || "";
+      return translate("known_error_sql", {detail:translate("param_invalid",{name:invalidParameter[1],type:translate(typeKeys[invalidParameter[2]])+format})});
+    }
+    const reviewLimit = /^SQLエラー: 対象件数は(少なくとも)?([\d,]+)件です。確認対象の上限（([\d,]+)件）を超えました。WHERE条件で絞るか、設定で上限を上げられます。$/.exec(text);
+    if (reviewLimit) return translate(reviewLimit[1] ? "review_count_minimum_limit" : "review_count_exact_limit", {count:reviewLimit[2],limit:reviewLimit[3]});
+    const mismatch = /^トランザクションエラー: 承認件数（(\d+)件）と実際の影響件数（(\d+)件）が一致しません。(トランザクション全体をロールバックし、後続SQLを中止しました。|ロールバックを確認できません。接続先の状態を確認してください。後続SQLは中止しました。)$/.exec(text);
+    if (mismatch) return translate(mismatch[3].startsWith("トランザクション全体") ? "review_mismatch_rolled_back" : "review_mismatch_rollback_unknown", {expected:mismatch[1],actual:mismatch[2]});
+    const reviewPrefix = "トランザクションエラー: ";
+    if (text.startsWith(reviewPrefix)) {
+      const body = text.slice(reviewPrefix.length);
+      for (const [suffix, resultKey] of [["トランザクション全体をロールバックし、後続SQLを中止しました。", "review_result_rolled_back"], ["ロールバックを確認できません。接続先の状態を確認してください。後続SQLは中止しました。", "review_result_rollback_unknown"]]) {
+        if (!body.endsWith(suffix)) continue;
+        const reason = body.slice(0, -suffix.length);
+        let localized;
+        if (reason === "実際の影響件数を確認できませんでした。") localized = translate("review_reason_affected_unknown");
+        else if (reason === "停止要求があったか、更新後のトランザクションを確認できませんでした。") localized = translate("review_reason_stop_or_unknown");
+        else if (reason.startsWith("更新の実行に失敗しました。")) localized = translate("review_reason_execution_error", {detail:reason.slice("更新の実行に失敗しました。".length)});
+        if (localized !== undefined) return translate("known_error_transaction", {detail:localized + " " + translate(resultKey)});
+      }
+    }
+    const backupStorage = /^バックアップのファイル操作に失敗しました \(([A-Za-z][A-Za-z0-9]*)\)$/.exec(text);
+    if (backupStorage) return translate("profile_backup_storage_error", {kind:backupStorage[1]});
+    for (const [prefix, key] of [
+      ["SQLエラー: 数値の読み取りに失敗しました: ", "postgres_numeric_read_error"],
+      ["SQLエラー: バイナリの読み取りに失敗しました: ", "postgres_binary_read_error"],
+      ["SQLエラー: 値の読み取りに失敗しました: ", "postgres_value_read_error"],
+    ]) {
+      if (text.startsWith(prefix)) return translate(key, {detail:text.slice(prefix.length)});
+    }
+    const sqlxPrefix = "SQLエラー: SQLの実行に失敗しました: ";
+    if (text.startsWith(sqlxPrefix)) return translate("known_sqlx_execution_error", {detail:text.slice(sqlxPrefix.length)});
+    const odbcConnection = "接続エラー: ODBCに接続できません。接続先と認証情報を確認してください。VeqSQLは64bit版のため、対応する64bit ODBCドライバーが必要です";
+    if (text === odbcConnection) return translate("odbc_connection_error");
+    const odbcDrivers = odbcConnection + "。利用可能なドライバー: ";
+    if (text.startsWith(odbcDrivers)) return translate("odbc_connection_error_drivers", {drivers:text.slice(odbcDrivers.length)});
+    const missingOdbcDriver = "接続エラー: 接続文字列にDriverがありません。利用可能なドライバー: ";
+    if (text.startsWith(missingOdbcDriver)) return translate("odbc_missing_driver", {drivers:text.slice(missingOdbcDriver.length)});
+    if (text === "更新対象は0件です。変更は行っていません。") return translate("federated_no_changes");
+    const targetPrefix = "更新先: ", targetSuffix = "。この接続で確認し、コミットまたはロールバックしてください。";
+    if (text.startsWith(targetPrefix) && text.endsWith(targetSuffix) && text.length >= targetPrefix.length + targetSuffix.length) {
+      return translate("federated_target_warning", {name:text.slice(targetPrefix.length, -targetSuffix.length)});
+    }
+    for (const [prefix, key] of [
+      ["接続が見つかりません: ", "known_connection_missing"],
+      ["同じ名前の接続が複数あります: ", "known_connection_duplicate"],
+    ]) {
+      if (text.startsWith(prefix)) return translate(key, {name:text.slice(prefix.length)});
+    }
+    const odbcUnknown = /^処理の結果を確認できません（SQLSTATE: ([A-Z0-9]{5}(?:\/ORA-[0-9]{5})?)）。DB側の状態と接続状態を確認してください$/.exec(text);
+    if (odbcUnknown) return translate("known_odbc_unknown", {state:odbcUnknown[1]});
+    const oracleUnknown = /^処理の結果を確認できません（Oracleエラー: (ORA-[0-9]{5})）。DB側の状態と接続状態を確認してください$/.exec(text);
+    if (oracleUnknown) return translate("known_oracle_unknown", {state:oracleUnknown[1]});
+    if (legacyKeys.has(text)) return translate(legacyKeys.get(text));
+    for (const [prefix, key] of [
+      ["Error: ", "known_error_generic"], ["出力エラー: ", "known_error_export"], ["SQLエラー: ", "known_error_sql"],
+      ["トランザクションエラー: ", "known_error_transaction"], ["自動比較できません: ", "known_error_comparison_unavailable"], ["反映前に中止: ", "known_error_before_apply"],
+      ["接続エラー: ", "known_error_connection"],
+      ["資格情報エラー: ", "known_error_credential"], ["設定エラー: ", "known_error_config"],
+      ["この種類のDBは未対応、またはビルドで無効です: ", "known_db_unavailable"],
     ]) {
       if (text.startsWith(prefix)) {
         const message = text.slice(prefix.length);
-        if (Object.hasOwn(exactEnglish, message)) return translated + exactEnglish[message];
+        if (legacyKeys.has(message)) return translate(key, {detail:translate(legacyKeys.get(message))});
       }
     }
     return text;
   }
-  const statusPatterns = [
-    [/^(.+) に接続しました$/s, (_, name) => `Connected to ${name}`],
-    [/^(.+) を開きました(。元のファイルは読み取り専用のため、編集内容は別名で保存してください)?(（履歴を保存できませんでした）)?$/s,
-      (_, file, readonly, history) => `Opened ${file}${readonly ? ". The source file is read-only. Save your edits under a different name." : ""}${history ? " (could not save recent file history)" : ""}`],
-    [/^(.+) を保存しました(（履歴を保存できませんでした）)?$/s,
-      (_, file, history) => `Saved ${file}${history ? " (could not save recent file history)" : ""}`],
+  function translateFileError(error) {
+    const message = error?.message || String(error);
+    if (language === "ja") return message;
+    if (error?.code === "unmappable") {
+      const match = /^(\d+)行(\d+)列の文字を指定の文字コードで保存できません$/.exec(message);
+      if (match) return translate("file_unmappable_position", {line:match[1], column:match[2]});
+    }
+    const prefix = "ファイル操作に失敗しました: ";
+    if (error?.code === "io" && message.startsWith(prefix)) return translate("file_io_detail", {detail:message.slice(prefix.length)});
+    return translateText(message);
+  }
+  const commonStatusPatterns = [
     [/^(すべて|選択範囲|カーソル位置の1文)を実行しました（(\d+)件(?:・パラメータ(\d+)個をバインド)?）$/,
-      (_, scope, count, params) => `${translateText(scope)} completed (${count} statement${count === "1" ? "" : "s"}${params ? `; ${params} bound parameter${params === "1" ? "" : "s"}` : ""})`],
-    [/^コミットしました（トランザクションは継続中です）$/, () => "Committed. A transaction is still active."],
-    [/^比較エビデンスをExcelに出力しました: (.+)$/s, (_, path) => `Exported comparison evidence to Excel: ${path}`],
-    [/^Excelに出力しましたが、数値の精度を確認してください: (.+)$/s, (_, path) => `Exported to Excel. Check numeric precision: ${path}`],
-    [/^Excelに出力しました: (.+)$/s, (_, path) => `Exported to Excel: ${path}`],
-    [/^全タブの結果をExcelに出力しました: (.+)$/s, (_, path) => `Exported all tabs to Excel: ${path}`],
-    [/^タブの自動保存に失敗しました: (.+)$/s, (_, detail) => `Could not autosave tabs: ${translateText(detail)}`],
-    [/^タブの復元・保存に失敗しました: (.+)$/s, (_, detail) => `Could not restore or save tabs: ${translateText(detail)}`],
-    [/^終了できません: (.+)$/s, (_, detail) => `Could not exit: ${translateText(detail)}`],
-    [/^終了時の確認を設定できません: (.+)$/s, (_, detail) => `Could not enable exit confirmation: ${translateText(detail)}`],
-    [/^ファイルのドロップを設定できません: (.+)$/s, (_, detail) => `Could not enable file drop: ${translateText(detail)}`],
+      (_, scope, count, params) => translate(params ? "status_sql_completed_params" : "status_sql_completed", {
+        scope:translateText(scope), count, params,
+        suffix:language === "en" && count !== "1" ? "s" : "",
+        paramSuffix:language === "en" && params !== "1" ? "s" : "",
+      })],
+    [/^(.+) に接続しました$/s, (_, name) => translate("status_connected", {name})],
+    [/^(.+) を開きました(。元のファイルは読み取り専用のため、編集内容は別名で保存してください)?(（履歴を保存できませんでした）)?$/s,
+      (_, file, readonly, history) => translate(readonly ? (history ? "status_opened_readonly_history" : "status_opened_readonly") : (history ? "status_opened_history" : "status_opened"), {file})],
+    [/^(.+) を保存しました(（履歴を保存できませんでした）)?$/s,
+      (_, file, history) => translate(history ? "status_saved_history" : "status_saved", {file})],
+    [/^コミットしました（トランザクションは継続中です）$/, () => translate("status_commit_active")],
+    [/^比較エビデンスをExcelに出力しました: (.+)$/s, (_, path) => translate("status_excel_comparison", {path})],
+    [/^Excelに出力しましたが、数値の精度を確認してください: (.+)$/s, (_, path) => translate("status_excel_precision", {path})],
+    [/^Excelに出力しました: (.+)$/s, (_, path) => translate("status_excel_done", {path})],
+    [/^全タブの結果をExcelに出力しました: (.+)$/s, (_, path) => translate("status_excel_all", {path})],
+  ];
+  const keyedStatusPatterns = [
+    [/^タブの自動保存に失敗しました: (.+)$/s, "status_autosave_failed"],
+    [/^タブの復元・保存に失敗しました: (.+)$/s, "status_restore_failed"],
+    [/^終了できません: (.+)$/s, "status_exit_failed"],
+    [/^終了時の確認を設定できません: (.+)$/s, "status_exit_setup_failed"],
+    [/^ファイルのドロップを設定できません: (.+)$/s, "status_drop_setup_failed"],
   ];
   function translateStatus(text) {
     const translated = translateText(text);
-    if (translated !== text || language !== "en" || typeof text !== "string") return translated;
-    for (const [pattern, format] of statusPatterns) {
+    if (translated !== text || typeof text !== "string" || language === "ja") return translated;
+    for (const [pattern, key] of keyedStatusPatterns) {
+      const match = pattern.exec(text);
+      if (match) return translate(key, { detail: translateText(match[1]) });
+    }
+    for (const [pattern, format] of commonStatusPatterns) {
       const match = pattern.exec(text);
       if (match) return format(...match);
     }
     return text;
   }
-  return { setLanguage, translate, translateText, translateStatus, apply, getLanguage: () => language };
+  return { setLanguage, translate, translateText, hasLegacyText: text => legacyKeys.has(text), translateFileError, translateStatus, apply, registerLocale, listLanguages, direction, fileDialogLabels, getLanguage: () => language, listKeys: () => Object.keys(messages) };
 })();
 if (typeof module !== "undefined") module.exports = SafeSqlI18n;

@@ -12,12 +12,16 @@ pub enum Error {
     OutcomeUnknown,
     #[error("処理の結果を確認できません（SQLSTATE: {0}）。DB側の状態と接続状態を確認してください")]
     OdbcOutcomeUnknown(String),
+    #[error("処理の結果を確認できません（Oracleエラー: {0}）。DB側の状態と接続状態を確認してください")]
+    OracleOutcomeUnknown(String),
     #[error("停止要求後のSQLの結果を確認できません。更新結果と接続状態を確認してください")]
     CancellationOutcomeUnknown,
     #[error("DBへの停止要求が失敗しました。SQLの結果と接続状態は不明です。DB側を確認してください")]
     CancellationFailedOutcomeUnknown,
     #[error("この種類のDBは未対応、またはビルドで無効です: {0}")]
     Unsupported(String),
+    #[error("自動比較できません: {0}")]
+    ComparisonUnavailable(String),
     #[error("トランザクションエラー: {0}")]
     Transaction(String),
     #[error("出力エラー: {0}")]
@@ -49,6 +53,16 @@ impl From<sqlx::Error> for Error {
         if let sqlx::Error::Database(db) = &e {
             if db.try_downcast_ref::<sqlx::sqlite::SqliteError>().is_some()
                 && db.code().as_deref() == Some("9")
+            {
+                return Self::Cancelled;
+            }
+        }
+        #[cfg(feature = "postgres")]
+        if let sqlx::Error::Database(db) = &e {
+            // PostgreSQL SQLSTATE 57014 confirms query cancellation. Other
+            // errors, including connection loss, remain errors or unknown.
+            if db.try_downcast_ref::<sqlx::postgres::PgDatabaseError>().is_some()
+                && db.code().as_deref() == Some("57014")
             {
                 return Self::Cancelled;
             }

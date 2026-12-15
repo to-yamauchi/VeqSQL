@@ -8,11 +8,19 @@ fi
 
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 target="${1:-}"
-bundles="${2:-app,dmg}"
-case "$bundles" in
-    app|app,dmg) ;;
-    *) printf 'Unsupported bundle selection: %s\n' "$bundles" >&2; exit 1 ;;
+edition="${2:-${VEQSQL_EDITION:-Standard}}"
+case "$edition" in
+    Standard|Free) ;;
+    *) printf 'Unsupported edition: %s (use Standard or Free)\n' "$edition" >&2; exit 1 ;;
 esac
+export VEQSQL_EDITION="$edition"
+if [[ "$edition" == Free ]]; then
+    # Keep Free build products separate from the established Standard output.
+    # This is a preview until the macOS runtime and signing have been tested.
+    export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$root/src-tauri/target}/veqsql-free"
+    printf '%s\n' 'Building the Free preview; macOS runtime verification is required.'
+fi
+printf 'Edition: %s\n' "$edition"
 if [[ -z "$target" ]]; then
     case "$(uname -m)" in
         arm64) target=aarch64-apple-darwin ;;
@@ -36,8 +44,13 @@ for required in "${required_targets[@]}"; do
 done
 
 cd "$root"
-cargo test -p safesql-core --features mysql,postgres,mssql --locked --lib
-node --test ui/tests/*.test.cjs
-cargo test --manifest-path src-tauri/Cargo.toml --features release-safe --locked
+node scripts/manage-locales.cjs build
+node scripts/prepare-direct-db.mjs --target="$target"
+node scripts/prepare-license-catalog.mjs "$target"
+test_options=()
+if [[ "${VEQSQL_TEST_WORKSPACE_ONLY:-0}" == 1 ]]; then
+    test_options+=(--workspace-only)
+fi
+node scripts/test.mjs --preset regression --online "${test_options[@]}"
 cd src-tauri
-cargo tauri build --target "$target" --bundles "$bundles" --features release-safe -- --locked
+cargo tauri build --target "$target" --bundles app,dmg --features release-safe -- --locked

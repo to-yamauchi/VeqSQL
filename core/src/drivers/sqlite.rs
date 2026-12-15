@@ -105,7 +105,7 @@ impl SqliteDriver {
             return Err(Error::Sql("読み取り専用設定を変更できません。".into()));
         }
         let mut result = QueryResult::default();
-        let mut budget = ResultBudget::new(MAX_RESULT_BYTES);
+        let mut budget = ResultBudget::for_clipped_cells(MAX_RESULT_BYTES);
         if !sqlutil::is_query(sql) {
             result.affected = if args.is_empty() {
                 raw_execute(&mut self.conn, sql).await?
@@ -445,7 +445,7 @@ impl Driver for SqliteDriver {
         };
         let dbq = quote(db);
         if path.len() == 1 {
-            let sql = format!("SELECT type, count(*) AS n FROM {dbq}.sqlite_master WHERE type IN ('table','view','index') AND name NOT LIKE 'sqlite_%' GROUP BY type");
+            let sql = format!("SELECT type, count(*) AS n FROM {dbq}.sqlite_master WHERE type IN ('table','view','index') AND name NOT GLOB 'sqlite_*' GROUP BY type");
             let rows = sqlx::query(&sql).fetch_all(&mut self.conn).await?;
             let mut nodes = Vec::new();
             for (ty, key, label) in [
@@ -474,7 +474,7 @@ impl Driver for SqliteDriver {
                 Some("folder:indexes") => ("index", NodeKind::Index, false),
                 _ => return Ok(vec![]),
             };
-            let sql = format!("SELECT name FROM {dbq}.sqlite_master WHERE type = ? AND name NOT LIKE 'sqlite_%' ORDER BY name COLLATE NOCASE");
+            let sql = format!("SELECT name FROM {dbq}.sqlite_master WHERE type = ? AND name NOT GLOB 'sqlite_*' ORDER BY name COLLATE NOCASE");
             let rows = sqlx::query(&sql).bind(ty).fetch_all(&mut self.conn).await?;
             return rows
                 .iter()
@@ -528,7 +528,7 @@ impl Driver for SqliteDriver {
         Ok(vec![])
     }
     async fn schema(&mut self) -> Result<Schema> {
-        let mut stream = sqlx::query("SELECT m.name, p.name FROM sqlite_master m LEFT JOIN pragma_table_info(m.name) p WHERE m.type IN ('table','view') AND m.name NOT LIKE 'sqlite_%' ORDER BY m.name COLLATE NOCASE, p.cid").fetch(&mut self.conn);
+        let mut stream = sqlx::query("SELECT m.name, p.name FROM sqlite_master m LEFT JOIN pragma_table_info(m.name) p WHERE m.type IN ('table','view') AND m.name NOT GLOB 'sqlite_*' ORDER BY m.name COLLATE NOCASE, p.cid").fetch(&mut self.conn);
         let mut schema = Schema::default();
         let mut columns = 0usize;
         while let Some(row) = stream.try_next().await? {
@@ -560,9 +560,55 @@ fn bind<'q>(
         BindValue::Null => q.bind(Option::<String>::None),
         BindValue::Bool(v) => q.bind(*v),
         BindValue::Int(v) => q.bind(*v),
+        BindValue::Int32(v) => q.bind(*v),
         BindValue::Float(v) => q.bind(*v),
         BindValue::Text(v) => q.bind(v.clone()),
         BindValue::Date(v) => q.bind(v.format("%Y-%m-%d").to_string()),
         BindValue::Datetime(v) => q.bind(v.format("%Y-%m-%d %H:%M:%S").to_string()),
+    }
+}
+
+#[cfg(test)]
+mod read_only_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn file_connection_is_read_only_even_if_query_only_is_turned_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("source.sqlite");
+        let mut original = SqliteConnection::connect_with(
+            &SqliteConnectOptions::new()
+                .filename(&path)
+                .create_if_missing(true),
+        )
+        .await
+        .unwrap();
+        original
+            .execute("CREATE TABLE items(id INTEGER)")
+            .await
+            .unwrap();
+        original
+            .execute("INSERT INTO items VALUES(1)")
+            .await
+            .unwrap();
+        let config:ConnConfig=serde_json::from_value(serde_json::json!({"id":"test","name":"test","kind":"sqlite","database":path.to_str().unwrap(),"read_only":true})).unwrap();
+        let mut driver = SqliteDriver::connect(&config).await.unwrap();
+        let flag: i64 = sqlx::query_scalar("PRAGMA query_only")
+            .fetch_one(&mut driver.conn)
+            .await
+            .unwrap();
+        assert_eq!(flag, 1);
+        assert!(driver
+            .execute("PRAGMA query_only=OFF", &[], 10)
+            .await
+            .is_err());
+        // Bypass the driver's guard to test the file-open mode independently.
+        driver.conn.execute("PRAGMA query_only=OFF").await.unwrap();
+        assert!(driver.conn.execute("UPDATE items SET id=2").await.is_err());
+        let value: i64 = sqlx::query_scalar("SELECT id FROM items")
+            .fetch_one(&mut original)
+            .await
+            .unwrap();
+        assert_eq!(value, 1);
     }
 }
