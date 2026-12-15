@@ -8,7 +8,7 @@
 # フェーズ9: 画面連携と配布
 
 ## 全体品質チェック再確認（2026-11-21）
-- 依頼: `docs/GPT_PROMPT.md` と `docs/specs/00-overview.md` に沿い、現行コードの整形・Clippyを確認する。
+- 依頼: 当時の作業方針 と `docs/specs/00-overview.md` に沿い、現行コードの整形・Clippyを確認する。
 - 完了条件: 現行の全機能・全ターゲットの静的検査と整形チェックの実行結果を記録し、不具合があれば原因を調べる。
 - 変更予定: 検査結果に応じた対象コード、本記録、`HANDOFF.md`、`docs/work/CHANGELOG.md`。
 - 状態: 一部完了。初回の両整形チェックは既存差分で失敗したため標準整形を適用。初回の全機能・全ターゲットClippyはOracle試験コードの不要な `drop` と不要な `clone` で失敗し、修正後成功した。依存 `sqlx-postgres` の警告3件は表示される。
@@ -380,7 +380,7 @@
 - 同日、読み取り専用SQLの改行・コメント対応後にNSISを再生成し、リリース版を更新。インストール・起動の再確認は未実施。
 
 ## Rust整形の開始（2026-11-19）
-- `docs/GPT_PROMPT.md` に指定された `cargo fmt` を満たすため、coreワークスペースと独立した `src-tauri` のRustソースを整形する。`cargo fmt --check` は既存の整形差分で失敗していた。整形後は全機能テストとClippy、各整形チェックを実行する。
+- 当時の作業方針 に指定された `cargo fmt` を満たすため、coreワークスペースと独立した `src-tauri` のRustソースを整形する。`cargo fmt --check` は既存の整形差分で失敗していた。整形後は全機能テストとClippy、各整形チェックを実行する。
 
 ## Rust整形の結果（2026-11-19）
 - `cargo fmt --all` と `cargo fmt --manifest-path src-tauri/Cargo.toml` を実行。変更は整形のみで、対象は `core/src/conn.rs`、`error.rs`、`sqlutil.rs`、`types.rs`、`drivers/mod.rs`、`drivers/sqlite.rs`、`core/tests/sqlite.rs`、`src-tauri/src/main.rs`。
