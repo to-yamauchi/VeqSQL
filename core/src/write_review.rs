@@ -238,9 +238,17 @@ pub(crate) fn mysql_target_trigger_queries(table: &str) -> Result<(String, Strin
         (format!(" FROM {first}"), format!("0x{hex}"))
     } else { (String::new(), "DATABASE()".to_owned()) };
     let grantee = "CONCAT(CHAR(39), REPLACE(SUBSTRING_INDEX(CURRENT_USER(), '@', 1), CHAR(39), CONCAT(CHAR(39), CHAR(39))), CHAR(39), '@', CHAR(39), REPLACE(SUBSTRING_INDEX(CURRENT_USER(), '@', -1), CHAR(39), CONCAT(CHAR(39), CHAR(39))), CHAR(39))";
+    // MariaDB stores literal schema-level GRANT patterns with escaped '_' and '%'.
+    // Match only the exact encoded identifier, without interpreting wildcards.
+    let mariadb_literal_schema = format!(
+        "REPLACE(REPLACE(REPLACE(CONVERT({schema_value} USING utf8mb4), CHAR(92), CONCAT(CHAR(92), CHAR(92))), CHAR(95), CONCAT(CHAR(92), CHAR(95))), CHAR(37), CONCAT(CHAR(92), CHAR(37)))"
+    );
+    let schema_matches = format!(
+        "(TABLE_SCHEMA={schema_value} OR (LOCATE('MariaDB', VERSION()) > 0 AND BINARY TABLE_SCHEMA=BINARY {mariadb_literal_schema}))"
+    );
     // Accept only privileges proven by the server, directly or through an
     // active role. Unrecognizable grants fail closed.
-    let privilege = format!("SELECT COUNT(*) FROM (SELECT GRANTEE FROM information_schema.USER_PRIVILEGES WHERE PRIVILEGE_TYPE='TRIGGER' UNION ALL SELECT GRANTEE FROM information_schema.SCHEMA_PRIVILEGES WHERE PRIVILEGE_TYPE='TRIGGER' AND TABLE_SCHEMA={schema_value} UNION ALL SELECT GRANTEE FROM information_schema.TABLE_PRIVILEGES WHERE PRIVILEGE_TYPE='TRIGGER' AND TABLE_SCHEMA={schema_value} AND TABLE_NAME=0x{table_hex}) AS trigger_grants WHERE GRANTEE={grantee}");
+    let privilege = format!("SELECT COUNT(*) FROM (SELECT GRANTEE FROM information_schema.USER_PRIVILEGES WHERE PRIVILEGE_TYPE='TRIGGER' UNION ALL SELECT GRANTEE FROM information_schema.SCHEMA_PRIVILEGES WHERE PRIVILEGE_TYPE='TRIGGER' AND {schema_matches} UNION ALL SELECT GRANTEE FROM information_schema.TABLE_PRIVILEGES WHERE PRIVILEGE_TYPE='TRIGGER' AND TABLE_SCHEMA={schema_value} AND TABLE_NAME=0x{table_hex}) AS trigger_grants WHERE GRANTEE={grantee}");
     // MySQL exposes table-level role grants separately; ordinary privilege
     // views show only direct grants. Join to active roles to exclude inactive grants.
     let role_privilege = format!("SELECT COUNT(*) FROM information_schema.ROLE_TABLE_GRANTS AS g JOIN information_schema.ENABLED_ROLES AS e ON g.GRANTEE=e.ROLE_NAME AND g.GRANTEE_HOST=e.ROLE_HOST WHERE g.PRIVILEGE_TYPE='TRIGGER' AND g.TABLE_SCHEMA={schema_value} AND g.TABLE_NAME=0x{table_hex}");
@@ -783,8 +791,37 @@ pub(crate) fn plan(config: &ConnConfig, sql: &str) -> Result<Option<Plan>> {
     })))
 }
 
+// ABC's MySQL driver uses ANSI_QUOTES and NO_BACKSLASH_ESCAPES. Its
+// SHOW CREATE TABLE output quotes identifiers with double quotes.
+#[derive(Debug)]
+struct MySqlAnsiMetadataDialect;
+
+impl Dialect for MySqlAnsiMetadataDialect {
+    fn dialect(&self) -> std::any::TypeId {
+        std::any::TypeId::of::<MySqlDialect>()
+    }
+
+    fn is_identifier_start(&self, ch: char) -> bool {
+        MySqlDialect {}.is_identifier_start(ch)
+    }
+
+    fn is_identifier_part(&self, ch: char) -> bool {
+        MySqlDialect {}.is_identifier_part(ch)
+    }
+
+    fn is_delimited_identifier_start(&self, ch: char) -> bool {
+        matches!(ch, '`' | '"')
+    }
+
+    fn supports_string_literal_concatenation(&self) -> bool {
+        MySqlDialect {}.supports_string_literal_concatenation()
+    }
+}
+
 pub(crate) fn mysql_table_can_roll_back(ddl: &str) -> bool {
-    let Ok(statements) = Parser::parse_sql(&MySqlDialect {}, ddl) else {
+    let statements = Parser::parse_sql(&MySqlDialect {}, ddl)
+        .or_else(|_| Parser::parse_sql(&MySqlAnsiMetadataDialect, ddl));
+    let Ok(statements) = statements else {
         return false;
     };
     let [Statement::CreateTable(table)] = statements.as_slice() else {
@@ -1019,6 +1056,23 @@ pub(crate) fn comparison_key_reads(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn mysql_trigger_queries_limit_mariadb_fallback_to_exact_schema_grants() {
+        for (table, schema) in [
+            ("orders", "DATABASE()"),
+            ("`tenant_db`.`orders`", "0x74656e616e745f6462"),
+        ] {
+            let (show, direct, role) = mysql_target_trigger_queries(table).unwrap();
+            assert!(direct.contains(&format!("PRIVILEGE_TYPE='TRIGGER' AND (TABLE_SCHEMA={schema} OR (LOCATE('MariaDB', VERSION()) > 0 AND BINARY TABLE_SCHEMA=BINARY REPLACE(REPLACE(REPLACE(CONVERT({schema} USING utf8mb4), CHAR(92)")));
+            assert!(direct.contains("CHAR(95), CONCAT(CHAR(92), CHAR(95))), CHAR(37), CONCAT(CHAR(92), CHAR(37)))"));
+            assert!(direct.contains(&format!("information_schema.TABLE_PRIVILEGES WHERE PRIVILEGE_TYPE='TRIGGER' AND TABLE_SCHEMA={schema} AND TABLE_NAME=0x6f7264657273")));
+            assert!(direct.contains("WHERE GRANTEE=CONCAT("));
+            assert!(!direct.contains(" LIKE "));
+            assert!(show.contains("SHOW TRIGGERS"));
+            assert!(!role.contains("LOCATE('MariaDB'"));
+        }
+    }
+
     use super::*;
     use crate::{Param, ParamType, Session, Value};
 
@@ -1766,6 +1820,13 @@ mod tests {
 
     #[test]
     fn mysql_review_requires_transactional_target_storage() {
+        assert!(mysql_table_can_roll_back(
+            r#"CREATE TABLE "items" ("id" int(11) NOT NULL, PRIMARY KEY ("id")) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"#
+        ));
+        assert!(!mysql_table_can_roll_back(
+            r#"CREATE TABLE "items" ("id" int(11) COMMENT 'ENGINE=InnoDB') ENGINE=MyISAM"#
+        ));
+        assert!(mysql_table_can_roll_back("CREATE TABLE `items` (`id` int(11) NOT NULL, `value` int(11) NOT NULL, PRIMARY KEY (`id`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"));
         assert!(mysql_table_can_roll_back("CREATE TABLE `items` (`id` int NOT NULL, PRIMARY KEY (`id`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"));
         assert!(!mysql_table_can_roll_back(
             "CREATE TEMPORARY TABLE `items` (`id` int) ENGINE=MyISAM COMMENT='ENGINE=InnoDB'"

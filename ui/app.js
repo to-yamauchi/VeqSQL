@@ -23,6 +23,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const sv = (p, sz = 15) => `<svg viewBox="0 0 16 16" width="${sz}" height="${sz}" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">${p}</svg>`;
 const ICON = {
   chev: sv('<path d="m6 3 5 5-5 5"/>', 10),
+  refresh: sv('<path d="M13 3v4H9M3 13V9h4M4 5a4.7 4.7 0 0 1 7.4-1L13 7M3 9l1.6 3a4.7 4.7 0 0 0 7.4-1"/>', 13),
   conn: sv('<ellipse cx="8" cy="4" rx="5" ry="2"/><path d="M3 4v8c0 1.1 2.2 2 5 2s5-.9 5-2V4M3 8c0 1.1 2.2 2 5 2s5-.9 5-2"/>'),
   db: sv('<ellipse cx="8" cy="4" rx="5" ry="2"/><path d="M3 4v8c0 1.1 2.2 2 5 2s5-.9 5-2V4M3 8c0 1.1 2.2 2 5 2s5-.9 5-2"/>'),
   schema: sv('<path d="M8 2 2 5l6 3 6-3-6-3ZM2 8l6 3 6-3M2 11l6 3 6-3"/>'),
@@ -210,7 +211,45 @@ function setMsg(t, err, fromApp = !err, key = null) {
 const guard = async (fn) => { try { return await fn(); } catch (e) { setMsg(String(e), true); } };
 
 // ---------------- ツリー ----------------
+const connectionTreeRefreshes = new Map();
+function connectionMetadataIdle(cid) {
+  return S.open.has(cid) && !S.busy.has(cid) && !S.txUncertain?.has(cid) && !S.federatedBusy?.has(cid)
+    && !runningTransactions.has(cid) && !S.tabs.some(tab => tab.conn === cid && runningTabs.has(tab));
+}
+async function refreshConnectionTree(cid) {
+  if (connectionTreeRefreshes.has(cid) || !connectionMetadataIdle(cid)) return;
+  const root = pk(cid, []);
+  const revision = schemaRevision.get(cid) || 0;
+  const current = () => connectionMetadataIdle(cid) && (schemaRevision.get(cid) || 0) === revision;
+  const reload = async () => {
+    await Promise.allSettled([...(pendingBackgroundMetadata.get(cid) || [])]);
+    const refreshed = new Map(), paths = [[]];
+    for (const path of paths) {
+      if (!current()) return;
+      const key = pk(cid, path);
+      const nodes = await invoke("list_children", {id:cid, path});
+      refreshed.set(key, nodes);
+      if (!S.exp.has(key)) continue;
+      for (const node of nodes) {
+        const child = [...path, node.key];
+        if (node.expandable && S.exp.has(pk(cid, child))) paths.push(child);
+      }
+    }
+    if (!current()) return;
+    for (const key of S.kids.keys()) if (key.startsWith(root)) S.kids.delete(key);
+    for (const key of S.treeLimits.keys()) if (key.startsWith(root) && !refreshed.has(key)) S.treeLimits.delete(key);
+    for (const [key, nodes] of refreshed) S.kids.set(key, nodes);
+    invalidateSchema(cid);
+    setMsg(identifierDialect(cid) === "access" ? "更新しました。別の接続での変更は反映まで時間がかかる場合があります。" : "更新しました");
+  };
+  const promise = reload();
+  connectionTreeRefreshes.set(cid, promise);
+  renderTree();
+  try { await promise; } finally { connectionTreeRefreshes.delete(cid); renderTree(); }
+}
 async function loadKids(cid, path, force) {
+  const refresh = connectionTreeRefreshes.get(cid);
+  if (refresh) await refresh.catch(() => {});
   const k = pk(cid, path);
   if (!force && S.kids.has(k)) return S.kids.get(k);
   if (force) S.treeLimits.delete(k);
@@ -376,9 +415,11 @@ function renderTree() {
     const environment = typeof VeqSqlConnectionColors === "undefined" ? null : VeqSqlConnectionColors.get(c.id);
     const colorLabel = environment && typeof VeqSqlI18n !== "undefined" ? VeqSqlI18n.translate(`connection_color_${environment.category}`) : "";
     const swatch = environment ? `<span class="connection-color-swatch" style="--connection-color:${environment.color}" title="${esc(colorLabel)}" aria-label="${esc(colorLabel)}"></span>` : "";
+    const refreshLabel = (typeof VeqSqlI18n === "undefined" ? "更新" : VeqSqlI18n.translate("refresh_result")) + " — " + c.name;
+    const refresh = on && c.id !== macroHistoryId ? `<button type="button" class="connection-tree-refresh" draggable="false" aria-label="${esc(refreshLabel)}" title="${esc(refreshLabel)}" ${connectionTreeRefreshes.has(c.id) || !connectionMetadataIdle(c.id) ? 'disabled' : ''}>${ICON.refresh}</button>` : "";
     let result = `<div class="node conn ${open ? "open" : ""} ${S.sel === key ? "sel" : ""}" style="padding-left:${6+depth*14}px" data-c="${esc(c.id)}" data-p="[]" data-k="conn" ${c.id === macroHistoryId ? "" : 'draggable="true"'}>
       <span class="chev">${ICON.chev}</span>${swatch}<span class="dotc ${S.busy.has(c.id) ? "busy" : on ? "on" : ""}"></span><span class="lbl">${esc(c.name)}</span>
-      ${c.read_only ? `<span class="tag ro">${esc(tr("読取専用"))}</span>` : ""}<span class="tag conn-kind">${esc((/VeqSQL Access Direct/i.test(c.odbc_conn_str||"") ? "Access" : /VeqSQL Oracle Direct/i.test(c.odbc_conn_str||"") ? "Oracle" : KIND_LABEL[c.kind] ?? c.kind))}</span></div>`;
+      ${c.read_only ? `<span class="tag ro">${esc(tr("読取専用"))}</span>` : ""}<span class="tag conn-kind">${esc((/VeqSQL Access Direct/i.test(c.odbc_conn_str||"") ? "Access" : /VeqSQL Oracle Direct/i.test(c.odbc_conn_str||"") ? "Oracle" : KIND_LABEL[c.kind] ?? c.kind))}</span>${refresh}</div>`;
     return result + children;
   };
   const orderedConnections = S.conns.slice().sort((a,b) => { const ai=order.indexOf(a.id), bi=order.indexOf(b.id); return (ai<0 ? Number.MAX_SAFE_INTEGER : ai) - (bi<0 ? Number.MAX_SAFE_INTEGER : bi); });
@@ -442,6 +483,7 @@ for (const treeRoot of [$("#tree"), $("#macroLogTree")].filter(root => typeof ro
   const more = e.target.closest(".tree-more");
   if (more) { const key = pk(more.dataset.c, JSON.parse(more.dataset.p)); S.treeLimits.set(key, (S.treeLimits.get(key) || 1000) + 1000); renderTree(); return; }
   const el = e.target.closest(".node"); if (!el) return;
+  if (e.target.closest(".connection-tree-refresh")) return void guard(() => refreshConnectionTree(el.dataset.c));
   if (el.dataset.k === "conn" && el.dataset.c !== SAVED_RESULTS_ID) {
     if (e.detail >= 2) return void guard(() => toggleNode(el, true));
     if (S.open.has(el.dataset.c) && e.target.closest(".chev")) return void guard(() => toggleNode(el));
@@ -664,7 +706,7 @@ for (const treeRoot of [$("#tree"), $("#macroLogTree")].filter(root => typeof ro
   const refresh = { menuKey: "refresh_result", fn: async () => { const base = pk(cid, refreshPath), prefix = base.endsWith("/") ? base : base + "/"; for (const k of [...S.kids.keys()]) if (k === base || k.startsWith(prefix)) S.kids.delete(k); invalidateSchema(cid); await loadKids(cid, refreshPath, true); setMsg(identifierDialect(cid) === "access" ? "更新しました。別の接続での変更は反映まで時間がかかる場合があります。" : "更新しました"); } };
   let items = [];
   if (kind === "conn" && cid === "__veqsql_macro_history") items = [on ? {menuKey:"disconnect",fn:()=>disconnectConn(cid)} : {menuKey:"connect",fn:()=>toggleNode(el,true)}, {menuKey:"menu_new_query",fn:()=>newTab("","",cid)}];
-  else if (kind === "conn") items = [on ? { menuKey: "disconnect", fn: () => disconnectConn(cid) } : { menuKey: "connect", fn: () => toggleNode(el, true) }, { menuKey: "menu_new_query", fn: () => newTab("", "", cid) }, "-", { menuKey: "menu_edit_connection", fn: () => openDialog(c) }, { menuKey: "menu_delete_connection", danger: true, fn: () => delConn(c) }];
+  else if (kind === "conn") items = [on ? { menuKey: "disconnect", fn: () => disconnectConn(cid) } : { menuKey: "connect", fn: () => toggleNode(el, true) }, { menuKey: "menu_new_query", fn: () => newTab("", "", cid) }, ...(on ? [{menuKey:"refresh_result", disabled:connectionTreeRefreshes.has(cid) || !connectionMetadataIdle(cid), fn:()=>refreshConnectionTree(cid)}] : []), "-", { menuKey: "menu_edit_connection", fn: () => openDialog(c) }, { menuKey: "menu_delete_connection", danger: true, fn: () => delConn(c) }];
   else if (kind === "table" || kind === "view") items = [{ menuKey: "menu_select_sample", fn: () => openSelect(cid, path) }, { menuKey: "menu_insert_name", fn: () => insertAtCursor(qualified(cid, path)) }, { menuKey: "menu_insert_qualified_connection", fn: () => insertAtCursor(qualified(cid, path, true)) }, { menuKey: "menu_copy_column_names", fn: async () => { const cols = await loadKids(cid, path); await copyWithMessage(cols.map((x) => x.label).join(", "), "列名をコピーしました"); } }, { menuKey: "menu_show_ddl", fn: async () => newTab("DDL", await ddlText(cid, path), cid) }, "-", refresh];
   else if (kind === "column") items = [{ menuKey: "menu_copy_column_names", fn: () => copyWithMessage(path.at(-1).slice(path.at(-1).indexOf(":") + 1), "コピーしました") }, { menuKey: "menu_insert_column_name", fn: () => insertAtCursor(path.at(-1).slice(path.at(-1).indexOf(":") + 1)) }];
   else if (kind === "proc" || kind === "func" || kind === "index") items = [{ menuKey: "menu_insert_name", fn: () => insertAtCursor(kind === "index" ? el.querySelector(".lbl").textContent : path.at(-1).slice(path.at(-1).indexOf(":") + 1)) }];

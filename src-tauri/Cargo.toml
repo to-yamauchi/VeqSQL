@@ -1,6 +1,6 @@
 [package]
 name = "veqsql-app"
-version = "1.3.0"
+version = "1.3.1"
 edition = "2021"
 
 # ワークスペース(core)から独立させる。Linux開発環境でcoreだけをビルド/テストできるようにするため。

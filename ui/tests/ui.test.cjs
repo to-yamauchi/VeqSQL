@@ -652,7 +652,7 @@ test('tree search filters connections, fetches collapsed branches and avoids dis
   const ctx = vm.createContext({
     S, pk, ICON:{}, KIND_LABEL:{}, $:selector => selector==='#tree' ? root : filter,
     conn:id => connections.find(c=>c.id===id), esc:String, SAVED_RESULTS_ID:'saved',
-    runningTransactions:new Set(), VeqSqlI18n:require('../i18n.js'),
+    runningTransactions:new Set(), VeqSqlI18n:require('../i18n.js'), connectionTreeRefreshes:new Map(), connectionMetadataIdle:()=>true,
     async loadKids(id,path) {
       invocations.push(pk(id,path));
       const found = [db,folder,customers].slice(path.length,path.length+1);

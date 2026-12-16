@@ -103,6 +103,9 @@ kbd { font: 10.5px var(--mono); opacity: .65; border: 1px solid currentColor; bo
 .node .cnt { color: var(--faint); font-size: 11px; }
 .node.conn { height: 30px; font-weight: 600; margin-top: 2px; }
 .node.conn .lbl { font-weight: 600; }
+.connection-tree-refresh { display: grid; place-items: center; flex: none; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 4px; color: var(--muted); background: transparent; cursor: pointer; }
+.connection-tree-refresh:hover, .connection-tree-refresh:focus-visible { background: var(--accent-bg); color: var(--accent); }
+.connection-tree-refresh:disabled { opacity: .4; cursor: default; }
 .node.saved-results-root { border-top: 1px solid var(--line); border-radius: 0; margin-top: 8px; padding-left: 6px; overflow: hidden; }
 #btnResultMenu { font-size: 19px; line-height: 1; }
 #saveResultError:empty { display: none; }
